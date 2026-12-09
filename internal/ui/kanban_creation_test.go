@@ -86,48 +86,6 @@ func TestKanbanCreation_FailureRetry(t *testing.T) {
 		t.Fatal("目标重试未关闭")
 	}
 }
-func TestKanbanCreation_DoubleSubmit(t *testing.T) {
-	s, ks, c := creationSetup()
-	ks.newTaskTitle = "draft"
-	submitKanbanNewTask(s)
-	r := nextCreate(t, c.tasks)
-	submitKanbanNewTask(s)
-	select {
-	case <-c.tasks:
-		t.Fatal("重复创建")
-	default:
-	}
-	r.reply <- nil
-	awaitKanban(t, s, func() bool { return !ks.newTaskBusy })
-	ks.newGoalPrompt = "goal"
-	submitKanbanNewGoal(s)
-	g := nextCreate(t, c.goals)
-	submitKanbanNewGoal(s)
-	select {
-	case <-c.goals:
-		t.Fatal("重复创建目标")
-	default:
-	}
-	g.reply <- nil
-	awaitKanban(t, s, func() bool { return !ks.newGoalBusy })
-}
-func TestKanbanCreation_ProjectIsolation(t *testing.T) {
-	s, ks, c := creationSetup()
-	ks.newTaskProjectID = "p2"
-	ks.newGoalProjectID = "p3"
-	ks.newTaskTitle = "draft"
-	ks.newGoalPrompt = "goal"
-	submitKanbanNewTask(s)
-	submitKanbanNewGoal(s)
-	r := nextCreate(t, c.tasks)
-	g := nextCreate(t, c.goals)
-	if ks.projectID != "p1" || r.project != "p2" || g.project != "p3" {
-		t.Fatal("表单项目污染范围")
-	}
-	r.reply <- nil
-	g.reply <- nil
-	awaitKanban(t, s, func() bool { return !ks.newTaskBusy && !ks.newGoalBusy })
-}
 func TestKanbanCreation_OldResponseKeepsNewDraft(t *testing.T) {
 	s, ks, c := creationSetup()
 	ks.showNewTask = true

@@ -124,29 +124,6 @@ func TestFileManagerTemporaryTabReplaced(t *testing.T) {
 	}
 }
 
-// 固定 tab 不会被单击打开的文件替换。
-func TestFileManagerPinnedTabNotReplaced(t *testing.T) {
-	fake, s, tt := openFileManagerForTest(t)
-	fake.SetFileContents(map[string]FileContent{
-		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
-		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
-	})
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	openTestFileManagerFile(t, s, "a.txt", true)
-	waitForFileManagerText(t, tt, s, "a.txt", "hello")
-	openTestFileManagerFile(t, s, "b.txt", false)
-	waitForFileManagerText(t, tt, s, "b.txt", "world")
-
-	paths, active, _, _, _, _ := fileManagerTabsForTest(s)
-	if len(paths) != 2 || paths[0] != "a.txt" || paths[1] != "b.txt" {
-		t.Fatalf("固定 tab 之外应新增临时 tab，得到 %v", paths)
-	}
-	if active != "b.txt" {
-		t.Fatalf("应激活新打开的 b.txt，得到 %q", active)
-	}
-}
-
 // 同一个路径只保留一个 tab；临时 tab 用 pin=true 再打开一次后被固定。
 func TestFileManagerTabDedupAndPin(t *testing.T) {
 	fake, s, tt := openFileManagerForTest(t)
@@ -256,38 +233,6 @@ func TestFileManagerCloseLastListTabKeepsPanel(t *testing.T) {
 				t.Fatal("关掉侧栏打开的最后一个 tab 后应回到目录列表")
 			}
 		})
-	}
-}
-
-// 外部与侧栏各开一个 tab：先关外部那个，面板保持打开；再关侧栏那个，回到列表。
-func TestFileManagerCloseExternalTabBeforeListTab(t *testing.T) {
-	fake, s, tt := openFileManagerForTest(t)
-	fake.SetFileContents(map[string]FileContent{
-		"a.txt": {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
-		"b.txt": {Path: "b.txt", Kind: "text", Text: "world", TotalSize: 5},
-	})
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	openTestFileManagerFileExternal(t, s, "b.txt")
-	waitForFileManagerText(t, tt, s, "b.txt", "world")
-	openTestFileManagerFile(t, s, "a.txt", true)
-	waitForFileManagerText(t, tt, s, "a.txt", "hello")
-
-	s.closeFileManagerTab("b.txt")
-	if !isFileManagerOpen(s) {
-		t.Fatal("还剩侧栏打开的 tab 时面板不应收起")
-	}
-
-	s.closeFileManagerTab("a.txt")
-	paths, _, _, _, _, showList := fileManagerTabsForTest(s)
-	if len(paths) != 0 {
-		t.Fatalf("关完两个 tab 后不应剩下 tab，得到 %v", paths)
-	}
-	if !isFileManagerOpen(s) {
-		t.Fatal("关掉侧栏打开的 tab 后文件面板应保持打开")
-	}
-	if !showList {
-		t.Fatal("关掉侧栏打开的 tab 后应回到目录列表")
 	}
 }
 

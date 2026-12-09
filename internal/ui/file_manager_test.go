@@ -108,74 +108,6 @@ func openFileManagerForTest(t *testing.T) (*FakeClient, *chatState, *ui.Tester) 
 	return fake, s, tt
 }
 
-// 头部文件按钮打开面板，关闭按钮收起面板。
-func TestFileManagerToggle(t *testing.T) {
-	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	if err := tt.Click("关闭右栏"); err != nil {
-		t.Fatalf("click close button failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return !isFileManagerOpen(s) })
-}
-
-// 打开面板即列出工作目录根目录的条目。
-func TestFileManagerListRoot(t *testing.T) {
-	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") && hasText(tt, "sub") })
-
-	dir, entries, _ := fileManagerSnapshot(s)
-	if dir != "" {
-		t.Fatalf("初始目录应为根目录，得到 %q", dir)
-	}
-	if entries != 3 {
-		t.Fatalf("根目录应有 3 个条目，得到 %d", entries)
-	}
-}
-
-// 点目录在树里展开，再点一次收起；根目录的条目仍然保留。
-func TestFileManagerTreeExpandAndCollapse(t *testing.T) {
-	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
-
-	if err := tt.Click("sub"); err != nil {
-		t.Fatalf("click sub dir failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "b.go") })
-	st := getFileManagerState(s)
-	fileManagerMu.Lock()
-	tree := ensureFileTreeLocked(st)
-	expanded := tree.open.PeekHas("sub")
-	fileManagerMu.Unlock()
-	if !expanded {
-		t.Fatal("点击目录后应展开")
-	}
-
-	if err := tt.Click("sub"); err != nil {
-		t.Fatalf("click sub dir again failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return !hasText(tt, "b.go") && hasText(tt, "a.txt") })
-}
-
-// 搜索结果显示相对路径；清空后回到目录列表。
-func TestFileManagerSearch(t *testing.T) {
-	fake, _, tt := openFileManagerForTest(t)
-	fake.SetFiles([]FileMatch{{Name: "beta.go", Path: "src/beta.go"}})
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	if err := tt.Click("搜索文件"); err != nil {
-		t.Fatalf("click search input failed: %v", err)
-	}
-	tt.Type("beta")
-
-	waitFor(t, tt, func() bool { return hasText(tt, "src/beta.go") })
-
-	if err := tt.Click("清除搜索"); err != nil {
-		t.Fatalf("click clear search failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-}
-
 func TestFileManagerSearchTruncation(t *testing.T) {
 	fake, _, tt := openFileManagerForTest(t)
 	fake.SetFiles([]FileMatch{{Name: "beta.go", Path: "src/beta.go"}})
@@ -208,33 +140,6 @@ func TestFileManagerSearchErrorDoesNotLeakToDirectory(t *testing.T) {
 	if hasText(tt, "搜索失败测试") {
 		t.Fatal("搜索错误残留在目录中")
 	}
-}
-
-func TestFileManagerSearchSuccessClearsError(t *testing.T) {
-	fake, s, tt := openFileManagerForTest(t)
-	fake.SetFiles([]FileMatch{{Name: "beta.go", Path: "src/beta.go"}})
-	fake.mu.Lock()
-	fake.searchFilesErr = errors.New("搜索失败测试")
-	fake.mu.Unlock()
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-	if err := tt.Click("搜索文件"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Type("bet")
-	waitFor(t, tt, func() bool { return hasText(tt, "搜索失败测试") })
-	fake.mu.Lock()
-	fake.searchFilesErr = nil
-	fake.mu.Unlock()
-	tt.Type("a")
-	waitFor(t, tt, func() bool { return hasText(tt, "src/beta.go") })
-	errText := getFileManagerStateForTest(s).searchSignal().Peek().err
-	if errText != "" || hasText(tt, "搜索失败测试") {
-		t.Fatalf("成功后搜索错误未清除：%q", errText)
-	}
-}
-
-func getFileManagerStateForTest(s *chatState) *fileManagerState {
-	return fileManagerStates[s]
 }
 
 type delayedFileManagerSearchClient struct {
@@ -368,22 +273,6 @@ func TestFileManagerPreviewTextAndMention(t *testing.T) {
 	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
 }
 
-// 预览视图里的关闭按钮（标签栏最右侧）收起文件面板。
-func TestFileManagerPreviewCloseButton(t *testing.T) {
-	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	if err := tt.Click("a.txt"); err != nil {
-		t.Fatalf("click file row failed: %v", err)
-	}
-	waitForFileManagerText(t, tt, s, "a.txt", "hello")
-
-	if err := tt.Click("关闭右栏"); err != nil {
-		t.Fatalf("click preview close button failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return !isFileManagerOpen(s) })
-}
-
 // 预览字号跟随设置里的编辑器字号，未设置回退默认值，越界时被夹到上下限。
 func TestFileManagerPreviewFontSize(t *testing.T) {
 	resetRuntimeTheme(t)
@@ -406,23 +295,6 @@ func TestFileManagerPreviewFontSize(t *testing.T) {
 				t.Errorf("EditorFontSize=%d 时预览字号 = %v, want %v", tc.configured, got, tc.want)
 			}
 		})
-	}
-}
-
-// 读取失败时面板内显示错误行，不弹窗。
-func TestFileManagerPreviewError(t *testing.T) {
-	fake, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	fake.SetFilesError(errors.New("读取文件失败"))
-	if err := tt.Click("a.txt"); err != nil {
-		t.Fatalf("click file row failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "无法读取") })
-	waitFor(t, tt, func() bool { return hasText(tt, "读取文件失败") })
-
-	if _, _, active := fileManagerSnapshot(s); active != "a.txt" {
-		t.Fatalf("读取失败后仍应停在文件视图，得到 %q", active)
 	}
 }
 

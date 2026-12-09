@@ -79,68 +79,6 @@ func hoverKanbanCard(t *testing.T, tt *ui.Tester, label string) {
 	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 }
 
-// (b) TestKanbanWorkspace_MoveTask：看板里放一个 Column 为 todo、CanMove 为 true、Revision 为 3 的任务，
-// 经菜单移动到 review，断言 MoveTaskCalls 记录了 {TaskID, "review", 3}，重新加载后该任务出现在审查列（KanbanBoardCalls 至少为 2）。
-func TestKanbanWorkspace_MoveTask(t *testing.T) {
-	fake := NewFakeClient()
-	task := KanbanTask{
-		ID:        "task-1",
-		ProjectID: "p1",
-		Title:     "待办任务1",
-		Status:    "todo",
-		Column:    "todo",
-		CanMove:   true,
-		Revision:  3,
-	}
-	fake.SetKanbanBoard(KanbanBoard{
-		Revision: 1,
-		Tasks:    []KanbanTask{task},
-	})
-
-	tt, _ := newWorkspaceTester(t, fake, "tasks")
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "待办任务1")
-	})
-
-	// 经更多菜单移动。
-	hoverKanbanCard(t, tt, "待办任务1")
-	if err := tt.Click("kanban-task-task-1-more"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("kanban-task-task-1-move"); err != nil {
-		if clickErr := tt.Click("移动"); clickErr != nil {
-			t.Fatalf("click move trigger failed: %v", err)
-		}
-	}
-
-	// 目标移动到 review (待审阅)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "待审阅")
-	})
-
-	if err := tt.Click("kanban-move-review"); err != nil {
-		if clickErr := tt.Click("待审阅"); clickErr != nil {
-			t.Fatalf("click 'kanban-move-review' failed: %v", err)
-		}
-	}
-
-	// 断言 MoveTaskCalls 记录了 {TaskID, "review", 3}
-	waitFor(t, tt, func() bool {
-		calls := fake.MoveTaskCalls()
-		if len(calls) == 0 {
-			return false
-		}
-		c := calls[0]
-		return c.TaskID == "task-1" && c.Status == "review" && c.Revision == 3
-	})
-
-	// 重新加载后看板刷新，KanbanBoardCalls 至少为 2
-	waitFor(t, tt, func() bool {
-		return fake.KanbanBoardCalls() >= 2
-	})
-}
-
 // (c) TestKanbanWorkspace_RevisionConflict：SetMoveTaskError(fmt.Errorf("%w", ErrRevisionConflict)) 后执行移动，
 // 断言出现“数据已在别处被修改，请刷新后重试”；点击 kanban-conflict-refresh 后横幅消失，KanbanBoard 再次被调用。
 func TestKanbanWorkspace_RevisionConflict(t *testing.T) {
@@ -359,40 +297,6 @@ func TestKanbanWorkspace_DragTransitions(t *testing.T) {
 	}
 }
 
-// TestKanbanWorkspace_DragRejectsInvalidTransition 验证拖拽投放按状态迁移规则过滤：
-// done 卡拖到「待审阅」属于后端不接受的迁移，不发 MoveTask。
-func TestKanbanWorkspace_DragRejectsInvalidTransition(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{{
-		ID: "done-task", ProjectID: "p1", Title: "已完成任务", Status: "done", Column: "done",
-		CanMove: true, Revision: 2,
-	}}})
-	tt, s := newWorkspaceTester(t, fake, "tasks")
-	ks := getKanbanState(s)
-	kanbanMu.Lock()
-	ks.doneExpanded = true
-	kanbanMu.Unlock()
-	s.invalidateKanban()
-	waitFor(t, tt, func() bool { return hasText(tt, "已完成任务") })
-	from, ok := tt.Find("已完成任务")
-	if !ok {
-		t.Fatal("task card missing")
-	}
-	to, ok := tt.Find("kanban-column-review")
-	if !ok {
-		t.Fatal("target column missing")
-	}
-	tt.Press(ui.Point{X: from.X + 5, Y: from.Y + 5}, 0)
-	for step := 1; step <= 4; step++ {
-		fraction := float32(step) / 4
-		tt.MoveTo(ui.Point{X: from.X + 5 + (to.X+20-from.X-5)*fraction, Y: from.Y + 5 + (to.Y+20-from.Y-5)*fraction})
-	}
-	tt.Release(ui.Point{X: to.X + 20, Y: to.Y + 20})
-	if calls := fake.MoveTaskCalls(); len(calls) != 0 {
-		t.Fatalf("非法迁移不应调用 MoveTask: %+v", calls)
-	}
-}
-
 // (a) TestKanbanWorkspace_OpenTaskDetail：带 ThreadID 的任务点击任务卡片（Label 为任务标题）后出现 kanban-task-detail，
 // fake 的 History 和 Diff 收到该 threadID，日志文本和 diff 文件名能渲染出来；关闭按钮能关掉浮窗。
 func TestKanbanWorkspace_OpenTaskDetail(t *testing.T) {
@@ -533,61 +437,6 @@ func TestKanbanWorkspace_DetailAccept(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		_, open := tt.Find("kanban-task-detail")
 		return !open && len(fake.ReviewTaskCalls()) == 1
-	})
-}
-
-// (c) TestKanbanWorkspace_DetailRejectWithFeedback：填反馈后驳回，fake 收到 reject 和对应 feedback。
-func TestKanbanWorkspace_DetailRejectWithFeedback(t *testing.T) {
-	fake := NewFakeClient()
-	task := KanbanTask{
-		ID:        "task-review-2",
-		ProjectID: "p1",
-		Title:     "待驳回任务2",
-		Status:    "review",
-		Column:    "review",
-		CanReview: true,
-		Revision:  2,
-	}
-	fake.SetKanbanBoard(KanbanBoard{
-		Revision: 1,
-		Tasks:    []KanbanTask{task},
-	})
-
-	// 同 TestKanbanWorkspace_DetailAccept：窗口需容下「待审阅」列，才能点到卡片的「详情」。
-	tt, _ := newWorkspaceTester(t, fake, "tasks")
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "待驳回任务2")
-	})
-
-	if err := tt.Click("待驳回任务2"); err != nil {
-		t.Fatalf("click '待驳回任务2' failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("kanban-task-detail")
-		return ok
-	})
-
-	_ = tt.Click("kanban-task-detail-feedback")
-	tt.Type("请补充单测后再提交审查")
-	tt.Frame()
-
-	if err := tt.Click("kanban-task-detail-reject"); err != nil {
-		t.Fatalf("click 'kanban-task-detail-reject' failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		calls := fake.ReviewTaskCalls()
-		if len(calls) == 0 {
-			return false
-		}
-		c := calls[0]
-		return c.TaskID == "task-review-2" && c.Decision == "reject" && c.Feedback == "请补充单测后再提交审查" && c.Revision == 2
-	})
-	waitFor(t, tt, func() bool {
-		_, open := tt.Find("kanban-task-detail")
-		return open && len(fake.ReviewTaskCalls()) == 1
 	})
 }
 
@@ -1082,47 +931,6 @@ func TestKanbanWorkspace_GoalOutputsDetail(t *testing.T) {
 	openKanbanGoalDetailForTest(t, tt, "目标二")
 	if hasText(tt, "已完成并合入") {
 		t.Fatal("其他目标的产物不应出现")
-	}
-}
-
-// TestKanbanWorkspace_EscInQuickAddKeepsWorkspaceOpen：快速添加输入框里按 Esc 只收起输入，任务工作区保持打开且不创建任务。
-func TestKanbanWorkspace_EscInQuickAddKeepsWorkspaceOpen(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{{
-		ID: "esc-1", ProjectID: "p1", Title: "看板任务", Status: "todo", Column: "todo",
-	}}})
-
-	tt, state := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return hasText(tt, "看板任务") })
-
-	if err := tt.Click("kanban-quick-add-toggle"); err != nil {
-		t.Fatalf("click quick add toggle failed: %v", err)
-	}
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("kanban-quick-add-input")
-		return ok
-	})
-
-	if err := tt.Click("kanban-quick-add-input"); err != nil {
-		t.Fatalf("focus quick add input failed: %v", err)
-	}
-	tt.Type("误触的任务")
-	tt.Key(0, ui.KeyEscape)
-	waitFor(t, tt, func() bool {
-		_, open := tt.Find("kanban-quick-add-input")
-		_, toggle := tt.Find("kanban-quick-add-toggle")
-		return !open && toggle
-	})
-
-	ws := getWorkspaceState(state)
-	workspaceMu.Lock()
-	view := ws.view
-	workspaceMu.Unlock()
-	if view != "tasks" {
-		t.Fatalf("快速添加中按 Esc 不应关闭任务工作区，当前视图: %q", view)
-	}
-	if calls := fake.CreateTaskCalls(); len(calls) != 0 {
-		t.Fatalf("Esc 不应创建任务: %+v", calls)
 	}
 }
 

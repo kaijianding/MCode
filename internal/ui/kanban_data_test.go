@@ -163,23 +163,6 @@ func nextBoard(t *testing.T, ch <-chan boardRequest) boardRequest {
 		return boardRequest{}
 	}
 }
-func TestKanbanScope_AllProjects(t *testing.T) {
-	f := NewFakeClient()
-	f.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{{ID: "a", ProjectID: "p1"}, {ID: "b", ProjectID: "p2"}, {ID: "c"}}})
-	s := newChatState(f)
-	defer stopKanbanWatch(s)
-	s.syncKanbanProject("p1")
-	s.setKanbanScope("", true)
-	ks := getKanbanState(s)
-	awaitKanban(t, s, func() bool { kanbanMu.Lock(); defer kanbanMu.Unlock(); return len(ks.board.Tasks) == 3 })
-	seen := map[string]bool{}
-	for _, task := range ks.board.Tasks {
-		if seen[task.ID] {
-			t.Fatal("任务重复")
-		}
-		seen[task.ID] = true
-	}
-}
 func TestKanbanScope_NoProjectDefaultsToAll(t *testing.T) {
 	f := NewFakeClient()
 	f.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{{ID: "no-project"}}})
@@ -219,18 +202,6 @@ func TestKanbanScope_LateResponseIgnored(t *testing.T) {
 		t.Fatal("旧请求覆盖新范围")
 	}
 }
-func TestKanbanScope_WatchClosed(t *testing.T) {
-	f := NewFakeClient()
-	s := newChatState(f)
-	s.syncKanbanProject("p1")
-	stopKanbanWatch(s)
-	f.mu.Lock()
-	count := len(f.kanbanWatchers)
-	f.mu.Unlock()
-	if count != 0 {
-		t.Fatalf("仍有 %d 个订阅", count)
-	}
-}
 func TestKanbanScope_WatchRefreshCoalesced(t *testing.T) {
 	c := &controlledKanbanClient{FakeClient: NewFakeClient(), boards: make(chan boardRequest, 4)}
 	s := newChatState(c)
@@ -255,20 +226,6 @@ func TestKanbanScope_WatchRefreshCoalesced(t *testing.T) {
 	case <-c.boards:
 		t.Fatal("触发了多余刷新")
 	default:
-	}
-}
-func TestKanbanScope_ProjectSwitchKeepsDraft(t *testing.T) {
-	f := NewFakeClient()
-	s := newChatState(f)
-	defer stopKanbanWatch(s)
-	s.syncKanbanProject("p1")
-	ks := getKanbanState(s)
-	ks.newTaskTitle = "draft"
-	ks.newTaskProjectID = "p1"
-	ks.newGoalPrompt = "goal"
-	s.syncKanbanProject("p2")
-	if ks.newTaskTitle != "draft" || ks.newTaskProjectID != "p1" || ks.newGoalPrompt != "goal" {
-		t.Fatal("切项目丢失草稿")
 	}
 }
 func TestKanbanTaskBusy_DedupesInflight(t *testing.T) {

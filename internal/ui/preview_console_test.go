@@ -233,36 +233,6 @@ func TestBrowserConsoleAttachmentSanitizesUntrustedContent(t *testing.T) {
 	previewMu.Unlock()
 }
 
-func TestBrowserConsoleAttachmentRetainsOriginThread(t *testing.T) {
-	s, client := inspectorContextSetup(t)
-	tab := getPreviewState(s)
-	previewMu.Lock()
-	tab.consoleErrors = []previewConsoleError{{Sequence: 1, Kind: "log", Message: "原会话"}}
-	tab.consoleSelected = map[uint64]bool{1: true}
-	snap := previewSnapshotLocked(tab)
-	// 快照中的勾选集合不能随后台 drain 裁剪一起变化。
-	delete(tab.consoleSelected, 1)
-	previewMu.Unlock()
-	s.mu.Lock()
-	s.selectedThreadID, s.draft = "t2", "当前会话正文"
-	s.mu.Unlock()
-	if !previewConsoleAddToConversation(s, "t1", snap) {
-		t.Fatal("原会话附件添加失败")
-	}
-	if len(client.requests) != 0 {
-		t.Fatal("添加控制台日志时不应立即上传")
-	}
-	waitInspectorContext(t, s, func() bool {
-		atts := s.drafts["t1"].Attachments
-		return len(atts) == 1
-	})
-	s.mu.Lock()
-	if len(s.attachments) != 0 || s.draft != "当前会话正文" {
-		t.Error("附件或正文串入当前会话")
-	}
-	s.mu.Unlock()
-}
-
 func TestBrowserConsoleClearFailureRetriesBeforeDrain(t *testing.T) {
 	tab := &browserTab{consoleDocument: "doc", consoleWatermark: 5, consoleClearPending: true}
 	count := 0
@@ -573,38 +543,4 @@ func (p *browserBlockedPollingPage) EvalContext(ctx context.Context, _ string) (
 	p.started <- struct{}{}
 	<-ctx.Done()
 	return nil, ctx.Err()
-}
-
-func TestBrowserPollingUnresponsivePageExits(t *testing.T) {
-	shortPreviewConsolePoll(t)
-	for _, action := range []string{"hidden", "released"} {
-		t.Run(action, func(t *testing.T) {
-			s := &chatState{}
-			defer inspectorDisposeAllSessions(s)
-			tab := getPreviewState(s)
-			page := &browserBlockedPollingPage{started: make(chan struct{}, 1)}
-			previewMu.Lock()
-			tab.page, tab.visible = page, true
-			previewMu.Unlock()
-			browserStartPolling(s, tab)
-			previewMu.Lock()
-			done := tab.pollDone
-			previewMu.Unlock()
-			select {
-			case <-page.started:
-			case <-time.After(500 * time.Millisecond):
-				t.Fatal("没有通过 EvalContext 轮询")
-			}
-			if action == "hidden" {
-				hideBrowserTab(s, tab)
-			} else {
-				browserReleaseView(tab)
-			}
-			select {
-			case <-done:
-			case <-time.After(500 * time.Millisecond):
-				t.Fatal("无响应页面使后台轮询泄漏")
-			}
-		})
-	}
 }

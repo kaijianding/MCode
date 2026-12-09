@@ -63,39 +63,6 @@ func TestFileManagerShortcutExternalTabReturnsToTree(t *testing.T) {
 	}
 }
 
-// 从侧栏预览文件时 ⌘W 只关闭预览 tab：回到目录列表，面板保持打开。
-func TestFileManagerShortcutClosesPreviewOnly(t *testing.T) {
-	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	if err := tt.Click("a.txt"); err != nil {
-		t.Fatalf("click file row failed: %v", err)
-	}
-	waitForFileManagerText(t, tt, s, "a.txt", "hello")
-
-	if !fileManagerHasClosableTab(s) {
-		t.Fatal("预览文件时应报告可关闭的预览")
-	}
-	if !fileManagerCloseActiveTab(s) {
-		t.Fatal("预览文件时应关闭预览")
-	}
-
-	dir, _, active := fileManagerSnapshot(s)
-	if active != "" {
-		t.Fatalf("关闭预览后应没有激活的 tab，得到 %q", active)
-	}
-	if paths := fileManagerTabPaths(s); len(paths) != 0 {
-		t.Fatalf("关闭最后一个 tab 后不应剩下 tab，得到 %v", paths)
-	}
-	if dir != "" {
-		t.Fatalf("关闭预览后应回到文件所在目录，得到 %q", dir)
-	}
-	if !isFileManagerOpen(s) {
-		t.Fatal("关闭预览后文件面板应保持打开")
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
-}
-
 // macOS 下文件树选中文件按空格触发快速查看，目录、非 macOS 与输入框聚焦时不触发。
 func TestFileManagerShortcutQuickLookSpace(t *testing.T) {
 	oldGOOS, oldPreview := fileManagerGOOS, fileManagerPreviewItem

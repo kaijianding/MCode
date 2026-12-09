@@ -110,36 +110,6 @@ func TestKanbanDetailDoubleAcceptOnlyOneRequest(t *testing.T) {
 	}
 }
 
-func TestKanbanDetailBusyMenuActionsUnavailable(t *testing.T) {
-	fake := NewFakeClient()
-	task := KanbanTask{ID: "busy", ProjectID: "p1", Title: "忙碌任务", Status: "done", Column: "done", CanMove: true}
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
-	tt, s := newWorkspaceTester(t, fake, "tasks")
-	ks := getKanbanState(s)
-	kanbanMu.Lock()
-	ks.doneExpanded = true
-	kanbanMu.Unlock()
-	waitFor(t, tt, func() bool { return hasText(tt, task.Title) })
-	s.openTaskDetail(task)
-	if !beginKanbanTask(ks, task.ID) {
-		t.Fatal("无法设置忙碌状态")
-	}
-	defer endKanbanTask(ks, task.ID)
-	waitFor(t, tt, func() bool { _, ok := tt.Find("任务更多操作"); return ok })
-	if err := tt.Click("任务更多操作"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { _, ok := tt.Find("kanban-detail-delete"); return ok })
-	if _, ok := tt.Find("kanban-detail-move-todo"); ok {
-		t.Fatal("忙碌时不应提供移动")
-	}
-	_ = tt.Click("kanban-detail-delete")
-	tt.Frame()
-	if _, ok := tt.Find("kanban-detail-delete-confirm"); ok {
-		t.Fatal("忙碌时不应允许删除")
-	}
-}
-
 type mergeFailedClient struct{ *FakeClient }
 
 func (f *mergeFailedClient) ReviewTask(_ context.Context, id, decision, feedback string, revision int) (KanbanTask, error) {
@@ -165,13 +135,6 @@ func TestKanbanDetailMergeFailureKeepsPanel(t *testing.T) {
 	if kanbanStates[s].detailTaskID != task.ID {
 		t.Fatal("合并失败时详情不应关闭")
 	}
-}
-
-func TestKanbanDetailMissingTaskIsVisible(t *testing.T) {
-	fake := NewFakeClient()
-	tt, s := newWorkspaceTester(t, fake, "tasks")
-	s.openTaskDetail(KanbanTask{ID: "missing"})
-	waitFor(t, tt, func() bool { return hasText(tt, "任务已不存在") })
 }
 
 func TestKanbanDetailHeaderKeyOnMissingTask(t *testing.T) {

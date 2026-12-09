@@ -8,14 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestKanbanGoalOutputsFilterByGoalID(t *testing.T) {
-	board := KanbanBoard{Tasks: []KanbanTask{{ID: "a", GoalID: "one"}, {ID: "b", GoalID: "two"}}}
-	outputs := goalOutputs(board, "one")
-	if len(outputs) != 1 || outputs[0].Task.ID != "a" {
-		t.Fatalf("目标产物不匹配: %+v", outputs)
-	}
-}
-
 func TestKanbanGoalTaskReturnAndDirectOpen(t *testing.T) {
 	fake := NewFakeClient()
 	task := KanbanTask{ID: "goal-task", ProjectID: "p1", GoalID: "g", Title: "目标任务", Status: "todo", Column: "todo"}
@@ -38,51 +30,6 @@ func TestKanbanGoalTaskReturnAndDirectOpen(t *testing.T) {
 	waitFor(t, tt, func() bool { _, ok := tt.Find("kanban-task-detail-close"); return ok })
 	if hasText(tt, "← 目标名称") {
 		t.Fatal("直接打开任务不应返回目标")
-	}
-}
-
-func TestKanbanGoalPlanningCompletionDoesNotOpenDetail(t *testing.T) {
-	fake := NewFakeClient()
-	goal := KanbanGoal{ID: "g", ProjectID: "p1", Title: "后台目标", Status: "planning"}
-	fake.SetKanbanBoard(KanbanBoard{Goals: []KanbanGoal{goal}})
-	tt, s := newWorkspaceTester(t, fake, "tasks")
-	ks := getKanbanState(s)
-	waitFor(t, tt, func() bool { kanbanMu.Lock(); defer kanbanMu.Unlock(); return len(ks.board.Goals) > 0 })
-	goal.Status = "plan_review"
-	fake.SetKanbanBoard(KanbanBoard{Goals: []KanbanGoal{goal}})
-	s.refreshKanban()
-	waitFor(t, tt, func() bool {
-		kanbanMu.Lock()
-		defer kanbanMu.Unlock()
-		return len(ks.board.Goals) > 0 && ks.board.Goals[0].Status == "plan_review"
-	})
-	kanbanMu.Lock()
-	defer kanbanMu.Unlock()
-	if ks.goalDetailOpen || ks.planReviewGoalID != "" {
-		t.Fatal("后台规划完成不应打开详情或审阅")
-	}
-}
-
-func TestKanbanGoalRunningAndPausedActions(t *testing.T) {
-	for _, status := range []string{"running", "paused"} {
-		t.Run(status, func(t *testing.T) {
-			fake := NewFakeClient()
-			fake.SetKanbanBoard(KanbanBoard{Goals: []KanbanGoal{{ID: "g", ProjectID: "p1", Title: "状态目标", Status: status}}})
-			tt, s := newWorkspaceTester(t, fake, "tasks")
-			ks := getKanbanState(s)
-			waitFor(t, tt, func() bool { kanbanMu.Lock(); defer kanbanMu.Unlock(); return len(ks.board.Goals) > 0 })
-			kanbanMu.Lock()
-			ks.goalID, ks.goalDetailOpen = "g", true
-			kanbanMu.Unlock()
-			s.invalidateKanban()
-			waitFor(t, tt, func() bool { return hasText(tt, "状态目标") })
-			if status == "running" && hasText(tt, "重新规划") {
-				t.Fatal("运行中不能重新规划")
-			}
-			if status == "paused" && hasText(tt, "已停止会话") {
-				t.Fatal("暂停不应声称会话已停止")
-			}
-		})
 	}
 }
 

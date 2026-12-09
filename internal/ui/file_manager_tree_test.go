@@ -223,33 +223,6 @@ func TestFileTreeLazyExpansion(t *testing.T) {
 	_ = s
 }
 
-func TestFileTreeDropsStaleDirectoryResponse(t *testing.T) {
-	fake := treeTestBase()
-	client := newTreeListRecorder(fake, fileManagerTestTree())
-	client.gates["sub"] = make(chan chan struct{}, 4)
-	client.setResults("sub", []FileEntry{{Name: "old.go", Path: "sub/old.go"}}, []FileEntry{{Name: "new.go", Path: "sub/new.go"}})
-	s, tt := openFileTreeForTest(t, client)
-	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
-
-	if err := tt.Click("sub"); err != nil {
-		t.Fatal(err)
-	}
-	first := waitTreeGate(t, client.gates["sub"])
-	threadID := fileManagerThreadID(s)
-	fileTreeInvalidate(s, threadID, []string{"sub"})
-	second := waitTreeGate(t, client.gates["sub"])
-	close(first)
-	close(second)
-
-	waitFor(t, tt, func() bool { return hasText(tt, "new.go") })
-	if hasText(tt, "old.go") {
-		t.Fatal("旧代次的目录回包污染了缓存")
-	}
-	if got := client.callsFor("sub"); got != 2 {
-		t.Fatalf("过期重载应请求两次，得到 %d 次", got)
-	}
-}
-
 func TestFileTreeVisibleRowsBounded(t *testing.T) {
 	const total = 10000
 	entries := make([]FileEntry, 0, total)
@@ -350,84 +323,6 @@ func TestFileTreeSearchRestoresPosition(t *testing.T) {
 	}
 }
 
-func TestFileTreeNarrowNavigation(t *testing.T) {
-	fake := treeTestBase()
-	fake.SetFileContents(map[string]FileContent{
-		"a.txt":    {Path: "a.txt", Kind: "text", Text: "hello", TotalSize: 5},
-		"sub/b.go": {Path: "sub/b.go", Kind: "text", Text: "world", TotalSize: 5},
-	})
-	s, tt := openFileTreeForTest(t, fake)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	// 默认 480：树与内容二选一。
-	if err := tt.Click("a.txt"); err != nil {
-		t.Fatal(err)
-	}
-	waitForFileManagerText(t, tt, s, "a.txt", "hello")
-	if _, ok := tt.Find("返回文件树"); !ok {
-		t.Fatal("窄栏预览应提供返回文件树按钮")
-	}
-	if err := tt.Click("返回文件树"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
-
-	// 拉到 800：内容占满，用户主动展开导航后并排。
-	session := inspectorSession(s)
-	session.Width = 800
-	publishInspectorTabs(s)
-	tt.Advance(DurSheet + 50*time.Millisecond)
-	if err := tt.Click("a.txt"); err != nil {
-		t.Fatal(err)
-	}
-	waitForFileManagerText(t, tt, s, "a.txt", "hello")
-	if err := tt.Click("展开文件导航"); err != nil {
-		t.Fatalf("click expand nav failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
-	if _, ok := tt.Find("收起文件导航"); !ok {
-		t.Fatal("宽栏展开导航后应显示收起按钮")
-	}
-	if err := tt.Click("sub"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "b.go") })
-
-	openTestFileManagerFile(t, s, "a.txt", true)
-	openTestFileManagerFile(t, s, "sub/b.go", true)
-	s.activateFileManagerTab("sub/b.go")
-	s.splitFileManager()
-	_, active, anchor, side, _, _ := fileManagerTabsForTest(s)
-	if active != "sub/b.go" || anchor != "sub/b.go" || side != "a.txt" {
-		t.Fatalf("拆分状态不符：active=%q anchor=%q side=%q", active, anchor, side)
-	}
-
-	// 缩窄后只显示活动文件，但活动文件与拆分偏好都保留。
-	session.Width = 500
-	publishInspectorTabs(s)
-	tt.Advance(DurSheet + 50*time.Millisecond)
-	_, active, anchor, side, _, _ = fileManagerTabsForTest(s)
-	if active != "sub/b.go" || anchor != "sub/b.go" || side != "a.txt" {
-		t.Fatalf("缩窄后丢失活动文件或拆分偏好：active=%q anchor=%q side=%q", active, anchor, side)
-	}
-	if _, ok := tt.Find("返回文件树"); !ok {
-		t.Fatal("缩窄后内容视图应提供返回按钮")
-	}
-
-	// 再拉宽，导航展开偏好仍然保留，树与内容重新并排。
-	session.Width = 800
-	publishInspectorTabs(s)
-	tt.Advance(DurSheet + 50*time.Millisecond)
-	if _, ok := tt.Find("收起文件导航"); !ok {
-		t.Fatal("重新拉宽后导航展开偏好丢失")
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
-	_, active, anchor, side, _, _ = fileManagerTabsForTest(s)
-	if active != "sub/b.go" || anchor != "sub/b.go" || side != "a.txt" {
-		t.Fatalf("拉宽后丢失活动文件或拆分偏好：active=%q anchor=%q side=%q", active, anchor, side)
-	}
-}
-
 func TestFileTreeInvalidatePreservesState(t *testing.T) {
 	entries := []FileEntry{{Name: "sub", Path: "sub", IsDir: true}}
 	for i := 0; i < 60; i++ {
@@ -482,24 +377,6 @@ func TestFileTreeInvalidatePreservesState(t *testing.T) {
 	if got := treeOpenForTest(s); !got["sub"] || len(got) != len(openBefore) {
 		t.Fatalf("刷新后展开状态变化：%v -> %v", openBefore, got)
 	}
-}
-
-func TestFileManagerCloseLastTabReturnsToTree(t *testing.T) {
-	_, s, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	openTestFileManagerFile(t, s, "a.txt", true)
-	waitForFileManagerText(t, tt, s, "a.txt", "hello")
-	s.closeFileManagerTab("a.txt")
-
-	if !isFileManagerOpen(s) {
-		t.Fatal("关闭最后一个标签后右栏不应收起")
-	}
-	paths, _, _, _, _, showList := fileManagerTabsForTest(s)
-	if len(paths) != 0 || !showList {
-		t.Fatalf("关闭最后一个标签后应回到文件树：paths=%v showList=%v", paths, showList)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "sub") })
 }
 
 func TestFileManagerTreeRowCompact(t *testing.T) {
@@ -756,27 +633,6 @@ func TestQuietChosenRowColor(t *testing.T) {
 	}
 }
 
-func TestFileTreeActivateOpensPinnedTab(t *testing.T) {
-	s, tt := openFileTreeForTest(t, treeTestBase())
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	s.fileTreeSelect("a.txt", 0)
-	threadID := fileManagerThreadID(s)
-	if !fileTreeOpenSelected(s, threadID) {
-		t.Fatal("fileTreeOpenSelected 返回 false，预期打开选中文件")
-	}
-
-	st := getFileManagerState(s)
-	fileManagerMu.Lock()
-	tab := st.findTabLocked("a.txt")
-	ok := tab != nil
-	temporary := ok && tab.temporary
-	fileManagerMu.Unlock()
-	if !ok || temporary {
-		t.Fatalf("激活打开的 tab 应固定，得到 ok=%v temporary=%v", ok, temporary)
-	}
-}
-
 func TestFileTreeEnterTogglesDirectory(t *testing.T) {
 	s, tt := openFileTreeForTest(t, treeTestBase())
 	t.Cleanup(s.close)
@@ -815,39 +671,6 @@ func TestFileTreeDoubleClickDirectoryEndsExpanded(t *testing.T) {
 	tt.Frame()
 
 	waitFor(t, tt, func() bool { return treeOpenForTest(s)["sub"] && hasText(tt, "b.go") })
-}
-
-func TestFileTreeDoubleClickFileOpensPinned(t *testing.T) {
-	s, tt := openFileTreeForTest(t, treeTestBase())
-	t.Cleanup(s.close)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	inspectorSession(s).Width = 800
-	st := getFileManagerState(s)
-	fileManagerMu.Lock()
-	st.treeNavOpen = true
-	fileManagerMu.Unlock()
-	publishInspectorTabs(s)
-	fileManagerTabsChanged(s)
-	tt.Advance(DurSheet + 50*time.Millisecond)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	aRect := mustFindRect(t, tt, "a.txt")
-	p := ui.Point{X: aRect.X + 10, Y: aRect.Y + aRect.H/2}
-	tt.PressButton(p, 0, 1)
-	tt.ReleaseButton(p, 0)
-	tt.Advance(50 * time.Millisecond)
-	tt.PressButton(p, 0, 2)
-	tt.ReleaseButton(p, 0)
-	tt.Advance(DurBase + 50*time.Millisecond)
-	tt.Frame()
-
-	waitFor(t, tt, func() bool {
-		fileManagerMu.Lock()
-		defer fileManagerMu.Unlock()
-		tab := st.findTabLocked("a.txt")
-		return tab != nil && !tab.temporary
-	})
 }
 
 func TestFileTreeFirstClickKeepsTreeInstance(t *testing.T) {

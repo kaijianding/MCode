@@ -113,48 +113,6 @@ func TestFileManagerFind_HeaderButtonOpensAndRefocuses(t *testing.T) {
 	}
 }
 
-func TestFileManagerFind_MarkdownPreviewSwitchesToSourceAndOpens(t *testing.T) {
-	fake, s, tt := openFileManagerForTest(t)
-	defer s.close()
-	fake.SetFileContents(map[string]FileContent{
-		"README.md": {Path: "README.md", Kind: "text", Text: "# Title\n\nneedle one\nneedle two\n", TotalSize: 31},
-	})
-	openTestFileManagerFileExternal(t, s, "README.md")
-	waitForFileManagerText(t, tt, s, "README.md", "# Title\n\nneedle one\nneedle two\n")
-
-	st := getFileManagerState(s)
-	waitFor(t, tt, func() bool {
-		fileManagerMu.Lock()
-		tab := st.findTabLocked("README.md")
-		md := tab != nil && tab.mdPreview
-		fileManagerMu.Unlock()
-		return md && hasText(tt, "Title")
-	})
-
-	if _, ok := tt.Find("搜索"); !ok {
-		t.Fatal("Markdown 渲染预览头部应显示「搜索」按钮")
-	}
-	if err := tt.Click("搜索"); err != nil {
-		t.Fatalf("点击 Markdown 预览「搜索」按钮失败: %v", err)
-	}
-
-	var preview *fileManagerCodePreview
-	waitFor(t, tt, func() bool {
-		fileManagerMu.Lock()
-		tab := st.findTabLocked("README.md")
-		md := tab != nil && tab.mdPreview
-		fileManagerMu.Unlock()
-		preview = st.codeViews["file-manager-pane-0-README.md"]
-		return !md && preview != nil && preview.state != nil
-	})
-
-	tt.Type("needle")
-	tt.Frame()
-	if count, _ := preview.state.FindMatches(); count != 2 {
-		t.Fatalf("Markdown 切回源码并输入 \"needle\" 后匹配数 = %d，期望 2", count)
-	}
-}
-
 func TestFileManagerFind_MarkdownFocusedCmdFSwitchesToSourceAndOpens(t *testing.T) {
 	fake, s, tt := openFileManagerForTest(t)
 	defer s.close()

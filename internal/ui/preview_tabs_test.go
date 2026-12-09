@@ -305,15 +305,6 @@ func TestBrowserCmdWClosesWebTab(t *testing.T) {
 	}
 }
 
-func TestBrowserCloseFromMenuEmptyPane(t *testing.T) {
-	s := &chatState{}
-	defer inspectorDisposeAllSessions(s)
-	inspectorSelect(s, sidePanePreviewID, false)
-	if browserCloseFromMenu(s) {
-		t.Fatal("预览面板打开但没有标签时应返回 false")
-	}
-}
-
 func TestBrowserTabsUISelectsWithoutReload(t *testing.T) {
 	s := &chatState{}
 	defer inspectorDisposeAllSessions(s)

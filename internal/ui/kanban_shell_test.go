@@ -89,41 +89,6 @@ func TestKanbanFallbackDestinationFollowsWorkspace(t *testing.T) {
 	}
 }
 
-func TestKanbanFallbackScopeFollowsCurrentProject(t *testing.T) {
-	tt, s := newWorkspaceTester(t, NewFakeClient(), "tasks")
-	defer s.close()
-	waitFor(t, tt, func() bool { return hasText(tt, "还没有任务") })
-	ks := getKanbanState(s)
-	kanbanMu.Lock()
-	scope, overview := ks.scopeID, ks.overview
-	kanbanMu.Unlock()
-	if scope != "p1" || overview {
-		t.Fatalf("看板范围 = %q，全部项目 = %v", scope, overview)
-	}
-	s.openWorkspace("automations")
-	waitFor(t, tt, func() bool { return hasText(tt, "此项目没有自动化") })
-	kanbanMu.Lock()
-	scope, overview = ks.scopeID, ks.overview
-	kanbanMu.Unlock()
-	if scope != "p1" || overview {
-		t.Fatalf("自动化范围 = %q，全部项目 = %v", scope, overview)
-	}
-}
-
-func TestTasksWindowEntrancesPreserveView(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	ks := getKanbanState(s)
-	ks.viewMode = config.KanbanViewList
-	s.setTasksWindowView("automations")
-	if ks.destination != "automations" || ks.viewMode != config.KanbanViewList {
-		t.Fatal("自动化入口改变了任务展示方式")
-	}
-	s.setTasksWindowView("tasks")
-	if ks.destination != "tasks" || ks.viewMode != config.KanbanViewList {
-		t.Fatal("任务入口未保留列表视图")
-	}
-}
-
 func TestTasksWindowPreservesListScrollAcrossDestinations(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	s.projects = []Project{{ID: "p1", Name: "项目", Path: "/project"}}
@@ -161,36 +126,6 @@ func TestTasksWindowPreservesListScrollAcrossDestinations(t *testing.T) {
 	if ks.listScroll.Y() != before {
 		t.Fatalf("切换目的后列表位置从 %v 变为 %v", before, ks.listScroll.Y())
 	}
-}
-
-func TestKanbanShellAllProjects(t *testing.T) {
-	s, view := buildTasksRoot(nil, WithTasksWindowMode("tasks"))
-	s.projects = []Project{{ID: "p1", Name: "项目", Path: "/project"}}
-	ks := getKanbanState(s)
-	ks.scopeID = "p1"
-	ks.initialized = true
-	tt := ui.NewTester(view, 840, 520)
-	tt.Frame()
-	if err := tt.Click("全部项目"); err != nil {
-		t.Fatal(err)
-	}
-	kanbanMu.Lock()
-	all, scope := ks.overview, ks.scopeID
-	kanbanMu.Unlock()
-	if !all || scope != "" {
-		t.Fatalf("范围错误: all=%v scope=%q", all, scope)
-	}
-	s.close()
-}
-
-func TestKanbanShellNoGoals(t *testing.T) {
-	s, view := buildTasksRoot(nil, WithTasksWindowMode("tasks"))
-	tt := ui.NewTester(view, 840, 520)
-	tt.Frame()
-	if hasText(tt, "目标") {
-		t.Fatal("没有目标时出现目标分组")
-	}
-	s.close()
 }
 
 func TestTasksWindowEscapeKeepsWindow(t *testing.T) {

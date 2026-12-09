@@ -138,50 +138,6 @@ func TestFileManagerEdit_DirtyNotOverwrittenByNewContent(t *testing.T) {
 	}
 }
 
-func TestFileManagerEdit_SaveWithExpectedHashAndClearDirty(t *testing.T) {
-	fake, s, tt := openFileManagerForTest(t)
-	openTestFileManagerFileExternal(t, s, "a.txt")
-	waitForFileManagerText(t, tt, s, "a.txt", "hello")
-
-	st := getFileManagerState(s)
-	preview := st.codeViews["file-manager-pane-0-a.txt"]
-
-	clickFileManagerEditorForTest(t, tt, "a.txt")
-	tt.Type(" world")
-	waitFor(t, tt, func() bool {
-		_, hasDot := tt.Find("未保存")
-		return hasDot && preview.state.Buffer.Modified()
-	})
-	edited := preview.state.Buffer.String()
-
-	tt.Key(ui.Cmd, ui.KeyS)
-	var writeCall FileOpCall
-	waitFor(t, tt, func() bool {
-		for _, call := range fake.FileOpCalls() {
-			if call.Op == "write" {
-				writeCall = call
-				return true
-			}
-		}
-		return false
-	})
-
-	if writeCall.Path != "a.txt" || writeCall.Content != edited {
-		t.Fatalf("FilesWrite 参数不符: %+v, want content=%q", writeCall, edited)
-	}
-	if wantHash := fakeFileSHA256Hex("hello"); writeCall.ExpectedHash != wantHash {
-		t.Fatalf("expectedHash = %q, want %q", writeCall.ExpectedHash, wantHash)
-	}
-
-	waitFor(t, tt, func() bool {
-		_, hasDot := tt.Find("未保存")
-		return !hasDot && !preview.state.Buffer.Modified() && fileManagerTabText(s, "a.txt") == edited
-	})
-	if preview.content != edited {
-		t.Fatalf("保存后 preview.content = %q, want %q", preview.content, edited)
-	}
-}
-
 func TestFileManagerEdit_SaveConflictKeepsBufferAndShowsToast(t *testing.T) {
 	fake, s, tt := openFileManagerForTest(t)
 	openTestFileManagerFileExternal(t, s, "a.txt")

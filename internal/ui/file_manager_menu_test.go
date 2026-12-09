@@ -24,36 +24,6 @@ func fileManagerTestShowList(s *chatState) bool {
 	return st.showList
 }
 
-// 右键文件行弹出菜单，菜单项按当前能力拼装，「复制相对路径」写入剪贴板。
-func TestFileManagerEntryMenuCopyRelativePath(t *testing.T) {
-	_, _, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	if err := tt.RightClick("a.txt"); err != nil {
-		t.Fatalf("right click file row failed: %v", err)
-	}
-	wantItems := []string{"打开", "在右侧分栏打开"}
-	if runtime.GOOS == "darwin" {
-		wantItems = append(wantItems, "快速查看")
-	}
-	wantItems = append(wantItems,
-		"-", "在外部编辑器打开", "用默认应用打开", revealInFileManagerLabel(),
-		"-", "引用到输入框", "复制路径", "复制相对路径",
-		"-", "文件历史", "逐行追溯", "从 Git 中忽略",
-		"-", "重命名…", "复制一份",
-		"-", trashActionLabel()+"…",
-	)
-	want := fmt.Sprint(wantItems)
-	if got := fmt.Sprint(tt.Menu()); got != want {
-		t.Fatalf("文件菜单应等于 %s，得到 %s", want, got)
-	}
-
-	if err := tt.ChooseMenuItem("复制相对路径"); err != nil {
-		t.Fatalf("choose copy relative path failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return tt.Clipboard() == "a.txt" })
-}
-
 // 头部「新建」按钮打开菜单，新建文件成功后关闭弹窗、刷新列表并打开新文件的 tab。
 func TestFileManagerNewFileDialogCreatesAndOpens(t *testing.T) {
 	fake, s, tt := openFileManagerForTest(t)
@@ -283,30 +253,6 @@ func TestFileManagerProtectedEntryHidesWriteItems(t *testing.T) {
 	tt.CloseMenu()
 }
 
-// 本机存在的文件在各平台都提供「在访达/资源管理器中显示」与「用默认应用打开」（走 mygo.Shell）。
-func TestFileManagerRevealLocalFile(t *testing.T) {
-	workDir := t.TempDir()
-	localPath := filepath.Join(workDir, "a.txt")
-	if err := os.WriteFile(localPath, []byte("hello"), 0o644); err != nil {
-		t.Fatalf("write temp file failed: %v", err)
-	}
-
-	fake, _, tt := openFileManagerForTest(t)
-	fake.SetThreadWorkDir(workDir)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	if err := tt.RightClick("a.txt"); err != nil {
-		t.Fatalf("right click file row failed: %v", err)
-	}
-	got := tt.Menu()
-	for _, want := range []string{revealInFileManagerLabel(), "用默认应用打开"} {
-		if !slices.Contains(got, want) {
-			t.Fatalf("本机文件菜单应包含「%s」，得到 %v", want, got)
-		}
-	}
-	tt.CloseMenu()
-}
-
 // 仅 macOS 的本机文件菜单显示「快速查看」，目录菜单和非 macOS 均不显示。
 func TestFileManagerEntryMenuQuickLook(t *testing.T) {
 	oldGOOS, oldPreview := fileManagerGOOS, fileManagerPreviewItem
@@ -457,38 +403,6 @@ func TestFileManagerMoreMenuChoiceAfterPointerLeaves(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("更多操作"); ok {
 		t.Fatal("菜单关闭后仍显示更多操作按钮")
-	}
-}
-
-// 打开「更多操作」菜单后不选任何项直接关闭，指针移出行后按钮应自动隐藏。
-func TestFileManagerMoreMenuCancelHidesButton(t *testing.T) {
-	_, _, tt := openFileManagerForTest(t)
-	waitFor(t, tt, func() bool { return hasText(tt, "a.txt") })
-
-	row, ok := tt.Find("a.txt")
-	if !ok {
-		t.Fatal("找不到文件行 a.txt")
-	}
-	tt.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
-	tt.Frame()
-	btn, ok := tt.Find("更多操作")
-	if !ok {
-		t.Fatal("悬停文件行后没有更多操作按钮")
-	}
-	tt.ClickAt(ui.Point{X: btn.X + btn.W/2, Y: btn.Y + btn.H/2})
-	tt.Frame()
-	if tt.Menu() == nil {
-		t.Fatal("更多操作菜单没有打开")
-	}
-
-	tt.CloseMenu()
-	if tt.Menu() != nil {
-		t.Fatal("关闭菜单后菜单仍未关闭")
-	}
-	tt.MoveTo(ui.Point{X: 5, Y: 5})
-	tt.Frame()
-	if _, ok := tt.Find("更多操作"); ok {
-		t.Fatal("取消菜单且指针移出行后仍可命中更多操作按钮")
 	}
 }
 

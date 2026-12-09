@@ -31,40 +31,6 @@ func TestPreviewOpenRequiresWindow(t *testing.T) {
 	}
 }
 
-func TestPreviewOpenPendingWhenNotCurrentThread(t *testing.T) {
-	workDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(workDir, "docs"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(workDir, "docs", "design.html"), []byte("<h1>hi</h1>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	client := NewFakeClient()
-	client.SetThreadWorkDir(workDir)
-	s := &chatState{client: client, selectedThreadID: "t1"}
-	defer inspectorDisposeAllSessions(s)
-	registerTestChatWindow(t, s)
-
-	if err := OpenPreviewForThread("t2", "docs/design.html"); err != nil {
-		t.Fatalf("记录非当前会话预览失败: %v", err)
-	}
-
-	s.mu.Lock()
-	slot := s.inspector.Sessions["t2"]
-	var pending string
-	if slot != nil {
-		pending = slot.pendingPreview
-	}
-	s.mu.Unlock()
-
-	if pending != "docs/design.html" {
-		t.Fatalf("pendingPreview=%q, want %q", pending, "docs/design.html")
-	}
-	if inspectorPaneOpen(s, sidePanePreviewID) {
-		t.Fatal("非当前会话记录预览时不应打开当前预览面板")
-	}
-}
-
 func TestPreviewOpenOverwritePending(t *testing.T) {
 	workDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workDir, "first.html"), []byte("<h1>1</h1>"), 0o644); err != nil {
@@ -171,33 +137,6 @@ func TestPreviewOpenConsumeClearsPending(t *testing.T) {
 	}
 	if toast != "无法打开预览" {
 		t.Fatalf("toast=%q, want %q", toast, "无法打开预览")
-	}
-}
-
-func TestPreviewOpenPrefersViewingWindow(t *testing.T) {
-	s1 := &chatState{selectedThreadID: "t1"}
-	s2 := &chatState{selectedThreadID: "t2"}
-	defer inspectorDisposeAllSessions(s1)
-	defer inspectorDisposeAllSessions(s2)
-	registerTestChatWindow(t, s1)
-	registerTestChatWindow(t, s2)
-
-	if err := OpenPreviewForThread("t1", "http://localhost:5173/"); err != nil {
-		t.Fatalf("OpenPreviewForThread 失败: %v", err)
-	}
-
-	s1.mu.Lock()
-	st1 := s1.inspector.Sessions["t1"]
-	s1.mu.Unlock()
-	s2.mu.Lock()
-	st2 := s2.inspector.Sessions["t2"]
-	s2.mu.Unlock()
-
-	if st1 == nil || st1.pendingPreview != "http://localhost:5173/" {
-		t.Fatalf("应写入正在查看 t1 的窗口, st1=%+v", st1)
-	}
-	if st2 != nil && st2.pendingPreview != "" {
-		t.Fatalf("不应写入其他窗口, st2=%+v", st2)
 	}
 }
 

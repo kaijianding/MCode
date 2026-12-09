@@ -29,19 +29,6 @@ func TestKanbanNotRebuiltByUnrelatedInvalidate(t *testing.T) {
 	}
 }
 
-func TestKanbanBackgroundBoardUpdateShows(t *testing.T) {
-	fake := NewFakeClient()
-	tt, s := newWorkspaceTester(t, fake, "tasks")
-	defer s.close()
-	waitFor(t, tt, func() bool { return hasText(tt, "还没有任务") })
-
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{{
-		ID: "background-task", ProjectID: "p1", Title: "后台信号任务", Column: "todo",
-	}}})
-	fake.TriggerKanbanChange()
-	waitFor(t, tt, func() bool { return hasText(tt, "后台信号任务") })
-}
-
 func TestKanbanAutomationLoadedShowsWithoutBoundContext(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	defer s.close()

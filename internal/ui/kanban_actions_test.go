@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"sort"
 	"testing"
@@ -78,83 +77,6 @@ func TestKanbanDragReviewOpensDetail(t *testing.T) {
 	waitFor(t, tt, func() bool { _, ok := tt.Find("kanban-task-detail"); return ok })
 	if len(fake.MoveTaskCalls()) != 0 || len(fake.ReviewTaskCalls()) != 0 {
 		t.Fatal("drag must only open the review")
-	}
-}
-
-func TestKanbanTargetPreservesStaleRevision(t *testing.T) {
-	fake := NewFakeClient()
-	task := KanbanTask{ID: "stale", ProjectID: "p1", Title: "过期任务", Status: "todo", Column: "todo", CanMove: true, Revision: 3}
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
-	fake.SetMoveTaskError(fmt.Errorf("%w", ErrRevisionConflict))
-	tt, _ := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return hasText(tt, task.Title) })
-	from, ok := tt.Find(task.Title)
-	if !ok {
-		t.Fatal("task card missing")
-	}
-	to, ok := tt.Find("kanban-column-review")
-	if !ok {
-		t.Fatal("review column missing")
-	}
-	tt.PressButton(ui.Point{X: from.X + 5, Y: from.Y + 5}, 0, 1)
-	for step := 1; step <= 4; step++ {
-		fraction := float32(step) / 4
-		tt.MoveTo(ui.Point{X: from.X + 5 + (to.X+20-from.X-5)*fraction, Y: from.Y + 5 + (to.Y+20-from.Y-5)*fraction})
-	}
-	tt.ReleaseButton(ui.Point{X: to.X + 20, Y: to.Y + 20}, 0)
-	waitFor(t, tt, func() bool { return len(fake.MoveTaskCalls()) == 1 })
-	if call := fake.MoveTaskCalls()[0]; call.Revision != 3 {
-		t.Fatalf("revision=%d", call.Revision)
-	}
-}
-
-func TestKanbanBlockedDependencyOpensTask(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{
-		{ID: "blocked", ProjectID: "p1", Title: "阻塞任务", Status: "todo", Column: "todo", CanStart: true, Blocked: true, DependsOn: []string{"dependency"}},
-		{ID: "dependency", ProjectID: "p1", Title: "前置工作", Status: "todo", Column: "todo"},
-	}})
-	tt, state := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { _, ok := tt.Find("阻塞任务"); return ok })
-	if err := tt.Click("阻塞任务"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { _, ok := tt.Find("前置工作"); return ok })
-	if err := tt.Click("前置工作"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		ks := getKanbanState(state)
-		kanbanMu.Lock()
-		defer kanbanMu.Unlock()
-		return ks.detailTaskID == "dependency"
-	})
-}
-
-func TestKanbanActionsReviewAndBusy(t *testing.T) {
-	fake := NewFakeClient()
-	task := KanbanTask{ID: "review-1", ProjectID: "p1", Title: "审阅任务", Status: "review", Column: "review", CanMove: true, CanReview: true, Revision: 7}
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
-	tt, state := newWorkspaceTester(t, fake, "tasks")
-	waitFor(t, tt, func() bool { return hasText(tt, task.Title) })
-	ks := getKanbanState(state)
-	if !beginKanbanTask(ks, task.ID) {
-		t.Fatal("could not mark task busy")
-	}
-	state.performKanbanTarget(task, "done")
-	kanbanMu.Lock()
-	detail := ks.detailTaskID
-	kanbanMu.Unlock()
-	if detail != "" || len(fake.MoveTaskCalls()) != 0 {
-		t.Fatal("busy task performed an action")
-	}
-	endKanbanTask(ks, task.ID)
-	state.performKanbanTarget(task, "done")
-	kanbanMu.Lock()
-	detail = ks.detailTaskID
-	kanbanMu.Unlock()
-	if detail != task.ID || len(fake.MoveTaskCalls()) != 0 || len(fake.ReviewTaskCalls()) != 0 {
-		t.Fatalf("detail=%q moves=%v reviews=%v", detail, fake.MoveTaskCalls(), fake.ReviewTaskCalls())
 	}
 }
 

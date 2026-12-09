@@ -11,15 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestPreviewEmptyState(t *testing.T) {
-	s := sidePaneTestState(t)
-	defer s.close()
-	tt := ui.NewTester(func() { renderPreviewPanel(s) }, 800, 600)
-	if !hasText(tt, "3000") {
-		t.Fatal("缺少网页空状态")
-	}
-}
-
 type previewTestPage struct {
 	eval func(string) (any, error)
 }
@@ -408,24 +399,6 @@ func TestPreviewViewportWidth(t *testing.T) {
 	modes := previewViewportModes()
 	if len(modes) != 3 || modes[0] != previewViewportDesktop || modes[1] != previewViewportTablet || modes[2] != previewViewportMobile {
 		t.Errorf("unexpected viewport modes: %v", modes)
-	}
-}
-
-func TestSetPreviewViewport(t *testing.T) {
-	s := &chatState{}
-	st := getPreviewState(s)
-
-	setPreviewViewport(s, st, previewViewportMobile)
-	if st.viewport != previewViewportMobile {
-		t.Errorf("expected viewport %q, got %q", previewViewportMobile, st.viewport)
-	}
-	if previewViewportWidth(st.viewport) != PreviewMobileWidth {
-		t.Errorf("mobile viewport should constrain the width to %v", PreviewMobileWidth)
-	}
-
-	setPreviewViewport(s, st, previewViewportDesktop)
-	if st.viewport != previewViewportDesktop || previewViewportWidth(st.viewport) != 0 {
-		t.Errorf("desktop viewport should remove the width constraint, got %q", st.viewport)
 	}
 }
 

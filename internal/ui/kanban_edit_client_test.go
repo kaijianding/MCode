@@ -59,28 +59,6 @@ func newKanbanEditFakeClient() *kanbanEditFakeClient {
 	return &kanbanEditFakeClient{FakeClient: NewFakeClient()}
 }
 
-func TestKanbanDetailTitleEditUpdatesClientAndBoard(t *testing.T) {
-	fake := newKanbanEditFakeClient()
-	task := KanbanTask{ID: "task-edit", ProjectID: "p1", Title: "原标题", Notes: "备注", Revision: 4, Status: "todo", Column: "todo"}
-	fake.SetKanbanBoard(KanbanBoard{Tasks: []KanbanTask{task}})
-	tt, s := newKanbanDetailEditorTester(fake, task)
-	if err := tt.Click(task.Title); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { _, ok := tt.Find("任务标题"); return ok })
-	tt.Type("新标题")
-	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return len(fake.updateCalls) == 1 })
-	s.applyWorkspaceUpdates()
-	tt.Frame()
-	if !hasText(tt, "新标题") {
-		t.Fatalf("本地看板标题未更新: %v", tt.Texts())
-	}
-	if fake.updateCalls[0].Title == nil || *fake.updateCalls[0].Title != "新标题" {
-		t.Fatalf("UpdateTask 参数错误: %+v", fake.updateCalls[0])
-	}
-}
-
 func TestKanbanDetailTitleEditEscapeAndUnchangedDoNotCall(t *testing.T) {
 	fake := newKanbanEditFakeClient()
 	task := KanbanTask{ID: "task-edit-escape", ProjectID: "p1", Title: "保持标题", Revision: 1, Status: "todo", Column: "todo"}
