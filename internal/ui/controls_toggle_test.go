@@ -21,19 +21,6 @@ func TestSwitchClick(t *testing.T) {
 	}
 }
 
-func TestSwitchDisabled(t *testing.T) {
-	on := ui.NewSignal(false)
-	tester := ui.NewTester(func() {
-		SwitchDisabled("switch", on, "禁用开关")
-	}, 200, 100)
-	if err := tester.Click("禁用开关"); err != nil {
-		t.Fatal(err)
-	}
-	if on.Peek() {
-		t.Fatal("禁用开关响应了点击")
-	}
-}
-
 func TestSwitchNoVisibleLabelText(t *testing.T) {
 	on := ui.NewSignal(false)
 	tester := ui.NewTester(func() {

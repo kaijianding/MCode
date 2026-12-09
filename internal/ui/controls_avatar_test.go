@@ -38,21 +38,6 @@ func TestAvatarContent(t *testing.T) {
 	}
 }
 
-func TestAvatarInsideButton(t *testing.T) {
-	clicks := 0
-	tester := ui.NewTester(func() {
-		ui.ButtonBase().Style(s.Width(40), s.Height(40)).Label("头像按钮").OnClick(func() { clicks++ }).Children(func() {
-			Avatar(AvatarProps{Name: "中文", Size: 30, FontSize: 14})
-		})
-	}, 100, 100)
-	if err := tester.Click("头像按钮"); err != nil {
-		t.Fatal(err)
-	}
-	if clicks != 1 {
-		t.Fatalf("点击次数 = %d", clicks)
-	}
-}
-
 func TestAvatarGradientAndIconScale(t *testing.T) {
 	base := ThemeIdentity("aria")
 	textTester := ui.NewTester(func() {

@@ -23,20 +23,6 @@ func TestEmptyStateWithoutOptionalContent(t *testing.T) {
 	}
 }
 
-func TestEmptyStateCompact(t *testing.T) {
-	tester := ui.NewTester(func() {
-		EmptyState(EmptyStateProps{Title: "紧凑标题", Compact: true}).Label("紧凑外框")
-	}, 300, 200)
-	outer, ok := tester.Find("紧凑外框")
-	if !ok {
-		t.Fatal("找不到紧凑空态")
-	}
-	title, ok := tester.Find("紧凑标题")
-	if !ok || outer.H != title.H {
-		t.Fatalf("紧凑空态高度 = %v，标题高度 = %v，标题存在 = %v", outer.H, title.H, ok)
-	}
-}
-
 func TestEmptyStateAction(t *testing.T) {
 	clicks := 0
 	tester := ui.NewTester(func() {

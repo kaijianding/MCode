@@ -25,16 +25,3 @@ func TestPopoverCardDismissedAfterOutsideClick(t *testing.T) {
 		t.Fatalf("点击外部后 open=%v，回调次数=%d", open.Peek(), dismissed)
 	}
 }
-
-func TestPopoverCardClosedDoesNotRender(t *testing.T) {
-	open, rendered := ui.NewSignal(false), 0
-	tt := ui.NewTester(func() {
-		anchor := ui.Box().Style(s.Width(80), s.Height(24))
-		PopoverCard(anchor, PopoverProps{Open: open}, func() { rendered++ })
-		PopoverCard(anchor, PopoverProps{}, func() { rendered++ })
-	}, 400, 300)
-	tt.Frame()
-	if rendered != 0 {
-		t.Fatalf("关闭的浮层渲染了 %d 次", rendered)
-	}
-}

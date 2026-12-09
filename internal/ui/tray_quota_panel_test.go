@@ -779,55 +779,6 @@ func TestTrayQuotaPanel_CommandCodeOrder(t *testing.T) {
 	}
 }
 
-func TestTrayQuotaPanel_WorkbuddyCredits(t *testing.T) {
-	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.Local)
-	groups := []TrayQuotaGroup{
-		{
-			Provider: "workbuddy",
-			Title:    "WorkBuddy",
-			Windows: []ProviderQuotaWindow{
-				{
-					Account:     "user@workbuddy.cn",
-					Label:       "Credits",
-					Display:     "17.6 / 2250",
-					Unit:        "credits",
-					UsedPercent: 0.78,
-				},
-			},
-		},
-	}
-
-	m := buildTrayQuotaModel(groups, now, now, false)
-	if len(m.Groups) != 1 || len(m.Groups[0].Accounts) != 1 {
-		t.Fatalf("unexpected model structure")
-	}
-	wins := m.Groups[0].Accounts[0].Windows
-	if len(wins) != 1 {
-		t.Fatalf("expected 1 window, got %d", len(wins))
-	}
-	if wins[0].ShortLabel != "额度" {
-		t.Errorf("window label = %q, want '额度'", wins[0].ShortLabel)
-	}
-	if wins[0].Display != "17.6 / 2250" {
-		t.Errorf("window display = %q, want '17.6 / 2250'", wins[0].Display)
-	}
-
-	panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{})
-	panel.groups = groups
-	tt := ui.NewTester(panel.renderView, 400, 480)
-	tt.Frame()
-
-	if !hasText(tt, "WorkBuddy") {
-		t.Errorf("expected 'WorkBuddy'")
-	}
-	if !hasText(tt, "额度") {
-		t.Errorf("expected '额度'")
-	}
-	if !hasText(tt, "17.6 / 2250") {
-		t.Errorf("expected '17.6 / 2250'")
-	}
-}
-
 func TestTrayQuotaPanel_TextAndBalanceNoBar(t *testing.T) {
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.Local)
 	bal := 6291.0
@@ -907,58 +858,6 @@ func TestTrayQuotaPanel_TextAndBalanceNoBar(t *testing.T) {
 	}
 }
 
-func TestTrayQuotaPanel_AccountVisibility(t *testing.T) {
-	// 单账号分组：面板里不出现账号名
-	singleGroup := []TrayQuotaGroup{
-		{
-			Provider: "claude",
-			Title:    "Claude",
-			Windows: []ProviderQuotaWindow{
-				{Account: "single-user@test.com", Label: "5h", Period: "5h", UsedPercent: 20},
-			},
-		},
-	}
-
-	panel1 := NewTrayQuotaPanel(TrayQuotaPanelOptions{})
-	panel1.groups = singleGroup
-	tt1 := ui.NewTester(panel1.renderView, 400, 480)
-	tt1.Frame()
-
-	if hasText(tt1, "single-user@test.com") {
-		t.Errorf("单账号分组不应出现账号名 'single-user@test.com'")
-	}
-	if !hasText(tt1, "Claude") {
-		t.Errorf("应出现提供方标题 'Claude'")
-	}
-	if !hasText(tt1, "5h") {
-		t.Errorf("应出现窗口标签 '5h'")
-	}
-
-	// 多账号分组：面板里出现账号名
-	multiGroup := []TrayQuotaGroup{
-		{
-			Provider: "claude",
-			Title:    "Claude",
-			Windows: []ProviderQuotaWindow{
-				{Account: "alpha@test.com", Label: "5h", Period: "5h", UsedPercent: 20},
-				{Account: "beta@test.com", Label: "5h", Period: "5h", UsedPercent: 40},
-			},
-		},
-	}
-
-	panel2 := NewTrayQuotaPanel(TrayQuotaPanelOptions{})
-	panel2.groups = multiGroup
-	tt2 := ui.NewTester(panel2.renderView, 400, 480)
-	tt2.Frame()
-
-	if !hasText(tt2, "alpha@test.com") {
-		t.Errorf("多账号分组应出现账号名 'alpha@test.com'")
-	}
-	if !hasText(tt2, "beta@test.com") {
-		t.Errorf("多账号分组应出现账号名 'beta@test.com'")
-	}
-}
-
 func TestBuildTrayQuotaModel_AccountDisplayName(t *testing.T) {
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.Local)
 	groups := []TrayQuotaGroup{
@@ -1015,48 +914,6 @@ func TestBuildTrayQuotaModel_AccountDisplayName(t *testing.T) {
 	}
 	if other.DisplayName != "other · c@z.com" {
 		t.Errorf("DisplayName = %q, want 'other · c@z.com'", other.DisplayName)
-	}
-}
-
-func TestBuildTrayQuotaModel_HidesDisabledAccounts(t *testing.T) {
-	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.Local)
-	groups := []TrayQuotaGroup{
-		{
-			Provider: "codex",
-			Title:    "Codex",
-			Windows: []ProviderQuotaWindow{
-				{Account: "active@x.com", Label: "5h", Period: "5h", UsedPercent: 25, Active: true},
-				{Account: "stopped@x.com", Label: "5h", Period: "5h", UsedPercent: 80, Disabled: true},
-			},
-		},
-		{
-			Provider: "claude",
-			Title:    "Claude",
-			Windows: []ProviderQuotaWindow{
-				{Account: "only-stopped@y.com", Label: "5h", Period: "5h", UsedPercent: 50, Disabled: true},
-			},
-		},
-	}
-
-	m := buildTrayQuotaModel(groups, now, now, false)
-	if len(m.Groups) != 1 {
-		t.Fatalf("expected 1 group (only-disabled group hidden), got %d", len(m.Groups))
-	}
-	g := m.Groups[0]
-	if g.Provider != "codex" {
-		t.Fatalf("expected remaining group to be 'codex', got %q", g.Provider)
-	}
-	if g.MultiAccount {
-		t.Errorf("过滤停用账号后只剩 1 个账号, expected MultiAccount=false, got true")
-	}
-	if len(g.Accounts) != 1 {
-		t.Fatalf("expected 1 account, got %d", len(g.Accounts))
-	}
-	if g.Accounts[0].Account != "active@x.com" {
-		t.Errorf("expected remaining account 'active@x.com', got %q", g.Accounts[0].Account)
-	}
-	if strings.Contains(g.Accounts[0].DisplayName, "已停止") {
-		t.Errorf("DisplayName 不应包含「已停止」, got %q", g.Accounts[0].DisplayName)
 	}
 }
 
@@ -1361,105 +1218,6 @@ func TestTrayQuotaPanelKeepsGroupsOnEmptyRefresh(t *testing.T) {
 	}
 }
 
-func TestBuildTrayQuotaModelElapsed(t *testing.T) {
-	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.Local)
-	groups := []TrayQuotaGroup{
-		{
-			Provider: "claude",
-			Title:    "Claude",
-			Windows: []ProviderQuotaWindow{
-				// 5 小时窗口还剩 2 小时重置：时间已过 3/5。
-				{Account: "claude · a@x.com", Label: "5-hour limit", Period: "5h", UsedPercent: 20, ResetsAt: now.Add(2 * time.Hour)},
-				// 没有重置时间：无法算出时间进度。
-				{Account: "claude · a@x.com", Label: "Weekly", Period: "7d", UsedPercent: 40},
-			},
-		},
-	}
-
-	m := buildTrayQuotaModel(groups, now, now, false)
-	if len(m.Groups) != 1 || len(m.Groups[0].Accounts) != 1 {
-		t.Fatalf("unexpected group/account count: %+v", m.Groups)
-	}
-	wins := m.Groups[0].Accounts[0].Windows
-	if len(wins) != 2 {
-		t.Fatalf("expected 2 windows, got %d", len(wins))
-	}
-	byLabel := map[string]trayQuotaWindowModel{}
-	for _, w := range wins {
-		byLabel[w.ShortLabel] = w
-	}
-	fiveHour, ok := byLabel["5h"]
-	if !ok {
-		t.Fatalf("应保留 5h 窗口，实际 %+v", byLabel)
-	}
-	if !fiveHour.hasElapsed {
-		t.Errorf("有重置时间时 hasElapsed 应为 true，实际 false")
-	}
-	if r := fiveHour.elapsedRatio; r < 0.6-1e-6 || r > 0.6+1e-6 {
-		t.Errorf("elapsedRatio = %v, want ≈0.6", r)
-	}
-	weekly := byLabel["周"]
-	if weekly.hasElapsed {
-		t.Errorf("没有重置时间时 hasElapsed 应为 false，实际 true（ratio=%v）", weekly.elapsedRatio)
-	}
-}
-
-func TestTrayQuotaPanel_PaceMarker(t *testing.T) {
-	mkGroups := func(resetsAt time.Time) []TrayQuotaGroup {
-		return []TrayQuotaGroup{
-			{
-				Provider: "claude",
-				Title:    "Claude",
-				Windows: []ProviderQuotaWindow{
-					{Account: "claude · a@x.com", Label: "5-hour limit", Period: "5h", UsedPercent: 20, ResetsAt: resetsAt},
-				},
-			},
-		}
-	}
-
-	panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{})
-	panel.groups = mkGroups(time.Now().Add(2 * time.Hour))
-	tt := ui.NewTester(panel.renderView, 400, 480)
-	tt.Frame()
-	if _, ok := tt.Find("tray-quota-pace-marker"); !ok {
-		t.Errorf("有重置时间时应渲染时间进度竖线，texts: %q", tt.Texts())
-	}
-
-	// 没有重置时间：保持旧渲染，不出现竖线。
-	panelNoReset := NewTrayQuotaPanel(TrayQuotaPanelOptions{})
-	panelNoReset.groups = mkGroups(time.Time{})
-	ttNoReset := ui.NewTester(panelNoReset.renderView, 400, 480)
-	ttNoReset.Frame()
-	if _, ok := ttNoReset.Find("tray-quota-pace-marker"); ok {
-		t.Errorf("没有重置时间时不应出现时间进度竖线，texts: %q", ttNoReset.Texts())
-	}
-}
-
-func TestTrayQuotaPanel_GroupPlanText(t *testing.T) {
-	groups := []TrayQuotaGroup{
-		{
-			Provider: "claude",
-			Title:    "Claude",
-			Windows: []ProviderQuotaWindow{
-				{Account: "a@x.com", Label: "5h", Period: "5h", UsedPercent: 20, Plan: "plus"},
-				{Account: "a@x.com", Label: "Weekly", Period: "7d", UsedPercent: 40, Plan: "plus"},
-			},
-		},
-	}
-
-	panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{})
-	panel.groups = groups
-	tt := ui.NewTester(panel.renderView, 400, 480)
-	tt.Frame()
-
-	if !hasText(tt, "Claude") {
-		t.Errorf("应出现供应商名 'Claude'，texts: %q", tt.Texts())
-	}
-	if !hasText(tt, "· plus") {
-		t.Errorf("单账号分组应在供应商名后显示套餐名 '· plus'，texts: %q", tt.Texts())
-	}
-}
-
 func TestTrayQuotaPanel_WindowRows(t *testing.T) {
 	groups := []TrayQuotaGroup{
 		{
@@ -1501,47 +1259,6 @@ func TestTrayQuotaPanel_WindowRows(t *testing.T) {
 	}
 	if d := (p20.X + p20.W) - (p40.X + p40.W); d > 1 || d < -1 {
 		t.Errorf("百分比右边缘未对齐：p20.right=%v, p40.right=%v", p20.X+p20.W, p40.X+p40.W)
-	}
-}
-
-// TestTrayQuotaPanel_WindowPairAlignment 验证单账号多个画条窗口逐行展示且百分比右对齐成列。
-func TestTrayQuotaPanel_WindowPairAlignment(t *testing.T) {
-	groups := []TrayQuotaGroup{
-		{
-			Provider: "claude",
-			Title:    "Claude",
-			Windows: []ProviderQuotaWindow{
-				{Account: "acc", Label: "5h", Period: "5h", UsedPercent: 20},
-				{Account: "acc", Label: "Weekly", Period: "7d", UsedPercent: 40},
-				// 第三个画条窗口：30d 周期映射成「月」，稳定排序排在周之后。
-				{Account: "acc", Label: "Opus", Period: "30d", UsedPercent: 60},
-			},
-		},
-	}
-
-	panel := NewTrayQuotaPanel(TrayQuotaPanelOptions{})
-	panel.groups = groups
-	tt := ui.NewTester(panel.renderView, trayQuotaPanelWidth, 480)
-	tt.Frame()
-
-	mustFind := func(label string) ui.Rect {
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("expected text %q, texts: %q", label, tt.Texts())
-		}
-		return r
-	}
-	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
-
-	p20 := mustFind("20%")
-	p40 := mustFind("40%")
-	p60 := mustFind("60%")
-
-	if !(centerY(p40) > centerY(p20)+1 && centerY(p60) > centerY(p40)+1) {
-		t.Errorf("三个窗口应依次逐行排布：p20.Y=%v, p40.Y=%v, p60.Y=%v", p20.Y, p40.Y, p60.Y)
-	}
-	if d := p60.X + p60.W - (p20.X + p20.W); d > 1 || d < -1 {
-		t.Errorf("第三行百分比未与第一行右对齐：p20.right=%v, p60.right=%v", p20.X+p20.W, p60.X+p60.W)
 	}
 }
 

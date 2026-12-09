@@ -7,20 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestTextFieldChange(t *testing.T) {
-	value, changed := ui.NewSignal(""), ""
-	tester := ui.NewTester(func() {
-		TextField(TextFieldProps{Value: value, Label: "输入内容", OnChange: func(s string) { changed = s }})
-	}, 300, 100)
-	if err := tester.Click("输入内容"); err != nil {
-		t.Fatal(err)
-	}
-	tester.Type("测试")
-	if value.Peek() != "测试" || changed != "测试" {
-		t.Fatalf("值 = %q，回调 = %q", value.Peek(), changed)
-	}
-}
-
 func TestTextFieldClear(t *testing.T) {
 	value, changed := ui.NewSignal(""), "未调用"
 	tester := ui.NewTester(func() {

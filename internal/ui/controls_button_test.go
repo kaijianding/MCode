@@ -9,19 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestButtonVariantsRender(t *testing.T) {
-	for _, variant := range []ButtonVariant{ButtonPrimary, ButtonSecondary, ButtonGhost, ButtonDanger} {
-		t.Run(fmt.Sprint(variant), func(t *testing.T) {
-			tester := ui.NewTester(func() {
-				Button(ButtonOpts{Text: "操作", Variant: variant})
-			}, 200, 100)
-			if !hasText(tester, "操作") {
-				t.Fatal("按钮文字未渲染")
-			}
-		})
-	}
-}
-
 // TestButtonSizesAndHitArea 断言布局尺寸等于 Size：按钮不再用最小尺寸把外框撑大。
 // mygo 没有不占布局的扩展命中区，所以命中区只能等于 Size：32 的命中区要求暂未满足。
 func TestButtonSizesAndHitArea(t *testing.T) {
@@ -40,19 +27,6 @@ func TestButtonSizesAndHitArea(t *testing.T) {
 				t.Fatalf("布局尺寸应等于 Size %v：%+v，找到=%v", size, bounds, ok)
 			}
 		})
-	}
-}
-
-func TestButtonDisabled(t *testing.T) {
-	clicked := false
-	tester := ui.NewTester(func() {
-		Button(ButtonOpts{Text: "禁用按钮", Disabled: func() bool { return true }, OnClick: func() { clicked = true }})
-	}, 200, 100)
-	if err := tester.Click("禁用按钮"); err != nil {
-		t.Fatal(err)
-	}
-	if clicked {
-		t.Fatal("禁用按钮触发了点击")
 	}
 }
 

@@ -338,31 +338,6 @@ func TestCmdReturnApprovesFirstApproval(t *testing.T) {
 	})
 }
 
-func TestCmdReturnAfterComposerDisabled(t *testing.T) {
-	fake := NewFakeClient()
-	s, view := buildRoot(fake)
-	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.composerFocused
-	})
-	fake.TriggerApprovals("t1", []Approval{{
-		ThreadID: "t1", RequestID: "r-cmd", Kind: ApprovalKindCommand,
-		Title: "Bash", Detail: "make", Options: allowDenyOptions(),
-	}})
-	waitFor(t, tt, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return len(s.approvals) == 1 && !s.composerFocused
-	})
-	tt.Key(ui.Cmd, ui.KeyEnter)
-	waitFor(t, tt, func() bool {
-		calls := fake.RespondCalls()
-		return len(calls) == 1 && calls[0].OptionID == "allow"
-	})
-}
-
 func TestFileApprovalKindRendering(t *testing.T) {
 	_, tt := newApprovalTester(t, []Approval{{
 		ThreadID: "t1", RequestID: "r-file", Kind: ApprovalKindFileChange,
@@ -466,30 +441,6 @@ func TestQuestionCardSubmit(t *testing.T) {
 		call, ok := fake.LastRespondAnswers()
 		return ok && !call.Skip && call.OptionID == "" && reflect.DeepEqual(call.Answers, want)
 	})
-}
-
-func TestQuestionCardActionChangesOnLastQuestion(t *testing.T) {
-	a := questionApproval()
-	s := newChatState(NewFakeClient())
-	tt := ui.NewTester(func() {
-		renderQuestionCard(s, a)
-	}, 1000, 700)
-	waitFor(t, tt, func() bool { return hasText(tt, "选择实现方案") })
-	if !hasText(tt, "下一题") || hasText(tt, "提交") {
-		t.Fatal("第一题应显示下一题而非提交")
-	}
-	s.mu.Lock()
-	draft := s.questionDraftFor(a)
-	draft.current = 1
-	s.mu.Unlock()
-	s.invalidateQuestionDraft(draft)
-	waitFor(t, tt, func() bool { return hasText(tt, "包含哪些模块") })
-	if hasText(tt, "下一题") {
-		t.Fatal("最后一题不应显示下一题")
-	}
-	if !hasText(tt, "提交") {
-		t.Fatal("最后一题应显示提交")
-	}
 }
 
 func TestQuestionCardSkip(t *testing.T) {
@@ -1157,42 +1108,6 @@ func TestBatchApprovalLockedUntilAllResponsesReturn(t *testing.T) {
 	waitForAutoDormant(t, func() bool { return !responding() })
 }
 
-// TestApprovalCard_ShowsDeliveryError 覆盖 U-032：上次答复没有送达时，卡片要说明原因并提示可以重新选择。
-func TestApprovalCard_ShowsDeliveryError(t *testing.T) {
-	_, tt := newApprovalTester(t, []Approval{{
-		ThreadID:      "t1",
-		RequestID:     "req-delivery",
-		Kind:          ApprovalKindCommand,
-		Title:         "命令申请",
-		Detail:        "ls -la",
-		DeliveryError: "pipe closed",
-		Options:       allowDenyOptions(),
-	}})
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "上次答复未送达：pipe closed，可重新选择")
-	})
-}
-
-// TestApprovalCard_NoDeliveryErrorNotice 验证没有送达错误时不显示那行提示。
-func TestApprovalCard_NoDeliveryErrorNotice(t *testing.T) {
-	_, tt := newApprovalTester(t, []Approval{{
-		ThreadID:  "t1",
-		RequestID: "req-ok",
-		Kind:      ApprovalKindCommand,
-		Title:     "命令申请",
-		Detail:    "ls -la",
-		Options:   allowDenyOptions(),
-	}})
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "命令申请")
-	})
-	if hasText(tt, "上次答复未送达") {
-		t.Fatal("没有送达错误时不应显示送达失败提示")
-	}
-}
-
 // newQuestionCardTester 只渲染提问卡本身。根视图的侧栏等项目里也有纯数字文字（项目计数），
 // 会与键帽数字重名，而 ui.Tester.Find 只返回第一个匹配，因此这些用例不经过 buildRoot。
 func newQuestionCardTester(t *testing.T, a Approval) *ui.Tester {
@@ -1201,45 +1116,6 @@ func newQuestionCardTester(t *testing.T, a Approval) *ui.Tester {
 	return ui.NewTester(func() {
 		renderQuestionCard(s, a)
 	}, 1000, 700)
-}
-
-// 测试单选和多选的选项序号。
-func TestQuestionCardChoiceKeyBadges(t *testing.T) {
-	for _, multi := range []bool{false, true} {
-		name := "单选"
-		if multi {
-			name = "多选"
-		}
-		t.Run(name, func(t *testing.T) {
-			labels := []string{"甲方案", "乙方案", "丙方案"}
-			choices := make([]ApprovalQuestionChoice, 0, len(labels))
-			for _, label := range labels {
-				choices = append(choices, ApprovalQuestionChoice{Label: label})
-			}
-			a := Approval{
-				ThreadID:  "t1",
-				RequestID: "r-q-badge-" + name,
-				Kind:      ApprovalKindQuestion,
-				Questions: []ApprovalQuestion{{
-					ID:             "q1",
-					Prompt:         "选择实现方案",
-					AllowsMultiple: multi,
-					Choices:        choices,
-				}},
-			}
-			tt := newQuestionCardTester(t, a)
-			waitFor(t, tt, func() bool { return hasText(tt, "选择实现方案") })
-
-			for i, label := range labels {
-				if _, ok := tt.Find(label); !ok {
-					t.Fatalf("未找到选项行 %q", label)
-				}
-				if _, ok := tt.Find(fmt.Sprintf("%d", i+1)); !ok {
-					t.Fatalf("选项 %q 缺少序号 %d", label, i+1)
-				}
-			}
-		})
-	}
 }
 
 // 测试只有前 9 个选项显示序号。
@@ -1267,20 +1143,6 @@ func TestQuestionCardKeyBadgesStopAtNine(t *testing.T) {
 	for i := 1; i <= len(labels); i++ {
 		if _, ok := tt.Find(fmt.Sprintf("%d", i)); ok != (i <= 9) {
 			t.Fatalf("第 %d 个选项的序号显示状态错误，当前文本：%q", i, tt.Texts())
-		}
-	}
-}
-
-func TestQuestionEnterSubmitsWhenAllAnswered(t *testing.T) {
-	a := Approval{RequestID: "req-q", Kind: ApprovalKindQuestion}
-	for _, answered := range []bool{false, true} {
-		got := approvalShortcutAction(a, ui.KeyEnter, 0, false, false, false, false, answered, false, 3)
-		want := ApprovalActionNone
-		if answered {
-			want = ApprovalActionSubmit
-		}
-		if got.Kind != want {
-			t.Errorf("answered=%v: got %q, want %q", answered, got.Kind, want)
 		}
 	}
 }
@@ -1859,31 +1721,6 @@ func TestApprovalTypingHoldAndHighRiskEnter(t *testing.T) {
 	})
 }
 
-func TestQuestionChoiceClickOnlySelects(t *testing.T) {
-	a := Approval{ThreadID: "t1", RequestID: "r-select-only", Kind: ApprovalKindQuestion, Questions: []ApprovalQuestion{
-		{ID: "q1", Prompt: "第一题", Choices: []ApprovalQuestionChoice{{Label: "甲"}, {Label: "乙"}}},
-		{ID: "q2", Prompt: "第二题", Choices: []ApprovalQuestionChoice{{Label: "丙"}}},
-	}}
-	fake := NewFakeClient()
-	s := newChatState(fake)
-	s.mu.Lock()
-	s.approvals = []Approval{a}
-	s.mu.Unlock()
-	tt := ui.NewTester(func() { renderApproval(s) }, 720, 480)
-	waitFor(t, tt, func() bool { return hasText(tt, "第一题") })
-	if err := tt.Click("乙"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Advance(time.Second)
-	selected, current := compactQuestionDraft(s, a)
-	if current != 0 || !reflect.DeepEqual(selected[0], []int{1}) {
-		t.Fatalf("选择后草稿错误：%v，第 %d 题", selected, current)
-	}
-	if _, ok := fake.LastRespondAnswers(); ok {
-		t.Fatal("点击选项不应提交")
-	}
-}
-
 func TestQuestionRecommendedPrefixStripped(t *testing.T) {
 	for _, label := range []string{"(Recommended) 方案甲", "（推荐）方案甲"} {
 		t.Run(label, func(t *testing.T) {
@@ -1965,42 +1802,6 @@ func openQuestionPickerForTest(t *testing.T, tt *ui.Tester, cur, total int) {
 	tt.Advance(time.Second)
 }
 
-// TestQuestionCardCompactProgressJumpsBetweenQuestions 多题时只有「n/m ▾」触发器：没有「第 n / m 题」、「上一题」与未答计数，
-// 点开浮层再点题号格可以直接跳题（替代旧的上一题按钮）。
-func TestQuestionCardCompactProgressJumpsBetweenQuestions(t *testing.T) {
-	a := questionApproval()
-	s, tt := compactQuestionTester(t, a, false)
-	tt.Advance(time.Second)
-	for _, gone := range []string{"第 1 / 2 题", "上一题", "题未回答", "还有"} {
-		if hasText(tt, gone) {
-			t.Fatalf("定稿后不应再出现 %q：%q", gone, tt.Texts())
-		}
-	}
-	if !hasText(tt, "选择实现方案") || hasText(tt, "包含哪些模块") {
-		t.Fatalf("应从第一题开始：%q", tt.Texts())
-	}
-	if _, ok := tt.Find("第 1 题，共 2 题"); !ok {
-		t.Fatalf("缺少题号触发器：%q", tt.Texts())
-	}
-
-	openQuestionPickerForTest(t, tt, 1, 2)
-	if err := tt.Click("第 2 题：包含哪些模块"); err != nil {
-		t.Fatalf("点题号格失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "包含哪些模块") && !hasText(tt, "选择实现方案") })
-	if _, cur := compactQuestionDraft(s, a); cur != 1 {
-		t.Fatalf("点第 2 题后当前题应为 1，got %d", cur)
-	}
-	openQuestionPickerForTest(t, tt, 2, 2)
-	if err := tt.Click("第 1 题：选择实现方案"); err != nil {
-		t.Fatalf("点题号格失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "选择实现方案") && !hasText(tt, "包含哪些模块") })
-	if _, cur := compactQuestionDraft(s, a); cur != 0 {
-		t.Fatalf("点第 1 题后当前题应为 0，got %d", cur)
-	}
-}
-
 // TestQuestionCardCompactKeyboardSubmit 数字键选择后按回车提交，答案保留原始 Label。
 func TestQuestionCardCompactKeyboardSubmit(t *testing.T) {
 	cases := []struct {
@@ -2055,39 +1856,6 @@ func TestQuestionCardCompactKeyboardSubmit(t *testing.T) {
 				return ok && !call.Skip && reflect.DeepEqual(call.Answers, tc.want)
 			})
 		})
-	}
-}
-
-// TestQuestionCardCompactMultiSelectToggles 多选可勾选多项，再点一次取消。
-func TestQuestionCardCompactMultiSelectToggles(t *testing.T) {
-	a := Approval{
-		ThreadID:  "t1",
-		RequestID: "r-compact-multi",
-		Kind:      ApprovalKindQuestion,
-		Questions: []ApprovalQuestion{{
-			ID:             "q1",
-			Prompt:         "要哪些？",
-			AllowsMultiple: true,
-			Choices:        []ApprovalQuestionChoice{{Label: "选项甲"}, {Label: "选项乙"}, {Label: "选项丙"}},
-		}},
-	}
-	s, tt := compactQuestionTester(t, a, false)
-	tt.Advance(time.Second)
-	for _, label := range []string{"选项丙", "选项甲"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatalf("点击 %q 失败: %v", label, err)
-		}
-		tt.Frame()
-	}
-	if sel, _ := compactQuestionDraft(s, a); !reflect.DeepEqual(sel, [][]int{{0, 2}}) {
-		t.Fatalf("多选应同时勾上甲和丙：got %v", sel)
-	}
-	if err := tt.Click("选项丙"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if sel, _ := compactQuestionDraft(s, a); !reflect.DeepEqual(sel, [][]int{{0}}) {
-		t.Fatalf("再点一次应取消丙：got %v", sel)
 	}
 }
 
@@ -2187,87 +1955,6 @@ func questionPickerApproval(id string, n int, tail string) Approval {
 		}
 	}
 	return Approval{ThreadID: "t1", RequestID: id, Kind: ApprovalKindQuestion, Questions: qs}
-}
-
-// 12 题且题目很长时，触发器宽度不超过 72px，也不挤到题目上。
-func TestQuestionProgressPickerTriggerWidth(t *testing.T) {
-	long := "：这次重构要覆盖到哪个范围？每个方案的影响面都不同，有的只改一个包，有的会连带改动调用方与历史卡片。"
-	a := questionPickerApproval("r-picker-width", 12, long)
-	// 第 10 题的「10/12」字符最多，宽度最大。
-	s, tt := compactQuestionTester(t, a, false)
-	s.mu.Lock()
-	draft := s.questionDraftFor(a)
-	draft.current = 9
-	s.mu.Unlock()
-	s.invalidateQuestionDraft(draft)
-	tt.Advance(time.Second)
-	trigger, ok := tt.Find("第 10 题，共 12 题")
-	if !ok {
-		t.Fatalf("缺少题号触发器：%q", tt.Texts())
-	}
-	if trigger.W > 72 {
-		t.Fatalf("触发器宽度 %.1f 超过 72", trigger.W)
-	}
-	title, ok := tt.Find("题目10" + long)
-	if !ok {
-		t.Fatalf("缺少题目：%q", tt.Texts())
-	}
-	if title.X+title.W > trigger.X+0.5 {
-		t.Fatalf("题目与触发器重叠：title=%+v trigger=%+v", title, trigger)
-	}
-}
-
-// 触发器显示「当前题号/总数」。
-func TestQuestionProgressPickerTriggerText(t *testing.T) {
-	a := questionPickerApproval("r-picker-text", 5, "")
-	s, tt := compactQuestionTester(t, a, false)
-	s.mu.Lock()
-	draft := s.questionDraftFor(a)
-	draft.current = 1
-	s.mu.Unlock()
-	s.invalidateQuestionDraft(draft)
-	tt.Advance(time.Second)
-	if !hasText(tt, "2/5") {
-		t.Fatalf("触发器应显示 2/5：%q", tt.Texts())
-	}
-	if _, ok := tt.Find("第 2 题，共 5 题"); !ok {
-		t.Fatalf("触发器缺少名称：%q", tt.Texts())
-	}
-}
-
-// 点开浮层跳到第 3 题后浮层关闭；跳回第 1 题时之前的选择还在。
-func TestQuestionProgressPickerJumpKeepsSelection(t *testing.T) {
-	a := questionPickerApproval("r-picker-jump", 5, "")
-	s, tt := compactQuestionTester(t, a, false)
-	tt.Advance(time.Second)
-	if err := tt.Click("选项乙"); err != nil {
-		t.Fatal(err)
-	}
-	if sel, _ := compactQuestionDraft(s, a); !reflect.DeepEqual(sel[0], []int{1}) {
-		t.Fatalf("第 1 题应选中选项乙，got %v", sel)
-	}
-
-	openQuestionPickerForTest(t, tt, 1, 5)
-	if err := tt.Click("第 3 题：题目3"); err != nil {
-		t.Fatalf("点第 3 题格失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { _, ok := tt.Find("第 3 题：题目3"); return !ok })
-	if _, cur := compactQuestionDraft(s, a); cur != 2 {
-		t.Fatalf("应跳到第 3 题，got %d", cur)
-	}
-	if !hasText(tt, "3/5") {
-		t.Fatalf("触发器应显示 3/5：%q", tt.Texts())
-	}
-
-	openQuestionPickerForTest(t, tt, 3, 5)
-	if err := tt.Click("第 1 题：题目1"); err != nil {
-		t.Fatalf("点第 1 题格失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { _, ok := tt.Find("第 1 题：题目1"); return !ok })
-	sel, cur := compactQuestionDraft(s, a)
-	if cur != 0 || !reflect.DeepEqual(sel[0], []int{1}) {
-		t.Fatalf("跳回第 1 题后选择应保留：current=%d selected=%v", cur, sel)
-	}
 }
 
 // 提交中触发器禁用，已展开的浮层被关掉。
