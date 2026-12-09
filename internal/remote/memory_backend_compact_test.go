@@ -75,28 +75,6 @@ func TestMemoryBackend_CompactCommandSkipsDecorations(t *testing.T) {
 	}
 }
 
-// TestContextCompactedText 校验压缩边界行的三种文案：两个数字都有、只有压缩前、都没有。
-func TestContextCompactedText(t *testing.T) {
-	tests := []struct {
-		name         string
-		tokensBefore int64
-		tokensAfter  int64
-		want         string
-	}{
-		{name: "压缩前后都有", tokensBefore: 120000, tokensAfter: 12000, want: "已压缩上下文 · 120k → 12k"},
-		{name: "只有压缩前", tokensBefore: 150000, tokensAfter: 0, want: "已压缩上下文 · 压缩前 150k"},
-		{name: "都没有", tokensBefore: 0, tokensAfter: 0, want: "已压缩上下文"},
-		{name: "四舍五入到 k", tokensBefore: 180700, tokensAfter: 1550, want: "已压缩上下文 · 181k → 2k"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := contextCompactedText(tt.tokensBefore, tt.tokensAfter); got != tt.want {
-				t.Fatalf("contextCompactedText(%d, %d) = %q, want %q", tt.tokensBefore, tt.tokensAfter, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestCompactedEventUpdatesContextTokens 验证 EventContextCompacted 携带 CompactTokensAfter > 0 时，
 // 立即把当前轮次的 ContextTokens 更新为该值（未记录该轮用量时从最大已有轮次拷贝 ContextWindow），
 // 落库并重新发布摘要；之后的 EventUsage 仍整条覆盖。

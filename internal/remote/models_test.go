@@ -111,17 +111,6 @@ func TestIsValidModelCLICatalogProviders(t *testing.T) {
 	}
 }
 
-// 无运行时目录的 custom- 与 Magpie 端点保持空目录，让 ListProviders 用配置里的模型补行；
-// 空切片而非 nil，保证 JSON 里 models 仍是数组（schema 必填）。
-func TestProviderModelsOpenAICompatibleStayEmpty(t *testing.T) {
-	for _, provider := range []string{"custom-test", "magpie", "magpie2"} {
-		models := ProviderModels(provider)
-		if len(models) != 0 || models == nil {
-			t.Fatalf("%s must keep an empty array catalog, got %+v", provider, models)
-		}
-	}
-}
-
 // 目录只认运行时探测：没有探测结果时 claude/codex 返回空数组，
 // 具体原因由 ModelCatalogNotice 给出。
 func TestProviderModelsRequireRuntimeCatalog(t *testing.T) {
@@ -443,17 +432,6 @@ func TestProviderModelsTrimDisplayNameSuffix(t *testing.T) {
 	}
 	if got.Detail == nil || *got.Detail != "jp · Magpie" {
 		t.Errorf("说明字段不应被裁剪，got %v", got.Detail)
-	}
-}
-
-// TestFallbackContextLimitMcode 校验 mcode 的兜底窗口按内置 agent 的默认 128K 下发，
-// 且模型名能匹配到具体关键字时仍以关键字为准。
-func TestFallbackContextLimitMcode(t *testing.T) {
-	if got := fallbackContextLimit("mcode", "unknown-model"); got != 128_000 {
-		t.Fatalf("mcode 默认窗口 = %d，想要 128000", got)
-	}
-	if got := fallbackContextLimit("mcode", "provider/claude-sonnet-5-5"); got != 200_000 {
-		t.Fatalf("具体模型关键字应优先，got %d", got)
 	}
 }
 

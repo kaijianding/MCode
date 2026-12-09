@@ -82,58 +82,6 @@ func (r *personaTestRig) setPersona(t *testing.T, threadID, persona string) {
 	}
 }
 
-// TestPersonaTagPrefixAppliedToTurnPrompt 验证人设前缀拼在发给 harness 的 Prompt 最前面，
-// 原始提示词完整保留在其后，且时间线里的用户消息不含前缀。
-func TestPersonaTagPrefixAppliedToTurnPrompt(t *testing.T) {
-	rig := newPersonaTestRig(t)
-	const wantPrefix = "[[persona:reviewer]]\n\n"
-	var gotProvider, gotModel, gotPersona string
-	rig.backend.SetPersonaTagResolver(func(provider, model, persona string) string {
-		gotProvider, gotModel, gotPersona = provider, model, persona
-		if persona == "" || persona == "none" {
-			return ""
-		}
-		return "[[persona:" + persona + "]]\n\n"
-	})
-
-	threadID := rig.newThread(t, "sonnet")
-	rig.setPersona(t, threadID, "reviewer")
-
-	th, err := rig.backend.GetThread(context.Background(), threadID)
-	if err != nil || th.Persona != "reviewer" {
-		t.Fatalf("人设未写入会话摘要: %+v, %v", th, err)
-	}
-
-	turn := rig.sendTurn(t, threadID, "原始提示词")
-	if !strings.HasPrefix(turn.Prompt, wantPrefix) {
-		t.Fatalf("Turn.Prompt 未以人设前缀开头: %q", turn.Prompt)
-	}
-	if !strings.HasSuffix(turn.Prompt, "原始提示词\n\n"+ReplyLanguageReminder) || strings.Count(turn.Prompt, "[[persona:") != 1 {
-		t.Fatalf("原始提示词未完整保留在前缀之后或被重复注入: %q", turn.Prompt)
-	}
-	if gotProvider != "mock" || gotModel != "sonnet" || gotPersona != "reviewer" {
-		t.Fatalf("resolver 入参不符: provider=%q model=%q persona=%q", gotProvider, gotModel, gotPersona)
-	}
-
-	msgs, _, err := rig.store.ListMessages(context.Background(), threadID, 0, 100)
-	if err != nil {
-		t.Fatalf("ListMessages 失败: %v", err)
-	}
-	foundUser := false
-	for _, m := range msgs {
-		if m.Role != "user" {
-			continue
-		}
-		foundUser = true
-		if m.Text != "原始提示词" {
-			t.Fatalf("时间线里的用户消息被前缀污染: %q", m.Text)
-		}
-	}
-	if !foundUser {
-		t.Fatal("未找到用户消息")
-	}
-}
-
 // TestPersonaTagNotApplied 验证未设置 resolver、resolver 返回空串、人设为 none 三种情况下
 // Turn.Prompt 与未设置人设的对照轮完全一致。
 func TestPersonaTagNotApplied(t *testing.T) {

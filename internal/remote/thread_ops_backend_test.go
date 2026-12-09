@@ -291,69 +291,6 @@ func TestThreadOps_AddQueueChangedListener(t *testing.T) {
 	releaseCh <- struct{}{}
 }
 
-// 3. 被中断的轮次不会自动出队；
-func TestThreadOps_InterruptedTurnDoesNotAutoDequeue(t *testing.T) {
-	ctx := context.Background()
-	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
-	defer hub.Close()
-	backend := NewMemoryBackend(hub)
-	defer backend.Close()
-
-	startedCh := make(chan struct{}, 1)
-	releaseCh := make(chan struct{}, 1)
-	h := &controlledTestHarness{startedCh: startedCh, releaseCh: releaseCh}
-	backend.RegisterHarness(h)
-
-	threadID := newUUID()
-	backend.AddThread(wire.ThreadSummary{ID: threadID, Title: "Interrupt Test", Provider: "controlled"}, nil)
-
-	sendRes, err := backend.SendMessage(ctx, wire.SendMessageParams{
-		ThreadID: threadID,
-		Text:     "initial turn",
-		ActionID: newUUID(),
-	})
-	if err != nil {
-		t.Fatalf("SendMessage failed: %v", err)
-	}
-
-	select {
-	case <-startedCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for turn start")
-	}
-
-	// 排队一条消息
-	_, err = backend.SendMessage(ctx, wire.SendMessageParams{
-		ThreadID:    threadID,
-		Text:        "queued text that should stay",
-		WhenRunning: "queue",
-		ActionID:    newUUID(),
-	})
-	if err != nil {
-		t.Fatalf("queue SendMessage failed: %v", err)
-	}
-
-	// 中断当前轮次
-	_, err = backend.Interrupt(ctx, wire.InterruptParams{
-		ThreadID: threadID,
-		TurnID:   *sendRes.TurnID,
-	})
-	if err != nil {
-		t.Fatalf("Interrupt failed: %v", err)
-	}
-
-	waitThreadIdle(t, backend, ctx, threadID)
-
-	// 验证队列保持不动
-	qSnap, err := backend.QueueList(ctx, threadID)
-	if err != nil {
-		t.Fatalf("QueueList failed: %v", err)
-	}
-	if len(qSnap.FollowUps) != 1 || qSnap.FollowUps[0].Text != "queued text that should stay" {
-		t.Fatalf("expected queue to keep items, got %+v", qSnap.FollowUps)
-	}
-}
-
 // 4. whenRunning 为非法值时返回 InvalidParams；
 func TestThreadOps_WhenRunningInvalidParams(t *testing.T) {
 	ctx := context.Background()

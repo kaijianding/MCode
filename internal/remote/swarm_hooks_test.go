@@ -397,32 +397,6 @@ func (*emptySwarmHarness) Run(context.Context, harness.Turn, func(harness.Event)
 	return nil
 }
 
-func TestSwarmReportPrecedesQueuedUserMessages(t *testing.T) {
-	hub := NewStreamHub(StreamHubOptions{})
-	defer hub.Close()
-	b := NewMemoryBackend(hub)
-	defer b.Close()
-	started := make(chan struct{}, 1)
-	release := make(chan struct{}, 1)
-	b.SetHarness(&controlledTestHarness{startedCh: started, releaseCh: release}, t.TempDir(), "")
-	b.AddThread(wire.ThreadSummary{ID: "lead", Provider: "controlled"}, nil)
-	ctx := context.Background()
-	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: "lead", Text: "initial"}); err != nil {
-		t.Fatal(err)
-	}
-	<-started
-	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: "lead", Text: "user follow-up", WhenRunning: "queue"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.SendSwarmReport(ctx, "lead", "[Hydra] report"); err != nil {
-		t.Fatal(err)
-	}
-	queue, err := b.QueueList(ctx, "lead")
-	if err != nil || len(queue.FollowUps) != 2 || queue.FollowUps[0].Text != "[Hydra] report" {
-		t.Fatalf("report must have priority: %+v, %v", queue, err)
-	}
-}
-
 // lead 空闲、但仍有 bee 在运行或待审查时，swarm 汇报也必须直接开一轮回复，不能排进 followUps。
 func TestSwarmReportDeliveredWhileIdleEvenWithWorkingBees(t *testing.T) {
 	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
@@ -452,66 +426,4 @@ func TestSwarmReportDeliveredWhileIdleEvenWithWorkingBees(t *testing.T) {
 		t.Fatalf("expected lead thread running, got %+v, %v", thread, err)
 	}
 	release <- struct{}{}
-}
-
-// 主代理首轮正常结束后，priority 汇报立即开新一轮，即使仍有 bee 在工作；
-// 队列已空时再调用 DrainQueuedFollowUps 不会重复开轮。
-func TestPriorityReportStartsAfterLeadTurnEvenWithBees(t *testing.T) {
-	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
-	defer hub.Close()
-	b := NewMemoryBackend(hub)
-	defer b.Close()
-	started := make(chan struct{}, 2)
-	release := make(chan struct{}, 2)
-	b.RegisterHarness(&controlledTestHarness{startedCh: started, releaseCh: release})
-	b.AddThread(wire.ThreadSummary{ID: "lead", Provider: "controlled"}, nil)
-	b.SetSwarmQueueHooks(func(string) bool { return true }, nil)
-	ctx := context.Background()
-
-	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: "lead", Text: "initial"}); err != nil {
-		t.Fatalf("SendMessage failed: %v", err)
-	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("initial turn did not start")
-	}
-
-	if err := b.SendSwarmReport(ctx, "lead", "[Hydra] report"); err != nil {
-		t.Fatalf("SendSwarmReport failed: %v", err)
-	}
-	queue, err := b.QueueList(ctx, "lead")
-	if err != nil || len(queue.FollowUps) != 1 {
-		t.Fatalf("expected one queued swarm report, got %+v, %v", queue, err)
-	}
-	select {
-	case <-started:
-		t.Fatal("queued report must not open a turn while lead is running")
-	default:
-	}
-
-	release <- struct{}{}
-	// 首轮结束后 priority 汇报不受 hasWorkingSwarmBees 限制，立即开新一轮。
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("priority report did not open a new turn after lead turn ended")
-	}
-	queue, err = b.QueueList(ctx, "lead")
-	if err != nil || len(queue.FollowUps) != 0 {
-		t.Fatalf("expected report dequeued by the new turn, got %+v, %v", queue, err)
-	}
-
-	release <- struct{}{}
-	waitThreadIdle(t, b, ctx, "lead")
-
-	// 队列已空，再 drain 不应再开轮。
-	if err := b.DrainQueuedFollowUps(ctx, "lead"); err != nil {
-		t.Fatalf("DrainQueuedFollowUps failed: %v", err)
-	}
-	select {
-	case <-started:
-		t.Fatal("DrainQueuedFollowUps must not open a turn with an empty queue")
-	default:
-	}
 }

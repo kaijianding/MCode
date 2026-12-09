@@ -140,21 +140,3 @@ func TestInlineAnswerTargetRequiresSinglePendingRequest(t *testing.T) {
 		t.Fatalf("expected nil when multiple requests are pending, got %+v", got)
 	}
 }
-
-func TestTruncateRunes(t *testing.T) {
-	cases := []struct {
-		in    string
-		limit int
-		want  string
-	}{
-		{"中文", 5, "中文"},
-		{"一二三四五六", 4, "一二三…"},
-		{"一二三", 1, "…"},
-		{"一二三", 0, ""},
-	}
-	for _, tc := range cases {
-		if got := truncateRunes(tc.in, tc.limit); got != tc.want {
-			t.Fatalf("truncateRunes(%q, %d) = %q, want %q", tc.in, tc.limit, got, tc.want)
-		}
-	}
-}

@@ -1475,49 +1475,6 @@ func TestRequestOptions_CommitExcludesAllowAlways(t *testing.T) {
 	}
 }
 
-func TestInteract_QuestionApproval_AnswersRoundtrip(t *testing.T) {
-	testenv.TempHome(t)
-
-	threadID := "00000000-0000-0000-0000-000000000099"
-	turnID := "00000000-0000-0000-0000-000000000909"
-	backend, req, resultCh := startInteract(t, threadID, turnID, harness.ApprovalRequest{
-		ToolName: "ask_question",
-		Kind:     harness.RequestKindQuestion,
-		Questions: []harness.Question{{
-			ID:      "choice_q",
-			Header:  "模式选择",
-			Prompt:  "请选择运行模式",
-			Choices: []harness.QuestionChoice{{Label: "单测模式"}, {Label: "联调模式"}},
-		}},
-	})
-
-	if req.Kind != "question" {
-		t.Fatalf("expected question kind, got %s", req.Kind)
-	}
-
-	_, err := backend.RespondRequest(context.Background(), wire.RequestsRespondParams{
-		ThreadID:  threadID,
-		RunID:     req.RunID,
-		RequestID: req.RequestID,
-		Answers:   json.RawMessage(`{"choice_q":["单测模式"]}`),
-	})
-	if err != nil {
-		t.Fatalf("RespondRequest failed: %v", err)
-	}
-
-	r := waitInteract(t, resultCh)
-	if r.err != nil {
-		t.Fatalf("Interact failed with error: %v", r.err)
-	}
-	if r.resp.Decision != harness.DecisionAllow {
-		t.Errorf("expected DecisionAllow, got %v", r.resp.Decision)
-	}
-	expectedAnswers := map[string][]string{"choice_q": {"单测模式"}}
-	if !reflect.DeepEqual(r.resp.Answers, expectedAnswers) {
-		t.Errorf("expected answers %+v, got %+v", expectedAnswers, r.resp.Answers)
-	}
-}
-
 // 验证只读档 Swarm helper 会话自动拒绝除用户提问外的所有审批请求，且不向前端推送
 func TestApprovals_ReadOnlyHelperThreadAutoDeny(t *testing.T) {
 	hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})

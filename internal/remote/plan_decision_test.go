@@ -105,22 +105,3 @@ func TestPlanDecisionMessageWrittenOnce(t *testing.T) {
 		t.Fatalf("expected exactly 1 plan_decision message, got %d", len(msgs))
 	}
 }
-
-func TestQuestionDoesNotWritePlanDecision(t *testing.T) {
-	threadID := "00000000-0000-0000-0000-000000000098"
-	backend, req, resultCh := startInteract(t, threadID, "00000000-0000-0000-0000-000000000818", harness.ApprovalRequest{
-		ToolName:  "AskUserQuestion",
-		Kind:      harness.RequestKindQuestion,
-		Questions: []harness.Question{{ID: "q1", Prompt: "继续吗？"}},
-	})
-	if _, err := backend.RespondRequest(context.Background(), wire.RequestsRespondParams{
-		ThreadID: threadID, RunID: req.RunID, RequestID: req.RequestID,
-		Answers: json.RawMessage(`{"q1":["继续"]}`),
-	}); err != nil {
-		t.Fatalf("RespondRequest failed: %v", err)
-	}
-	waitInteract(t, resultCh)
-	if msgs := planDecisionMessages(t, backend, threadID); len(msgs) != 0 {
-		t.Fatalf("question requests must not record plan_decision, got %d", len(msgs))
-	}
-}

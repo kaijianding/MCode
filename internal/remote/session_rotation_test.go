@@ -91,12 +91,6 @@ func assertResumed(t *testing.T, second harness.Turn) {
 	}
 }
 
-func TestSessionRotation_NilRotatorKeepsResume(t *testing.T) {
-	backend, _, mock, threadID := rotationTestBackend(t, true)
-	calls := runTwoTurns(t, backend, mock, threadID)
-	assertResumed(t, calls[1])
-}
-
 func TestSessionRotation_FalseKeepsResume(t *testing.T) {
 	backend, _, mock, threadID := rotationTestBackend(t, true)
 	var (

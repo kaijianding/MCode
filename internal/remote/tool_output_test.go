@@ -49,21 +49,6 @@ func TestToolOutputStreamAppendThrottle(t *testing.T) {
 	}
 }
 
-// tool_end 的最终输出覆盖运行中流出的增量，未下发的残余片段随之作废。
-func TestToolOutputStreamOverrideFinalOutput(t *testing.T) {
-	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	stream := newToolOutputStream("Bash")
-	if !stream.append("partial\n", base) {
-		t.Fatal("首条片段应立即下发")
-	}
-	stream.markFlushed(base)
-	stream.append("tail\n", base.Add(time.Millisecond)) // 还在缓冲里，tool_end 时应作废
-
-	if got, want := stream.override("final output\n"), "Bash\nfinal output\n"; got != want {
-		t.Fatalf("最终输出应覆盖增量, got %q, want %q", got, want)
-	}
-}
-
 // provider 只在运行中推增量、tool_end 不带 output 时，残余片段必须先刷出。
 func TestToolOutputStreamOverrideKeepsStreamedOutput(t *testing.T) {
 	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)

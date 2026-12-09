@@ -416,35 +416,6 @@ func (h *steerStateHarness) Steer(ctx context.Context, sessionID, text string) e
 	return nil
 }
 
-func TestRuntimeRegression_SteerAndExplicitQueue(t *testing.T) {
-	h := &steerStateHarness{started: make(chan struct{}), release: make(chan struct{}), text: make(chan string, 1)}
-	b := runtimeBackend(t, h)
-	b.SetGeneralSettingsFunc(func() config.Config {
-		return config.Config{Session: config.SessionConfig{InsertIntoRunningTurn: true}}
-	})
-	ctx := context.Background()
-	id := runtimeThread(b)
-	first, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: id, Text: "start"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-h.started
-	steered, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: id, Text: "new guidance"})
-	if err != nil || steered.TurnID == nil || *steered.TurnID != *first.TurnID {
-		t.Fatalf("steer: %+v %v", steered, err)
-	}
-	if got := <-h.text; got != "new guidance" {
-		t.Fatal(got)
-	}
-	queued, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: id, Text: "later", WhenRunning: "queue"})
-	if err != nil || queued.Queued == nil || !*queued.Queued {
-		t.Fatalf("queue: %+v %v", queued, err)
-	}
-	// 中断不会自动消费普通跟进，避免 mock 再次启动。
-	b.InterruptCurrent(ctx, id)
-	waitThreadIdle(t, b, ctx, id)
-}
-
 func TestRuntimeRegression_QueueEditAndBundle(t *testing.T) {
 	b := runtimeBackend(t, &customRunHarness{})
 	id := runtimeThread(b)

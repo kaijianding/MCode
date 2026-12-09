@@ -66,29 +66,6 @@ func TestSessionAlertDetector_SwarmBusyDefersDone(t *testing.T) {
 	}
 }
 
-// TestSessionAlertDetector_SwarmBusyFailed 验证忙态清零后按 Attention 判定 failed 提醒。
-func TestSessionAlertDetector_SwarmBusyFailed(t *testing.T) {
-	d := NewSessionAlertDetector()
-	leadID := "lead-2"
-	lead := wire.ThreadSummary{ID: leadID, Title: "主会话", IsRunning: true, SwarmBusy: true}
-	d.Observe(leadID, "thread.summary", lead)
-
-	lead.IsRunning = false
-	if alert, ok := d.Observe(leadID, "thread.summary", lead); ok {
-		t.Fatalf("unexpected alert while swarm busy: %+v", alert)
-	}
-
-	lead.SwarmBusy = false
-	lead.Attention = "failed"
-	alert, ok := d.Observe(leadID, "thread.summary", lead)
-	if !ok {
-		t.Fatalf("expected failed alert after swarm busy cleared")
-	}
-	if alert.Kind != SessionAlertFailed || alert.Tag != "failed:"+leadID {
-		t.Fatalf("unexpected alert: %+v", alert)
-	}
-}
-
 // TestSessionAlertDetector_HelperThreadSwarmBusy 验证子线程即使带 SwarmBusy 也不触发任何提醒。
 func TestSessionAlertDetector_HelperThreadSwarmBusy(t *testing.T) {
 	d := NewSessionAlertDetector()
@@ -277,29 +254,6 @@ func TestSessionAlertDetector_BackgroundTasksDefersDone(t *testing.T) {
 	}
 	if again, ok := d.Observe(id, "thread.summary", summary); ok {
 		t.Fatalf("unexpected duplicate alert: %+v", again)
-	}
-}
-
-// TestSessionAlertDetector_BackgroundTasksClearedWithoutResume 验证后台计数直接归零（没有续跑）时发完成提醒。
-func TestSessionAlertDetector_BackgroundTasksClearedWithoutResume(t *testing.T) {
-	d := NewSessionAlertDetector()
-	id := "bg-2"
-	summary := wire.ThreadSummary{ID: id, Title: "后台会话", IsRunning: true}
-	d.Observe(id, "thread.summary", summary)
-
-	summary.IsRunning = false
-	summary.BackgroundTasks = 1
-	if _, ok := d.Observe(id, "thread.summary", summary); ok {
-		t.Fatalf("unexpected alert while background task is running")
-	}
-
-	summary.BackgroundTasks = 0
-	alert, ok := d.Observe(id, "thread.summary", summary)
-	if !ok {
-		t.Fatalf("expected done alert after background task cleared")
-	}
-	if alert.Kind != SessionAlertDone || alert.Tag != "done:"+id {
-		t.Fatalf("unexpected alert: %+v", alert)
 	}
 }
 

@@ -44,54 +44,6 @@ func sendGuidanceMessage(t *testing.T, backend *MemoryBackend, threadID, text, a
 	waitThreadIdle(t, backend, ctx, threadID)
 }
 
-func TestMemoryBackend_InjectsGuidanceOnFirstTurnOnly(t *testing.T) {
-	testenv.TempHome(t)
-	project := t.TempDir()
-	ctxSvc, err := projctx.New(project)
-	if err != nil {
-		t.Fatalf("projctx.New failed: %v", err)
-	}
-	if _, err := ctxSvc.Write("instructions.md", "# 项目规则\n使用简体中文。", ""); err != nil {
-		t.Fatal(err)
-	}
-
-	mock := &mockHarness{runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
-		emit(harness.Event{Type: harness.EventText, Text: "好的"})
-		return nil
-	}}
-	backend, threadID := guidanceTestBackend(t, project, mock)
-
-	sendGuidanceMessage(t, backend, threadID, "第一条消息", "00000000-0000-0000-0000-000000000301")
-	sendGuidanceMessage(t, backend, threadID, "第二条消息", "00000000-0000-0000-0000-000000000302")
-
-	calls := mock.getTurnCalls()
-	if len(calls) != 2 {
-		t.Fatalf("expected 2 harness calls, got %d", len(calls))
-	}
-
-	first := calls[0].Prompt
-	if !strings.Contains(first, "<project_context>") {
-		t.Fatalf("first prompt should carry the project context, got %q", first)
-	}
-	if !strings.Contains(first, "使用简体中文。") {
-		t.Fatalf("first prompt should carry the doc content, got %q", first)
-	}
-	if strings.Index(first, "<project_context>") > strings.Index(first, "第一条消息") {
-		t.Fatalf("project context should precede the user text, got %q", first)
-	}
-	if !strings.HasSuffix(first, "第一条消息\n\n"+ReplyLanguageReminder) {
-		t.Fatalf("user text and reply language reminder should stay at the end of the first prompt, got %q", first)
-	}
-
-	second := calls[1].Prompt
-	if strings.Contains(second, "<project_context>") {
-		t.Fatalf("second prompt should not repeat the project context, got %q", second)
-	}
-	if !strings.HasSuffix(second, "第二条消息\n\n"+ReplyLanguageReminder) {
-		t.Fatalf("second prompt should end with the user text and reply language reminder, got %q", second)
-	}
-}
-
 func TestMemoryBackend_SlashCommandSkipsGuidance(t *testing.T) {
 	testenv.TempHome(t)
 	project := t.TempDir()

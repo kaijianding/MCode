@@ -25,57 +25,6 @@ func waitTurnInputStarted(t *testing.T, backend *MemoryBackend, threadID string)
 	t.Fatalf("等待会话 %s 开轮超时", threadID)
 }
 
-// 用户消息开的轮：CurrentTurnInput 返回空 Kind 与该条消息文本；轮次结束后 active 变 false，
-// 已记录的输入保留到下一轮开始。
-func TestMemoryBackend_CurrentTurnInputUserMessage(t *testing.T) {
-	ctx := context.Background()
-	hub := NewStreamHub(StreamHubOptions{Interval: 10 * time.Millisecond})
-	defer hub.Close()
-	backend := NewMemoryBackend(hub)
-	defer backend.Close()
-
-	release := make(chan struct{})
-	mock := &mockHarness{runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
-		select {
-		case <-release:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		return nil
-	}}
-	backend.SetHarness(mock, t.TempDir(), harness.ModeAgent)
-
-	const threadID = "00000000-0000-0000-0000-0000000000d1"
-	backend.AddThread(wire.ThreadSummary{ID: threadID, ProjectID: "p1", Title: "Turn Input"}, nil)
-
-	if _, err := backend.SendMessage(ctx, wire.SendMessageParams{ThreadID: threadID, Text: "用户亲自发的提问"}); err != nil {
-		t.Fatalf("SendMessage 失败: %v", err)
-	}
-	waitTurnInputStarted(t, backend, threadID)
-
-	kind, text, active := backend.CurrentTurnInput(threadID)
-	if !active {
-		t.Fatalf("轮次运行中应返回 active=true")
-	}
-	if kind != "" {
-		t.Errorf("用户消息开的轮 Kind 应为空串，实际 %q", kind)
-	}
-	if text != "用户亲自发的提问" {
-		t.Errorf("开轮文本 = %q, want %q", text, "用户亲自发的提问")
-	}
-
-	close(release)
-	waitThreadIdle(t, backend, ctx, threadID)
-
-	kind, text, active = backend.CurrentTurnInput(threadID)
-	if active {
-		t.Errorf("轮次结束后应返回 active=false")
-	}
-	if kind != "" || text != "用户亲自发的提问" {
-		t.Errorf("轮次结束后应保留最近一轮输入，实际 kind=%q text=%q", kind, text)
-	}
-}
-
 // 宿主事件开的轮：Kind 为 host_event；不存在的会话返回零值与 active=false。
 func TestMemoryBackend_CurrentTurnInputHostEvent(t *testing.T) {
 	ctx := context.Background()

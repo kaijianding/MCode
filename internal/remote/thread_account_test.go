@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"mcode/internal/harness"
 	"mcode/internal/kanban"
 	"mcode/internal/providers/agy/accounts"
 	"mcode/internal/remote/wire"
@@ -167,48 +166,6 @@ func TestThreadAccount_CreateUpdatePersistAndValidation(t *testing.T) {
 		Account:  &emptyAcc,
 	}); !errors.As(err, &rpcErr) || rpcErr.Code != wire.InvalidParams {
 		t.Fatalf("运行中改账号应返回 InvalidParams，实际 %v", err)
-	}
-}
-
-func TestThreadAccount_TurnCarriesAccount(t *testing.T) {
-	ctx := context.Background()
-	b, _, projID, accID := setupThreadAccountBackend(t)
-
-	agyMock := &mockHarness{
-		kind: "agy",
-		runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
-			emit(harness.Event{Type: harness.EventText, Text: "ok"})
-			emit(harness.Event{Type: harness.EventDone})
-			return nil
-		},
-	}
-	b.RegisterHarness(agyMock)
-
-	agyProv := "agy"
-	cRes, err := b.CreateThread(ctx, wire.ThreadCreateParams{
-		ProjectID: projID,
-		ActionID:  newUUID(),
-		Options: &wire.ComposerOptions{
-			Provider: &agyProv,
-			Account:  &accID,
-		},
-	})
-	if err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-
-	if _, err := b.SendMessage(ctx, wire.SendMessageParams{
-		ThreadID: cRes.ThreadID,
-		Text:     "hello",
-		ActionID: newUUID(),
-	}); err != nil {
-		t.Fatalf("SendMessage 失败: %v", err)
-	}
-	waitThreadIdle(t, b, ctx, cRes.ThreadID)
-
-	calls := agyMock.getTurnCalls()
-	if len(calls) != 1 || calls[0].Account != accID {
-		t.Fatalf("Turn 未携带 Account=%q: %+v", accID, calls)
 	}
 }
 

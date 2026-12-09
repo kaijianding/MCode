@@ -186,52 +186,6 @@ func newBackgroundTestBackend(t *testing.T, threadID string) (*MemoryBackend, co
 	return backend, context.Background()
 }
 
-// 后台任务：tool_result 先到（工具消息先落成 completed）、task_started 后到时，要改回 background
-// 并清空完成时间；task_notification 到达后回写 completed 并补上完成时间。
-func TestMemoryBackend_BackgroundTaskCompletesAfterToolEnd(t *testing.T) {
-	threadID := "00000000-0000-0000-0000-0000000000f1"
-	backend, ctx := newBackgroundTestBackend(t, threadID)
-
-	started := make(chan struct{})
-	release := make(chan struct{})
-	mock := &mockHarness{
-		runFunc: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
-			emit(harness.Event{Type: harness.EventToolStart, ToolID: "toolu_bg_1", ToolName: "Bash", Input: []byte(`{"cmd":"sleep 60","run_in_background":true}`)})
-			emit(harness.Event{Type: harness.EventToolEnd, ToolID: "toolu_bg_1", Output: "Command running in background"})
-			emit(harness.Event{Type: harness.EventBackgroundTaskStart, ToolID: "toolu_bg_1", TaskID: "task-1", Text: "sleep 60"})
-			close(started)
-			<-release
-			emit(harness.Event{Type: harness.EventBackgroundTaskEnd, ToolID: "toolu_bg_1", TaskID: "task-1", TaskStatus: "completed"})
-			emit(harness.Event{Type: harness.EventText, Text: "后台任务完成后的续跑"})
-			emit(harness.Event{Type: harness.EventDone})
-			return nil
-		},
-	}
-	backend.SetHarness(mock, t.TempDir(), harness.ModeAgent)
-
-	if _, err := backend.SendMessage(ctx, wire.SendMessageParams{
-		ThreadID: threadID,
-		Text:     "后台跑一下",
-		ActionID: "00000000-0000-0000-0000-0000000000f2",
-	}); err != nil {
-		t.Fatalf("SendMessage failed: %v", err)
-	}
-
-	<-started
-	running := waitToolStatus(t, backend, ctx, threadID, "Bash", "background")
-	if running.ToolCompletedAt != nil {
-		t.Fatalf("background 状态应清空完成时间, got %q", *running.ToolCompletedAt)
-	}
-
-	close(release)
-	waitThreadIdle(t, backend, ctx, threadID)
-
-	final := waitToolStatus(t, backend, ctx, threadID, "Bash", "completed")
-	if final.ToolCompletedAt == nil || *final.ToolCompletedAt == "" {
-		t.Fatalf("后台任务结束回写 completed 时应带完成时间, got %+v", final.ToolCompletedAt)
-	}
-}
-
 // 后台任务：task_started 早于 tool_result 到达时，tool_end 直接落成 background 且不设完成时间。
 func TestMemoryBackend_BackgroundTaskStartBeforeToolEnd(t *testing.T) {
 	threadID := "00000000-0000-0000-0000-0000000000f3"

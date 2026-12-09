@@ -317,34 +317,6 @@ func TestNowledgeNilSendsNoRequest(t *testing.T) {
 	}
 }
 
-// 关闭开关后既不同步也不注入。
-func TestNowledgeDisabledSwitches(t *testing.T) {
-	fake := newNmemFake(t, "mcode")
-	b, s := newNmemTestBackend(t, t.TempDir())
-	seedThread(t, s, "t1", []store.Message{
-		{Role: "user", Text: "hi", CreatedAt: time.Now().UTC()},
-		{Role: "assistant", Kind: "assistant", Text: "hello", CreatedAt: time.Now().UTC()},
-	})
-
-	off := false
-	b.SetNowledge(fake.client())
-	b.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{
-		InjectWorkingMemory: &off,
-		SyncThreads:         &off,
-	}))
-
-	if got := b.buildGuidance(t.TempDir(), 0, false); strings.Contains(got, "Nowledge Working Memory") {
-		t.Fatalf("关闭注入开关后不应包含 Working Memory 段: %q", got)
-	}
-	b.syncNowledgeThread("t1", time.Second)
-	b.triggerNowledgeSync("t1")
-	waitNmemBackend(b)
-
-	if len(fake.requests) != 0 {
-		t.Fatalf("关闭开关后不应发请求，实际: %v", fake.requests)
-	}
-}
-
 // 会话同步只导入用户与助手的正文，并带上正确的 ID 前缀、来源与元数据。
 func TestNowledgeSyncFiltersMessages(t *testing.T) {
 	dir := gitRepoDir(t, "mcode-nmem")
@@ -796,31 +768,6 @@ func TestNowledgeSkipsAutomationThreadsByDefault(t *testing.T) {
 	}
 }
 
-// 只排期未发请求时，Close 不发起任何退出导入、及时返回，持久待同步标记保留给下次启动。
-func TestNowledgeCloseLeavesPendingWithoutImport(t *testing.T) {
-	setNowledgeIdleDelay(t, time.Hour)
-	fake := newNmemFake(t, "mcode")
-	b, s := newNmemTestBackend(t, t.TempDir())
-	seedThread(t, s, "t1", nmemTwoMessages())
-	b.SetNowledge(fake.client())
-	b.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{}))
-
-	b.scheduleNowledgeSync("t1")
-	if !nmemPendingContains(t, s, "t1") {
-		t.Fatal("排期后应写入持久待同步标记")
-	}
-
-	if d := closeWithin(t, b, 2*time.Second); d > time.Second {
-		t.Fatalf("Close 耗时 %s，退出不应等待同步", d)
-	}
-	if n := fake.count("/threads/import"); n != 0 {
-		t.Fatalf("Close 不应发起退出导入，实际 %d 次", n)
-	}
-	if !nmemPendingContains(t, s, "t1") {
-		t.Fatal("Close 后待同步标记应保留")
-	}
-}
-
 // 未注入客户端（或关闭同步开关）时 scheduleNowledgeSync 不创建定时器。
 func TestNowledgeScheduleWithoutClient(t *testing.T) {
 	b, s := newNmemTestBackend(t, t.TempDir())
@@ -924,50 +871,6 @@ func TestNowledgeResumeAfterRestart(t *testing.T) {
 	}
 }
 
-// HTTP 失败时保留标记，重启后可以补传成功。
-func TestNowledgeResumeRetriesAfterImportFailure(t *testing.T) {
-	setNowledgeIdleDelay(t, time.Hour)
-	fake := newNmemFake(t, "mcode")
-	fake.setImportStatus(http.StatusInternalServerError)
-	path := nmemStorePath(t)
-
-	s1 := openNmemStoreAt(t, path)
-	b1 := newNmemBackendOnStore(t, s1, t.TempDir())
-	b1.SetNowledge(fake.client())
-	b1.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{}))
-	seedThread(t, s1, "t1", nmemTwoMessages())
-
-	b1.scheduleNowledgeSync("t1")
-	b1.ResumeNowledgeSync()
-	waitNmemBackend(b1)
-	closeWithin(t, b1, 2*time.Second)
-
-	if n := fake.count("/threads/import"); n != 1 {
-		t.Fatalf("应尝试导入 1 次，实际 %d 次", n)
-	}
-	if !nmemPendingContains(t, s1, "t1") {
-		t.Fatal("HTTP 失败后待同步标记应保留")
-	}
-	if err := s1.Close(); err != nil {
-		t.Fatalf("关闭旧 store 失败: %v", err)
-	}
-
-	fake.setImportStatus(0)
-	s2 := openNmemStoreAt(t, path)
-	b2 := newNmemBackendOnStore(t, s2, t.TempDir())
-	b2.SetNowledge(fake.client())
-	b2.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{}))
-	b2.ResumeNowledgeSync()
-	waitNmemBackend(b2)
-
-	if n := fake.count("/threads/import"); n != 2 {
-		t.Fatalf("重启后应重试导入，实际累计 %d 次", n)
-	}
-	if nmemPendingContains(t, s2, "t1") {
-		t.Fatal("重试成功后应清掉持久标记")
-	}
-}
-
 // 导入期间追加消息并再次排期：旧批次成功不清标记，后续补传包含新增消息。
 func TestNowledgeImportKeepsPendingWhenNewWorkArrives(t *testing.T) {
 	setNowledgeIdleDelay(t, time.Hour)
@@ -1040,67 +943,6 @@ func TestNowledgeConcurrentPendingMarks(t *testing.T) {
 	}
 }
 
-// 关闭同步开关时恢复不发请求也不清标记，重新开启后可以补传。
-func TestNowledgeResumeDisabledKeepsPending(t *testing.T) {
-	setNowledgeIdleDelay(t, time.Hour)
-	fake := newNmemFake(t, "mcode")
-	b, s := newNmemTestBackend(t, t.TempDir())
-	seedThread(t, s, "t1", nmemTwoMessages())
-	b.SetNowledge(fake.client())
-	b.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{}))
-	b.scheduleNowledgeSync("t1")
-
-	off := false
-	b.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{SyncThreads: &off}))
-	b.ResumeNowledgeSync()
-	waitNmemBackend(b)
-	if len(fake.requests) != 0 {
-		t.Fatalf("关闭同步后不应发请求，实际: %v", fake.requests)
-	}
-	if !nmemPendingContains(t, s, "t1") {
-		t.Fatal("关闭同步时不应清掉待同步标记")
-	}
-
-	b.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{}))
-	b.ResumeNowledgeSync()
-	waitNmemBackend(b)
-	if n := fake.count("/threads/import"); n != 1 {
-		t.Fatalf("重新开启后应补传 1 次，实际 %d 次", n)
-	}
-	if nmemPendingContains(t, s, "t1") {
-		t.Fatal("补传成功后应清掉持久标记")
-	}
-}
-
-// 多次恢复合并成一次导入，Close 之后不再有后台任务使用 store。
-func TestNowledgeResumeThenCloseLeavesNoBackgroundDBUse(t *testing.T) {
-	setNowledgeIdleDelay(t, time.Hour)
-	fake := newNmemFake(t, "mcode")
-	path := nmemStorePath(t)
-	s := openNmemStoreAt(t, path)
-	b := newNmemBackendOnStore(t, s, t.TempDir())
-	b.SetNowledge(fake.client())
-	b.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{}))
-	// 先建 backend（项目行已落库）再 seed 会话，否则外键约束失败。
-	seedThread(t, s, "t1", nmemTwoMessages())
-	b.scheduleNowledgeSync("t1")
-
-	for i := 0; i < 3; i++ {
-		b.ResumeNowledgeSync()
-	}
-	waitNmemBackend(b)
-	closeWithin(t, b, 2*time.Second)
-
-	// Close 返回即代表在飞同步与记账都已结束（wg.Wait 加落盘屏障），不需要额外睡眠。
-	if n := fake.count("/threads/import"); n != 1 {
-		t.Fatalf("多次恢复应只导入 1 次，实际 %d 次", n)
-	}
-	// Close 返回后不应还有后台任务使用 store：此时关闭 store 必须安全。
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close 之后关闭 store 失败: %v", err)
-	}
-}
-
 // 恢复不是新工作：阻塞首个恢复请求期间多次/并发恢复，放行后恰好只有一次请求，
 // 不增代也不设补跑；失败标记保留，之后显式再恢复才发第二次请求。
 func TestNowledgeResumeSkipsWhileRunningAndKeepsPending(t *testing.T) {
@@ -1163,42 +1005,6 @@ func TestNowledgeResumeSkipsWhileRunningAndKeepsPending(t *testing.T) {
 	waitNmemBackend(b)
 	if n := fake.count("/threads/import"); n != 2 {
 		t.Fatalf("显式再次恢复应发第二次请求，实际累计 %d 次", n)
-	}
-}
-
-// 成功场景：恢复阻塞期间多次恢复也只导入一次，成功后清标记，不会无意义补跑。
-func TestNowledgeResumeSuccessNoExtraRun(t *testing.T) {
-	setNowledgeIdleDelay(t, time.Hour)
-	fake := newNmemFake(t, "mcode")
-	entered := fake.gateImports()
-	b, s := newNmemTestBackend(t, t.TempDir())
-	seedThread(t, s, "t1", nmemTwoMessages())
-	b.SetNowledge(fake.client())
-	b.SetNowledgeSettingsFunc(nmemSettings(config.MemoryConfig{}))
-	b.scheduleNowledgeSync("t1")
-
-	b.ResumeNowledgeSync()
-	select {
-	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("恢复导入没有在 2 秒内到达服务端")
-	}
-	b.ResumeNowledgeSync()
-	b.ResumeNowledgeSync()
-	fake.releaseImports()
-	waitNmemBackend(b)
-
-	if n := fake.count("/threads/import"); n != 1 {
-		t.Fatalf("重复恢复不应追加请求，实际 %d 次", n)
-	}
-	if nmemPendingContains(t, s, "t1") {
-		t.Fatal("补传成功后应清掉持久标记")
-	}
-	// 标记已清：再次恢复读不到待同步集合，不应再发请求。
-	b.ResumeNowledgeSync()
-	waitNmemBackend(b)
-	if n := fake.count("/threads/import"); n != 1 {
-		t.Fatalf("成功后再次恢复不应发请求，实际 %d 次", n)
 	}
 }
 

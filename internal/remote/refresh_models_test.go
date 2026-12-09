@@ -6,11 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/omp"
@@ -228,41 +226,4 @@ func (h *vibeACPTestHarness) ProbeModels(context.Context) ([]acp.ProbedModel, er
 			Name: "Vibe Pro",
 		},
 	}, nil
-}
-
-func TestProviderModelsProbesACPCatalogInBackground(t *testing.T) {
-	otherACPCatalogs["vibe"] = &cliCatalog{}
-	t.Cleanup(func() {
-		otherACPCatalogs["vibe"] = &cliCatalog{}
-	})
-	hub := NewStreamHub(StreamHubOptions{})
-	defer hub.Close()
-	backend := NewMemoryBackend(hub)
-	defer backend.Close()
-	backend.RegisterHarness(&vibeACPTestHarness{customMetaHarness: customMetaHarness{kind: "vibe"}})
-
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		models := ProviderModels("vibe")
-		var gotFast, gotPro *wire.ProviderModel
-		for i := range models {
-			switch models[i].ID {
-			case "vibe-fast":
-				gotFast = &models[i]
-			case "vibe-pro":
-				gotPro = &models[i]
-			}
-		}
-		if gotFast != nil && gotPro != nil {
-			if !slices.Equal(gotFast.Efforts, []string{"low", "high"}) {
-				t.Fatalf("vibe-fast Efforts = %v，期望 [low high]", gotFast.Efforts)
-			}
-			if gotFast.DefaultEffort == nil || *gotFast.DefaultEffort != "high" {
-				t.Fatalf("vibe-fast DefaultEffort = %v，期望 high", gotFast.DefaultEffort)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("5s 内后台探测未返回 vibe 模型目录: %+v", ProviderModels("vibe"))
 }

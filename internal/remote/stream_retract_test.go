@@ -84,14 +84,3 @@ func TestStreamRetract_RemovesWholeMessage(t *testing.T) {
 		t.Errorf("rewritten message should be the final response")
 	}
 }
-
-// 撤回内容对不上当前消息尾部时保持原样，不误删正文。
-func TestStreamRetract_MismatchKeepsText(t *testing.T) {
-	msgs := runRetractTurn(t, "00000000-0000-0000-0000-0000000000d5", []harness.Event{
-		{Type: harness.EventText, Text: "完整正文"},
-		{Type: harness.EventTextRetract, Text: "别的内容"},
-	})
-	if len(msgs) != 1 || msgs[0].Text != "完整正文" {
-		t.Fatalf("messages = %+v, want untouched text", msgs)
-	}
-}

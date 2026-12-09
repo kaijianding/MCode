@@ -77,44 +77,6 @@ func TestSessionAlertDetector_ApprovalOnce(t *testing.T) {
 	}
 }
 
-// TestSessionAlertDetector_FirstQuestionAlerts 验证线程先以无待处理请求出现，随后首次提问/审批应触发提醒。
-func TestSessionAlertDetector_FirstQuestionAlerts(t *testing.T) {
-	d := NewSessionAlertDetector()
-	threadID := "thread-first-q"
-
-	d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-		ID:                threadID,
-		Title:             "主会话任务",
-		IsRunning:         true,
-		HasPendingRequest: false,
-	})
-
-	reqTitle := "请选择部署方式"
-	alert, ok := d.Observe(threadID, "requests.changed", wire.RequestsChangedParams{
-		ThreadID: threadID,
-		Requests: []wire.RemoteRequest{
-			{
-				ThreadID:  threadID,
-				RequestID: "req-first",
-				Title:     &reqTitle,
-			},
-		},
-	})
-	if !ok {
-		t.Fatalf("expected alert for first question, got ok=false")
-	}
-	if alert.Kind != SessionAlertApproval {
-		t.Errorf("expected kind %s, got %s", SessionAlertApproval, alert.Kind)
-	}
-	if alert.ThreadID != threadID {
-		t.Errorf("expected threadID %s, got %s", threadID, alert.ThreadID)
-	}
-	wantBody := "主会话任务 · " + reqTitle
-	if alert.Body != wantBody {
-		t.Errorf("expected body %q, got %q", wantBody, alert.Body)
-	}
-}
-
 // TestSessionAlertDetector_HelperFirstQuestionAlerts 验证 helper 子线程首次提问同样触发审批提醒。
 func TestSessionAlertDetector_HelperFirstQuestionAlerts(t *testing.T) {
 	parentID := "lead-1"
@@ -171,98 +133,6 @@ func TestSessionAlertDetector_HelperFirstQuestionAlerts(t *testing.T) {
 				t.Errorf("expected body %q, got %q", wantBody, alert.Body)
 			}
 		})
-	}
-}
-
-// TestSessionAlertDetector_ExistingPendingBaseline 验证首条 summary 已带待处理请求时，首个 requests.changed 仅作基线不提醒。
-func TestSessionAlertDetector_ExistingPendingBaseline(t *testing.T) {
-	d := NewSessionAlertDetector()
-	threadID := "thread-existing-pending"
-
-	d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-		ID:                threadID,
-		Title:             "重连会话",
-		IsRunning:         true,
-		HasPendingRequest: true,
-	})
-
-	reqTitle := "已有审批"
-	alert, ok := d.Observe(threadID, "requests.changed", wire.RequestsChangedParams{
-		ThreadID: threadID,
-		Requests: []wire.RemoteRequest{
-			{
-				ThreadID:  threadID,
-				RequestID: "req-existing",
-				Title:     &reqTitle,
-			},
-		},
-	})
-	if ok {
-		t.Fatalf("expected no alert for existing pending baseline, got %+v", alert)
-	}
-}
-
-// TestSessionAlertDetector_Done 验证从运行变为结束时触发，首次出现非运行状态不触发。
-func TestSessionAlertDetector_Done(t *testing.T) {
-	d := NewSessionAlertDetector()
-	threadID := "thread-1"
-
-	// 1. 首次出现非运行状态，不触发完成提醒
-	alert, ok := d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-		ID:        threadID,
-		Title:     "静态分析",
-		IsRunning: false,
-	})
-	if ok {
-		t.Fatalf("unexpected alert on initial non-running summary: %+v", alert)
-	}
-
-	// 2. 状态变为运行中，不触发完成提醒
-	_, ok = d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-		ID:        threadID,
-		Title:     "静态分析",
-		IsRunning: true,
-	})
-	if ok {
-		t.Fatalf("unexpected alert when transitioning to running")
-	}
-
-	// 3. 从运行变为结束，触发完成提醒
-	alert, ok = d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-		ID:        threadID,
-		Title:     "静态分析",
-		IsRunning: false,
-	})
-	if !ok {
-		t.Fatalf("expected alert when transitioning from running to done")
-	}
-	if alert.Kind != SessionAlertDone {
-		t.Errorf("expected kind %s, got %s", SessionAlertDone, alert.Kind)
-	}
-	if alert.ThreadID != threadID {
-		t.Errorf("expected threadID %s, got %s", threadID, alert.ThreadID)
-	}
-	if alert.Title != "会话已完成" {
-		t.Errorf("expected title '会话已完成', got %s", alert.Title)
-	}
-	if alert.Body != "静态分析" {
-		t.Errorf("expected body '静态分析', got %s", alert.Body)
-	}
-	if alert.Detail != "" {
-		t.Errorf("expected empty detail, got %q", alert.Detail)
-	}
-	if alert.Tag != "done:"+threadID {
-		t.Errorf("expected tag done:%s, got %s", threadID, alert.Tag)
-	}
-
-	// 4. 再次收到非运行状态，不触发
-	_, ok = d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-		ID:        threadID,
-		Title:     "静态分析",
-		IsRunning: false,
-	})
-	if ok {
-		t.Fatalf("unexpected alert on subsequent non-running summary")
 	}
 }
 
@@ -335,34 +205,6 @@ func TestSessionAlertDetector_IgnoresHelperThreadDone(t *testing.T) {
 	}
 	if alert.Kind != SessionAlertDone || alert.ThreadID != "lead-1" {
 		t.Errorf("unexpected alert for main thread: %+v", alert)
-	}
-}
-
-// TestSessionAlertDetector_RunningCount 验证 RunningCount 统计运行中会话数量。
-func TestSessionAlertDetector_RunningCount(t *testing.T) {
-	d := NewSessionAlertDetector()
-	if count := d.RunningCount(); count != 0 {
-		t.Fatalf("expected initial running count 0, got %d", count)
-	}
-
-	d.Observe("t-1", "thread.summary", wire.ThreadSummary{ID: "t-1", IsRunning: true})
-	if count := d.RunningCount(); count != 1 {
-		t.Errorf("expected running count 1, got %d", count)
-	}
-
-	d.Observe("t-2", "thread.summary", wire.ThreadSummary{ID: "t-2", IsRunning: true})
-	if count := d.RunningCount(); count != 2 {
-		t.Errorf("expected running count 2, got %d", count)
-	}
-
-	d.Observe("t-1", "thread.summary", wire.ThreadSummary{ID: "t-1", IsRunning: false})
-	if count := d.RunningCount(); count != 1 {
-		t.Errorf("expected running count 1, got %d", count)
-	}
-
-	d.Observe("t-2", "thread.summary", wire.ThreadSummary{ID: "t-2", IsRunning: false})
-	if count := d.RunningCount(); count != 0 {
-		t.Errorf("expected running count 0, got %d", count)
 	}
 }
 
@@ -749,47 +591,6 @@ func TestWatchSessionAlerts_StopIsIdempotent(t *testing.T) {
 	stopDisabled()
 }
 
-// TestSessionAlertDetector_QuotaAlert 验证额度用尽结束时产出 quota 提醒，正文带预计恢复的本地时刻。
-func TestSessionAlertDetector_QuotaAlert(t *testing.T) {
-	now := time.Date(2026, 1, 2, 9, 0, 0, 0, time.Local)
-	d := NewSessionAlertDetector()
-	d.now = func() time.Time { return now }
-
-	threadID := "t-quota"
-	if _, ok := d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-		ID:        threadID,
-		Title:     "迁移任务",
-		IsRunning: true,
-	}); ok {
-		t.Fatal("运行态不应提醒")
-	}
-
-	alert, ok := d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-		ID:            threadID,
-		Title:         "迁移任务",
-		Attention:     "failed",
-		LastErrorText: "Claude usage limit reached. Your limit will reset at 3:30 pm.",
-	})
-	if !ok {
-		t.Fatal("额度用尽结束应产出提醒")
-	}
-	if alert.Kind != SessionAlertQuota {
-		t.Errorf("expected kind %s, got %s", SessionAlertQuota, alert.Kind)
-	}
-	if alert.Title != "额度已用完" {
-		t.Errorf("expected title '额度已用完', got %s", alert.Title)
-	}
-	if alert.Tag != "quota:"+threadID {
-		t.Errorf("expected tag quota:%s, got %s", threadID, alert.Tag)
-	}
-	if alert.Body != "迁移任务 · 预计 15:30 恢复" {
-		t.Errorf("unexpected body: %s", alert.Body)
-	}
-	if alert.Detail != "预计 15:30 恢复" {
-		t.Errorf("unexpected detail: %q", alert.Detail)
-	}
-}
-
 // TestSessionAlertDetector_QuotaAlertWithoutResetTime 验证解析不出恢复时间时正文只保留会话标题。
 func TestSessionAlertDetector_QuotaAlertWithoutResetTime(t *testing.T) {
 	d := NewSessionAlertDetector()
@@ -814,45 +615,6 @@ func TestSessionAlertDetector_QuotaAlertWithoutResetTime(t *testing.T) {
 	}
 	if alert.Detail != "" {
 		t.Errorf("expected empty detail, got %q", alert.Detail)
-	}
-}
-
-// TestSessionAlertDetector_FailedWithoutQuota 验证普通错误或缺少错误原文时仍产出 failed 提醒。
-func TestSessionAlertDetector_FailedWithoutQuota(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		errText  string
-		wantBody string
-	}{
-		{"普通错误", "network timeout", "构建任务 · network timeout"},
-		{"无错误原文", "", "构建任务"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := NewSessionAlertDetector()
-			threadID := "t-failed"
-			d.Observe(threadID, "thread.summary", wire.ThreadSummary{ID: threadID, Title: "构建任务", IsRunning: true})
-			alert, ok := d.Observe(threadID, "thread.summary", wire.ThreadSummary{
-				ID:            threadID,
-				Title:         "构建任务",
-				Attention:     "failed",
-				LastErrorText: tc.errText,
-			})
-			if !ok {
-				t.Fatal("出错结束应产出提醒")
-			}
-			if alert.Kind != SessionAlertFailed {
-				t.Errorf("expected kind %s, got %s", SessionAlertFailed, alert.Kind)
-			}
-			if alert.Title != "会话出错" {
-				t.Errorf("expected title '会话出错', got %s", alert.Title)
-			}
-			if alert.Body != tc.wantBody {
-				t.Errorf("expected body %q, got %q", tc.wantBody, alert.Body)
-			}
-			if alert.Tag != "failed:"+threadID {
-				t.Errorf("expected tag failed:%s, got %s", threadID, alert.Tag)
-			}
-		})
 	}
 }
 

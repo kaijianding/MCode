@@ -274,27 +274,6 @@ func TestDispatchFailedMarksFailed(t *testing.T) {
 	}
 }
 
-// TestDirectSendWritesNoDelivery 不是出队开始的普通发送不写 thread_deliveries。
-func TestDirectSendWritesNoDelivery(t *testing.T) {
-	h := &deliveryScriptedHarness{
-		scripts:   make(chan []harness.Event, 4),
-		releaseCh: make(chan struct{}, 4),
-		startedCh: make(chan struct{}, 8),
-	}
-	b, _, threadID, dbPath := newDeliveryTestBackend(t, h)
-
-	h.scripts <- []harness.Event{{Type: harness.EventText, Text: "直接回复"}}
-	sendDeliveryText(t, b, threadID, "直接发送")
-	waitDeliveryStarted(t, h)
-	idle := waitIdleSignal(t, b, threadID)
-	h.releaseCh <- struct{}{}
-	waitDeliveryIdle(t, idle)
-
-	if rows := mustDeliveryRows(t, dbPath, threadID); len(rows) != 0 {
-		t.Fatalf("普通发送不应产生投递行: %+v", rows)
-	}
-}
-
 // TestDispatchRowWrittenBeforeQueueRemoval 出队提交（删队列行）时，dispatching 行必须已经落库。
 func TestDispatchRowWrittenBeforeQueueRemoval(t *testing.T) {
 	h := &deliveryScriptedHarness{

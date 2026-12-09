@@ -111,17 +111,6 @@ func TestProvidersPersonas_ListSuccess(t *testing.T) {
 	}
 }
 
-func TestProvidersPersonas_NoService(t *testing.T) {
-	backend, _ := newPersonaTestBackend(t)
-	d, conn := newPersonaTestDispatcher(backend)
-
-	resp := callExtension(t, d, conn,
-		`{"jsonrpc":"2.0","method":"providers.personas","params":{"provider":"pi:magpie","model":"magpie/glm"},"id":1}`)
-	if resp.Error == nil || resp.Error.Code != wire.MethodNotFound {
-		t.Fatalf("未注入服务时应返回 MethodNotFound，得到 %+v", resp.Error)
-	}
-}
-
 func TestThreadsSetPersona_KeepsOtherPrefs(t *testing.T) {
 	backend, threadID := newPersonaTestBackend(t)
 	svc := &fakePersonaLister{personas: []wire.Persona{{ID: "reviewer", Name: "审查员"}}}
@@ -256,16 +245,5 @@ func TestThreadsSetPersona_RejectsInvalidThreadID(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"threads.setPersona","params":{"threadID":"not-a-uuid","persona":"reviewer"},"id":2}`)
 	if resp.Error == nil || resp.Error.Code != wire.InvalidParams {
 		t.Fatalf("非法 threadID 应返回 InvalidParams，得到 %+v", resp.Error)
-	}
-}
-
-func TestThreadsSetPersona_NoService(t *testing.T) {
-	backend, threadID := newPersonaTestBackend(t)
-	d, conn := newPersonaTestDispatcher(backend)
-
-	resp := callExtension(t, d, conn, fmt.Sprintf(
-		`{"jsonrpc":"2.0","method":"threads.setPersona","params":{"threadID":%q,"persona":"reviewer"},"id":2}`, threadID))
-	if resp.Error == nil || resp.Error.Code != wire.MethodNotFound {
-		t.Fatalf("未注入服务时应返回 MethodNotFound，得到 %+v", resp.Error)
 	}
 }

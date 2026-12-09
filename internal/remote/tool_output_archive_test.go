@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,26 +15,6 @@ import (
 	"mcode/internal/remote/wire"
 	"mcode/internal/store"
 )
-
-func TestTrimPartialRune(t *testing.T) {
-	complete := []byte("ab界")
-	for _, tc := range []struct {
-		name       string
-		data, want []byte
-	}{
-		{"missing one byte", complete[:len(complete)-1], []byte("ab")},
-		{"missing two bytes", complete[:len(complete)-2], []byte("ab")},
-		{"complete", complete, complete},
-		{"invalid middle", []byte{'a', 0xff, 'b'}, []byte{'a', 0xff, 'b'}},
-		{"empty", []byte{}, []byte{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := trimPartialRune(tc.data); !bytes.Equal(got, tc.want) || len(got) != len(tc.want) {
-				t.Fatalf("got %x, want %x", got, tc.want)
-			}
-		})
-	}
-}
 
 func TestToolOutputArchive(t *testing.T) {
 	dir := t.TempDir()

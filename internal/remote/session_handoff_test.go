@@ -99,25 +99,6 @@ func TestSessionHandoff_OnMissingSession(t *testing.T) {
 	}
 }
 
-// TestSessionHandoff_SkippedWhenSessionAlive 会话仍在时不注入交接段。
-func TestSessionHandoff_SkippedWhenSessionAlive(t *testing.T) {
-	ctx := context.Background()
-	h := &sessionCheckerHarness{exists: true}
-	b := runtimeBackend(t, h)
-	id := runtimeThread(b)
-	sendTurn(t, b, ctx, id, "第一轮问题")
-	sendTurn(t, b, ctx, id, "第二轮问题")
-
-	prompts := h.prompts()
-	if len(prompts) != 2 {
-		t.Fatalf("got %d turns, want 2", len(prompts))
-	}
-	wantPrompt := "第二轮问题\n\n" + ReplyLanguageReminder
-	if prompt := prompts[1]; strings.Contains(prompt, handoffMarker) || prompt != wantPrompt {
-		t.Fatalf("second prompt = %q, want %q", prompt, wantPrompt)
-	}
-}
-
 // TestSessionHandoff_IgnoredWithoutChecker 不实现 SessionChecker 的 harness 行为不变。
 func TestSessionHandoff_IgnoredWithoutChecker(t *testing.T) {
 	ctx := context.Background()

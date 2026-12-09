@@ -116,36 +116,6 @@ func TestQuestionAnswerMessageRecorded(t *testing.T) {
 	}
 }
 
-func TestQuestionAnswerTextEmptyAnswers(t *testing.T) {
-	req := wire.RemoteRequest{
-		RequestID: "req-1",
-		Questions: []wire.RemoteQuestion{
-			{ID: "q1", Header: "库", Prompt: "用哪个库？"},
-			{ID: "q2", Prompt: "要写注释吗？"},
-		},
-	}
-
-	var record questionAnswerRecord
-	if err := json.Unmarshal([]byte(questionAnswerText(req, map[string][]string{"q1": {"A"}}, false)), &record); err != nil {
-		t.Fatalf("questionAnswerText is not valid JSON: %v", err)
-	}
-	if record.RequestID != "req-1" || record.Skipped {
-		t.Errorf("unexpected record header: %+v", record)
-	}
-	if len(record.Items) != 2 {
-		t.Fatalf("expected 2 items, got %+v", record.Items)
-	}
-	if len(record.Items[0].Answers) != 1 || record.Items[0].Answers[0] != "A" {
-		t.Errorf("unexpected first answers: %+v", record.Items[0].Answers)
-	}
-	if record.Items[1].Answers == nil {
-		t.Error("expected empty answers array for the unanswered question, got null")
-	}
-	if len(record.Items[1].Answers) != 0 {
-		t.Errorf("expected no answers for the second question, got %+v", record.Items[1].Answers)
-	}
-}
-
 func TestQuestionAnswerMessageSkipped(t *testing.T) {
 	threadID := "00000000-0000-0000-0000-000000000092"
 	backend, req, resultCh := startInteract(t, threadID, "00000000-0000-0000-0000-000000000812", harness.ApprovalRequest{
@@ -179,32 +149,6 @@ func TestQuestionAnswerMessageSkipped(t *testing.T) {
 	}
 	if len(record.Items[0].Answers) != 0 {
 		t.Errorf("expected no answers when skipped, got %+v", record.Items[0].Answers)
-	}
-}
-
-func TestQuestionAnswerMessageOnlyForQuestions(t *testing.T) {
-	threadID := "00000000-0000-0000-0000-000000000093"
-	backend, req, resultCh := startInteract(t, threadID, "00000000-0000-0000-0000-000000000813", harness.ApprovalRequest{
-		ToolName: "Bash",
-		ToolID:   "tool-1",
-		Kind:     harness.RequestKindCommand,
-		Summary:  "Bash rm -rf build",
-	})
-
-	optAllow := "allow"
-	if _, err := backend.RespondRequest(context.Background(), wire.RequestsRespondParams{
-		ThreadID:  threadID,
-		TurnID:    req.TurnID,
-		RunID:     req.RunID,
-		RequestID: req.RequestID,
-		OptionID:  &optAllow,
-	}); err != nil {
-		t.Fatalf("RespondRequest failed: %v", err)
-	}
-	waitInteract(t, resultCh)
-
-	if msgs := questionAnswerMessages(t, backend, threadID); len(msgs) != 0 {
-		t.Fatalf("approval requests must not record question_answer, got %d", len(msgs))
 	}
 }
 

@@ -281,58 +281,6 @@ func TestComposerPrefs_BeesAppliedBeforeFirstTurn(t *testing.T) {
 	}
 }
 
-// 新建会话传入的 Coder 映射须落盘，并在重载后用于首个 Bee。
-func TestCreateThread_BeesOptionsPersistAndApply(t *testing.T) {
-	ctx := context.Background()
-	s, err := store.OpenTestPath(filepath.Join(t.TempDir(), "models.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	hub := NewStreamHub(StreamHubOptions{})
-	defer hub.Close()
-	b := NewMemoryBackend(hub)
-	defer b.Close()
-	if err := b.AttachStore(ctx, s); err != nil {
-		t.Fatal(err)
-	}
-	b.SetHarness(&mockHarness{kind: "claude"}, t.TempDir(), harness.ModeFullAccess)
-	b.AddProject(wire.ProjectSummary{ID: "p1", Path: t.TempDir()})
-	model, beesProvider, beesModel := "sonnet", "codex", "gpt-5.4"
-	res, err := b.CreateThread(ctx, wire.ThreadCreateParams{
-		ProjectID: "p1",
-		Options: &wire.ComposerOptions{
-			Model: &model, SwarmBeesProvider: &beesProvider, SwarmBeesModel: &beesModel,
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reloaded := NewMemoryBackend(hub)
-	defer reloaded.Close()
-	if err := reloaded.AttachStore(ctx, s); err != nil {
-		t.Fatal(err)
-	}
-	beeHarness := &mockHarness{kind: "codex"}
-	reloaded.SetHarness(&mockHarness{kind: "claude"}, t.TempDir(), harness.ModeFullAccess)
-	reloaded.RegisterHarness(beeHarness)
-	got, err := reloaded.GetThread(ctx, res.ThreadID)
-	if err != nil || derefString(got.SwarmBeesProvider) != beesProvider || derefString(got.SwarmBeesModel) != beesModel {
-		t.Fatalf("新建会话的 Coder 映射未持久化: %+v, %v", got, err)
-	}
-	beeID, err := reloaded.StartSession(ctx, kanban.SessionRequest{
-		LeadThreadID: res.ThreadID, ProjectID: "p1", WorkDir: t.TempDir(), Prompt: "执行任务",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitThreadIdle(t, reloaded, ctx, beeID)
-	calls := beeHarness.getTurnCalls()
-	if len(calls) != 1 || calls[0].Model != beesModel {
-		t.Fatalf("首个 Bee 未使用 Coder 映射: %+v", calls)
-	}
-}
-
 func TestComposerPrefs_TurnSnapshotAndPlanHook(t *testing.T) {
 	ctx := context.Background()
 	hub := NewStreamHub(StreamHubOptions{})

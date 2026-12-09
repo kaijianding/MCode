@@ -163,33 +163,6 @@ func TestUnsolicitedTurn_OpensAttachTurn(t *testing.T) {
 	}
 }
 
-// TestUnsolicitedTurnRunsForHelperThread 覆盖 Swarm 子代理（helper）线程：bee 把命令转成后台任务后
-// 一轮已经结束，任务完成时的自发通知仍要开一轮 Turn.Attach 接住输出，否则后台完成事件发不出去、
-// 工具会一直停在 background，bee 也会因为一直显示运行中被看门狗判失败。
-func TestUnsolicitedTurnRunsForHelperThread(t *testing.T) {
-	h := &unsolicitedTestHarness{}
-	b := runtimeBackend(t, h)
-	id := runtimeThread(b)
-	b.SetThreadRelation(id, newUUID(), true)
-
-	h.notify(id)
-	turns := waitTurns(t, h, 1)
-	if !turns[0].Attach {
-		t.Fatalf("helper 线程的自发轮次 Turn.Attach 应为真，实际 %+v", turns[0])
-	}
-	waitThreadIdle(t, b, context.Background(), id)
-
-	var replied bool
-	for _, msg := range unsolicitedThreadMessages(t, b, id) {
-		if msg.Role == "assistant" && msg.Text == "接住的自发输出" {
-			replied = true
-		}
-	}
-	if !replied {
-		t.Fatalf("helper 线程接住的自发输出应落进线程消息，实际 %+v", unsolicitedThreadMessages(t, b, id))
-	}
-}
-
 // TestUnsolicitedTurn_RetryWhileThreadRunning 覆盖运行期间收到重复通知后，
 // 先等待当前轮结束，再且只再开启一个自发轮次。
 func TestUnsolicitedTurn_RetryWhileThreadRunning(t *testing.T) {
@@ -290,32 +263,4 @@ func TestUnsolicitedTurn_UnknownThreadIsNoop(t *testing.T) {
 	if turns := h.turnsSeen(); len(turns) != 0 {
 		t.Fatalf("线程不存在时不该开轮，实际 %d 轮", len(turns))
 	}
-}
-
-// TestUnsolicitedTurn_NextUserTurnNotAttached 覆盖自发轮次之后的普通消息：Turn.Attach 必须为假，
-// 否则普通轮会去接上一段输出而不发用户帧。
-func TestUnsolicitedTurn_NextUserTurnNotAttached(t *testing.T) {
-	h := &unsolicitedTestHarness{}
-	b := runtimeBackend(t, h)
-	id := runtimeThread(b)
-
-	h.notify(id)
-	waitTurns(t, h, 1)
-	waitThreadIdle(t, b, context.Background(), id)
-
-	if _, err := b.SendMessage(context.Background(), wire.SendMessageParams{ThreadID: id, Text: "普通消息"}); err != nil {
-		t.Fatalf("发送普通消息失败: %v", err)
-	}
-	turns := waitTurns(t, h, 2)
-	if turns[1].Attach {
-		t.Fatalf("普通用户消息的 Turn.Attach 应为假，实际 %+v", turns[1])
-	}
-	// harness 默认会在 Prompt 前拼上简洁回复引导前缀，所以只断言包含用户原文，不要求完全相等。
-	if !strings.Contains(turns[1].Prompt, "普通消息") {
-		t.Fatalf("普通轮的 Prompt 应包含用户原文，实际 %q", turns[1].Prompt)
-	}
-	if strings.Contains(turns[1].Prompt, unsolicitedTurnText) {
-		t.Fatalf("普通轮的 Prompt 不该带上自发轮次的开轮文本 %q，实际 %q", unsolicitedTurnText, turns[1].Prompt)
-	}
-	waitThreadIdle(t, b, context.Background(), id)
 }

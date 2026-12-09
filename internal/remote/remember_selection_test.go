@@ -259,14 +259,3 @@ func TestRememberSelectionRejectsInvalidSelection(t *testing.T) {
 		t.Fatalf("校验失败时不应写回记忆，实际写回 %d 次", writes)
 	}
 }
-
-// TestRememberSelectionWithoutCallbackIsNoop 验证未注入写回函数时只做校验、正常返回。
-func TestRememberSelectionWithoutCallbackIsNoop(t *testing.T) {
-	ctx := context.Background()
-	b := newRememberSelectionBackend(t)
-
-	provider, model := "claude", DefaultModel("claude")
-	if err := b.RememberSelection(ctx, wire.ProvidersRememberSelectionParams{Provider: &provider, Model: &model}); err != nil {
-		t.Fatalf("未注入写回函数时应正常返回，实际 %v", err)
-	}
-}

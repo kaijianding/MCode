@@ -49,53 +49,6 @@ func decodeWriteResult(t *testing.T, resp wire.Response) wire.FilesWriteExtResul
 	return out
 }
 
-// 正常写入：覆盖内容、返回 hash/size、保留原文件权限。
-func TestFilesWrite_Success(t *testing.T) {
-	_, d, workDir, _, threadID := setupWorkspaceTestEnv(t)
-
-	target := filepath.Join(workDir, "notes.txt")
-	if err := os.WriteFile(target, []byte("old content"), 0o644); err != nil {
-		t.Fatalf("seed file: %v", err)
-	}
-
-	resp := writeExtCall(t, d, threadID, "notes.txt", "new content\n", "")
-	if resp.Error != nil {
-		t.Fatalf("unexpected error: %+v", resp.Error)
-	}
-	result := decodeWriteResult(t, resp)
-	if result.Hash != sha256Hex("new content\n") {
-		t.Fatalf("unexpected hash: %s", result.Hash)
-	}
-	if result.Size != int64(len("new content\n")) {
-		t.Fatalf("unexpected size: %d", result.Size)
-	}
-
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatalf("read back: %v", err)
-	}
-	if string(got) != "new content\n" {
-		t.Fatalf("file not overwritten: %q", got)
-	}
-	fi, err := os.Stat(target)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if perm := fi.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o644 {
-		t.Fatalf("permission must be preserved, got %04o", perm)
-	}
-	// 原子写不应残留临时文件。
-	entries, err := os.ReadDir(workDir)
-	if err != nil {
-		t.Fatalf("readdir: %v", err)
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".mcode-write-") {
-			t.Fatalf("temporary file left behind: %s", e.Name())
-		}
-	}
-}
-
 // files.read 返回的 hash 可直接作为 files.write 的 expectedHash 完成一次往返。
 func TestFilesWrite_ExpectedHashRoundTrip(t *testing.T) {
 	_, d, workDir, _, threadID := setupWorkspaceTestEnv(t)

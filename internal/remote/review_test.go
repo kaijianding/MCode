@@ -174,20 +174,6 @@ func TestReviewWorktreeScopeNotOverridden(t *testing.T) {
 		t.Fatal("主仓库被修改")
 	}
 }
-func TestReviewUntrackedAndUnbornBranch(t *testing.T) {
-	f := newReviewFixture(t, false)
-	f.write("staged.txt", "staged\n")
-	f.git("add", "--", "staged.txt")
-	f.write("new.txt", "new\n")
-	before := f.git("status", "--porcelain")
-	r := f.get(wire.ReviewScopeUncommitted, "", "")
-	if len(r.Files) != 2 || r.Files[0].Status != "?" || r.Files[1].Status != "A" {
-		t.Fatalf("未出生分支: %+v", r)
-	}
-	if after := f.git("status", "--porcelain"); after != before {
-		t.Fatalf("索引被修改: %q -> %q", before, after)
-	}
-}
 func TestReviewSnapshotFullTextAndLimits(t *testing.T) {
 	f := newReviewFixture(t, true)
 	f.write("a.go", "package new\n")

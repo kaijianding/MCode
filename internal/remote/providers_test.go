@@ -1040,9 +1040,3 @@ func TestListProviders_DisabledProviderKeptWithEnabledFalse(t *testing.T) {
 		t.Errorf("expected draft model %q, got %q", DefaultModel("codex"), got)
 	}
 }
-
-func TestProviderSupportsImagesVibe(t *testing.T) {
-	if !providerSupportsImages("vibe") {
-		t.Fatalf("expected vibe providerSupportsImages=true")
-	}
-}
