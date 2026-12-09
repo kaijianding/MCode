@@ -105,3 +105,36 @@ func TestArchiveReport_SurvivesClearFinished(t *testing.T) {
 		t.Fatalf("存档内容不完整: %+v", rec)
 	}
 }
+
+// 摘要为空时不写入存档行，避免遮蔽后续的消息回退逻辑。
+func TestArchiveReport_SkipsEmptySummary(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := store.OpenForTest(t)
+
+	const leadID = "lead-archive-empty"
+	var reported bool
+	mgr := NewManager(Options{
+		Driver:        newFakeDriver(),
+		ArchiveReport: st.SaveSwarmReport,
+		OnReport: func(leadThreadID, message string) error {
+			reported = true
+			return nil
+		},
+	})
+	mgr.mu.Lock()
+	mgr.leads[leadID] = &leadState{
+		leadThreadID: leadID,
+		enabled:      true,
+		bees:         []Bee{{ThreadID: "bee-empty", Name: "Aria", Task: "任务", Status: StatusStopped, Summary: " \n "}},
+	}
+	mgr.mu.Unlock()
+
+	mgr.checkReports(ctx)
+	if !reported {
+		t.Fatal("预期仍应投递汇报")
+	}
+	if _, err := st.GetSwarmReport(ctx, "bee-empty"); err != store.ErrNotFound {
+		t.Fatalf("空摘要不应写入存档，实际 err=%v", err)
+	}
+}

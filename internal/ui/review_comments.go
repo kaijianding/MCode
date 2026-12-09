@@ -152,10 +152,15 @@ func handleReviewLineDragFrame(dp *diffPanelState, key reviewDiffKey, dragging b
 	}
 }
 
-func reviewLineSelectionHandler(dragging func() bool, begin func(editor.DiffLineRange)) func(editor.DiffLineRange) {
+func reviewLineSelectionHandler(dragging func() bool, selected func() (editor.DiffLineRange, bool), begin func(editor.DiffLineRange)) func(editor.DiffLineRange) {
 	return func(lines editor.DiffLineRange) {
 		if dragging() {
 			return
+		}
+		if lines == (editor.DiffLineRange{}) && selected != nil {
+			if _, ok := selected(); !ok {
+				return
+			}
 		}
 		begin(lines)
 	}
@@ -178,7 +183,7 @@ func configureReviewComments(s *chatState, dp *diffPanelState, key reviewDiffKey
 	}
 	handleReviewLineDragFrame(dp, key, d.DraggingLines(), d.SelectedLines, begin)
 	d.OnGutterButton = begin
-	d.OnLineSelection = reviewLineSelectionHandler(d.DraggingLines, begin)
+	d.OnLineSelection = reviewLineSelectionHandler(d.DraggingLines, d.SelectedLines, begin)
 	d.Annotations = nil
 	diffPanelMu.Lock()
 	comments := make(map[uint64]reviewComment)

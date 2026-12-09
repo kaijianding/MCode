@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -269,5 +270,37 @@ func TestUIReview4MentionPreviewOmitsSubtitle(t *testing.T) {
 	}
 	if hasText(tt, "被引用的会话") {
 		t.Fatalf("预览浮层不应再渲染「被引用的会话」，当前文案: %q", tt.Texts())
+	}
+}
+
+func TestStartMentionPreviewLoadWithoutUIContextSkipsGlobalSignal(t *testing.T) {
+	fake := NewFakeClient()
+	s := newChatState(fake)
+	id := "mention-no-ui-ctx"
+	s.threads = []Thread{{ID: id, Title: "目标会话"}}
+	fake.SetMessages(id, []Message{{Role: "user", Text: "目标内容"}})
+	t.Cleanup(func() {
+		s.close()
+		mentionPreviewMu.Lock()
+		delete(mentionPreviewDigests, id)
+		mentionPreviewMu.Unlock()
+	})
+
+	before := mentionPreviewRevision.Peek()
+	startMentionPreviewLoad(s, id)
+	deadline := time.Now().Add(time.Second)
+	for {
+		d := mentionPreviewDigestOf(id)
+		if d != nil && !d.loading && d.goal != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等待会话摘要加载超时")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	runtime.Gosched()
+	if got := mentionPreviewRevision.Peek(); got != before {
+		t.Fatalf("无 UI 上下文时不应写入全局信号: got=%d before=%d", got, before)
 	}
 }

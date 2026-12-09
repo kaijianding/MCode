@@ -68,28 +68,15 @@ func handleSwarmReportGet(tc ToolContext, args map[string]any) ToolResult {
 	}
 	rec, err := tc.Server.opts.Store.GetSwarmReport(tc.Context, beeID)
 	if errors.Is(err, store.ErrNotFound) {
-		if tc.Server.opts.SwarmBees != nil {
-			for _, bee := range tc.Server.opts.SwarmBees(leadThreadID) {
-				if bee.ID != beeID {
-					continue
-				}
-				summary := bee.Summary
-				if summary == "" {
-					messages, _, err := tc.Server.opts.Store.ListMessages(tc.Context, beeID, 0, 50)
-					if err == nil {
-						for i := len(messages) - 1; i >= 0; i-- {
-							if messages[i].Role == "assistant" && strings.TrimSpace(messages[i].Text) != "" {
-								summary = messages[i].Text
-								break
-							}
-						}
-					}
-				}
-				return toolSuccess(map[string]any{
-					"bee_id": bee.ID, "name": bee.Name, "task": bee.Task,
-					"status": bee.Status, "summary": summary,
-				})
+		if bee, ok := findSwarmBee(tc.Server.opts.SwarmBees, leadThreadID, beeID); ok {
+			summary := bee.Summary
+			if strings.TrimSpace(summary) == "" {
+				summary = latestAssistantMessageText(tc.Context, tc.Server.opts.Store, beeID)
 			}
+			return toolSuccess(map[string]any{
+				"bee_id": bee.ID, "name": bee.Name, "task": bee.Task,
+				"status": bee.Status, "summary": summary,
+			})
 		}
 		return toolError(CodeNotFound, "No archived report for bee "+beeID, false)
 	}
@@ -99,12 +86,57 @@ func handleSwarmReportGet(tc ToolContext, args map[string]any) ToolResult {
 	if rec.LeadThreadID != leadThreadID && !leadLineageContains(tc.Context, tc.Server.opts.Store, leadThreadID, rec.LeadThreadID) {
 		return toolError(CodeForbidden, "Bee "+beeID+" does not belong to this lead session or the sessions it continues", false)
 	}
-	return toolSuccess(map[string]any{
+	summary := rec.Summary
+	status := ""
+	if bee, ok := findSwarmBee(tc.Server.opts.SwarmBees, leadThreadID, beeID); ok {
+		status = bee.Status
+		if strings.TrimSpace(summary) == "" {
+			summary = bee.Summary
+		}
+	}
+	if strings.TrimSpace(summary) == "" {
+		summary = latestAssistantMessageText(tc.Context, tc.Server.opts.Store, beeID)
+	}
+	out := map[string]any{
 		"bee_id":  rec.BeeID,
 		"name":    rec.Name,
 		"task":    rec.Task,
-		"summary": rec.Summary,
-	})
+		"summary": summary,
+	}
+	if status != "" {
+		out["status"] = status
+	}
+	return toolSuccess(out)
+}
+
+func findSwarmBee(list func(string) []SwarmBeeSummary, leadThreadID, beeID string) (SwarmBeeSummary, bool) {
+	if list == nil {
+		return SwarmBeeSummary{}, false
+	}
+	for _, bee := range list(leadThreadID) {
+		if bee.ID == beeID {
+			return bee, true
+		}
+	}
+	return SwarmBeeSummary{}, false
+}
+
+func latestAssistantMessageText(ctx context.Context, st *store.Store, beeID string) string {
+	if st == nil {
+		return ""
+	}
+	messages, _, err := st.ListMessages(ctx, beeID, 0, 50)
+	if err != nil {
+		return ""
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if m.Role != "assistant" || m.Kind == "reasoning" || m.Kind == "thinking" || strings.TrimSpace(m.Text) == "" {
+			continue
+		}
+		return m.Text
+	}
+	return ""
 }
 
 func leadLineageContains(ctx context.Context, st *store.Store, leadThreadID, owner string) bool {

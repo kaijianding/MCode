@@ -236,9 +236,12 @@ func startMentionPreviewLoad(s *chatState, threadID string) {
 		}
 		mentionPreviewDigests[threadID] = digest
 		mentionPreviewMu.Unlock()
-		postFileManagerUI(s, nil, func() {
-			mentionPreviewRevision.Update(func(v uint64) uint64 { return v + 1 })
-		})
+		// 无已绑定窗口上下文时跳过全局信号写入，避免后台 goroutine 跨线程修改 reactive 状态。
+		if c := s.uiContext(); c != nil {
+			c.Post(func() {
+				mentionPreviewRevision.Update(func(v uint64) uint64 { return v + 1 })
+			})
+		}
 		s.publishTimeline()
 		s.invalidate()
 	}()

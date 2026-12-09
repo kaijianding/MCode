@@ -141,6 +141,9 @@ func (b *MemoryBackend) forceInterruptFinishLocked(td *memoryThread, turnID stri
 		td.runCancel()
 		td.runCancel = nil
 	}
+	td.materializeActiveTextLocked()
+	td.activeText.reset()
+	td.activeReason.reset()
 	td.sessionEpoch++
 	// 会话被替换，转发上下文需要在新会话里重新送达。
 	td.continuationSent = false

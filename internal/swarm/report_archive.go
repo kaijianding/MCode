@@ -40,12 +40,16 @@ func (m *Manager) archiveReports(ctx context.Context, leadThreadID string, bees 
 		if h.ThreadID == "" {
 			continue
 		}
+		summary := strings.TrimSpace(h.Summary)
+		if summary == "" {
+			continue
+		}
 		rec := store.SwarmReport{
 			BeeID:        h.ThreadID,
 			LeadThreadID: leadThreadID,
 			Name:         h.Name,
 			Task:         h.Task,
-			Summary:      strings.TrimSpace(h.Summary),
+			Summary:      summary,
 		}
 		if err := m.opts.ArchiveReport(ctx, rec); err != nil {
 			log.Printf("swarm: archive report of bee %s failed: %v", h.ThreadID, err)

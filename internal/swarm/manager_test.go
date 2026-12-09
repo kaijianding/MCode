@@ -935,6 +935,170 @@ func TestManager_StopBee_And_Errors(t *testing.T) {
 	mgr.Stop()
 }
 
+// 验证 StopBee 停止运行中的 bee 时会采集最后输出与半成品改动，并写进汇报摘要、Failure reason 与 ID。
+func TestManager_StopBee_CapturesOutputPartialWorkAndReport(t *testing.T) {
+	t.Parallel()
+	runner, dir := initTestRepo(t)
+	ctx := context.Background()
+
+	driver := newFakeDriver()
+	var reports []string
+	var reportMu sync.Mutex
+
+	mgr := NewManager(Options{
+		Git:         runner,
+		Driver:      driver,
+		WorktreeDir: t.TempDir(),
+		StopSession: func(ctx context.Context, threadID string) error { return nil },
+		OnReport: func(leadThreadID, message string) error {
+			reportMu.Lock()
+			reports = append(reports, message)
+			reportMu.Unlock()
+			return nil
+		},
+	})
+
+	leadID := "lead-stop-capture"
+	bees, err := mgr.Dispatch(ctx, DispatchRequest{
+		LeadThreadID: leadID,
+		ProjectID:    "proj-1",
+		LeadWorkDir:  dir,
+		Bees: []BeeSpec{
+			{Name: "Aria", Task: "修复卡死", Prompt: "修改代码"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Dispatch failed: %v", err)
+	}
+	bee := bees[0]
+
+	partialFile := filepath.Join(bee.WorktreePath, "partial.txt")
+	if err := os.WriteFile(partialFile, []byte("line 1\nline 2\n"), 0644); err != nil {
+		t.Fatalf("写入半成品文件失败: %v", err)
+	}
+	driver.setSessionState(bee.ThreadID, kanban.SessionState{
+		Running:           true,
+		LastAssistantText: "已修改第一处\n正在检查下一处",
+	})
+
+	if err := mgr.StopBee(ctx, leadID, bee.ThreadID); err != nil {
+		t.Fatalf("StopBee failed: %v", err)
+	}
+
+	st := mgr.State(leadID)
+	if len(st.Bees) != 1 {
+		t.Fatalf("期望 1 条 bee 记录，实际 %d", len(st.Bees))
+	}
+	got := st.Bees[0]
+	if got.Status != StatusStopped {
+		t.Fatalf("期望状态为 stopped，实际 %s", got.Status)
+	}
+	wantSummary := "Stopped manually\n\n已修改第一处\n正在检查下一处"
+	if got.Summary != wantSummary {
+		t.Fatalf("Summary 不符:\n got: %q\nwant: %q", got.Summary, wantSummary)
+	}
+	if len(got.ChangedFiles) != 1 || got.ChangedFiles[0] != "partial.txt" {
+		t.Fatalf("期望 ChangedFiles=[partial.txt]，实际 %v", got.ChangedFiles)
+	}
+	if got.LinesAdded != 2 {
+		t.Fatalf("期望 LinesAdded=2，实际 %d", got.LinesAdded)
+	}
+
+	mgr.checkReports(ctx)
+
+	reportMu.Lock()
+	defer reportMu.Unlock()
+	if len(reports) != 1 {
+		t.Fatalf("期望收到 1 条汇报，实际 %d", len(reports))
+	}
+	report := reports[0]
+	for _, want := range []string{
+		"## Aria: 修复卡死 (stopped)\n",
+		"- Partial work: 1 files changed before it ended (+2/-0 lines); the worktree is kept at " + bee.WorktreePath,
+		"- Failure reason: Stopped manually\n",
+		"- ID: " + bee.ThreadID + "\n",
+		"- Summary: Stopped manually\n\n已修改第一处\n正在检查下一处",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("汇报缺少 %q:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "no report content.") {
+		t.Errorf("不应包含空汇报占位符:\n%s", report)
+	}
+	if strings.Contains(report, "- Failure reason: Stopped manually\n\n") {
+		t.Errorf("Failure reason 不应重复多行正文:\n%s", report)
+	}
+}
+
+// 验证 StopBee 时无输出也无文件改动，仍记录手动停止原因与 ID，且不输出 Partial work。
+func TestManager_StopBee_NoOutputStillSetsManualReason(t *testing.T) {
+	t.Parallel()
+	runner, dir := initTestRepo(t)
+	ctx := context.Background()
+
+	driver := newFakeDriver()
+	var reports []string
+	var reportMu sync.Mutex
+
+	mgr := NewManager(Options{
+		Git:         runner,
+		Driver:      driver,
+		WorktreeDir: t.TempDir(),
+		StopSession: func(ctx context.Context, threadID string) error { return nil },
+		OnReport: func(leadThreadID, message string) error {
+			reportMu.Lock()
+			reports = append(reports, message)
+			reportMu.Unlock()
+			return nil
+		},
+	})
+
+	leadID := "lead-stop-empty"
+	bees, err := mgr.Dispatch(ctx, DispatchRequest{
+		LeadThreadID: leadID,
+		ProjectID:    "proj-1",
+		LeadWorkDir:  dir,
+		Bees: []BeeSpec{
+			{Name: "Birch", Task: "空输出停止", Prompt: "无动作"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Dispatch failed: %v", err)
+	}
+	bee := bees[0]
+
+	if err := mgr.StopBee(ctx, leadID, bee.ThreadID); err != nil {
+		t.Fatalf("StopBee failed: %v", err)
+	}
+
+	got := mgr.State(leadID).Bees[0]
+	if got.Summary != manualStopSummary {
+		t.Fatalf("期望 Summary=%q，实际 %q", manualStopSummary, got.Summary)
+	}
+
+	mgr.checkReports(ctx)
+
+	reportMu.Lock()
+	defer reportMu.Unlock()
+	if len(reports) != 1 {
+		t.Fatalf("期望收到 1 条汇报，实际 %d", len(reports))
+	}
+	report := reports[0]
+	for _, want := range []string{
+		"- Failure reason: Stopped manually\n",
+		"- ID: " + bee.ThreadID + "\n",
+		"- Summary: Stopped manually",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("汇报缺少 %q:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "Partial work:") {
+		t.Errorf("无改动不应输出 Partial work:\n%s", report)
+	}
+}
+
 func TestManager_LeadThreadForWorkDir(t *testing.T) {
 	t.Parallel()
 	mgr := NewManager(Options{})

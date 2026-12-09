@@ -641,8 +641,8 @@ func TestReviewLineDragDefersOpenUntilRelease(t *testing.T) {
 	begin := func(lines editor.DiffLineRange) {
 		opened = append(opened, lines)
 	}
-	onSelect := reviewLineSelectionHandler(func() bool { return dragging }, begin)
 	selected := func() (editor.DiffLineRange, bool) { return sel, selOK }
+	onSelect := reviewLineSelectionHandler(func() bool { return dragging }, selected, begin)
 
 	// 1. 拖动中：选区多次变化与跨帧期间均不打开草稿。
 	handleReviewLineDragFrame(dp, keyA, dragging, selected, begin)
@@ -687,6 +687,20 @@ func TestReviewLineDragDefersOpenUntilRelease(t *testing.T) {
 	onSelect(clickLine)
 	if len(opened) != 2 || opened[1] != clickLine {
 		t.Fatalf("单击行号未立即打开草稿: %+v", opened)
+	}
+
+	// 5. 清空选区回调（mygo #3150）：零值且无选区时不触发打开，真实选中旧侧第 0 行时正常触发。
+	sel = editor.DiffLineRange{}
+	selOK = false
+	onSelect(editor.DiffLineRange{})
+	if len(opened) != 2 {
+		t.Fatalf("清空选区时不应打开草稿: %+v", opened)
+	}
+	sel = editor.DiffLineRange{Side: editor.DiffOld, Start: 0, End: 0}
+	selOK = true
+	onSelect(sel)
+	if len(opened) != 3 || opened[2] != sel {
+		t.Fatalf("选中旧侧第 0 行未打开草稿: %+v", opened)
 	}
 }
 

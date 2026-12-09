@@ -241,3 +241,52 @@ func TestSwarmReportGetListNeedsSessionScope(t *testing.T) {
 		t.Fatalf("无会话身份应返回 forbidden, 实际: %s", res.Text)
 	}
 }
+
+// TestSwarmReportGetEmptyArchiveFallsBackToMessages 命中空存档时回退到 bee 状态与非推理助手消息，并继续校验归属权。
+func TestSwarmReportGetEmptyArchiveFallsBackToMessages(t *testing.T) {
+	t.Parallel()
+	srv, st, _ := setupTestMCPWithOptions(t, func(o *Options) {
+		o.SwarmBees = func(leadThreadID string) []SwarmBeeSummary {
+			if leadThreadID != "lead-1" {
+				return nil
+			}
+			return []SwarmBeeSummary{
+				{ID: "bee-empty-arch", Name: "Aria", Task: "修 bug", Status: "stopped"},
+			}
+		}
+	})
+	registerThread(t, st, "lead-1", "proj-test-1")
+	registerThread(t, st, "lead-2", "proj-test-1")
+	registerThread(t, st, "bee-empty-arch", "proj-test-1")
+
+	if err := st.SaveSwarmReport(context.Background(), store.SwarmReport{
+		BeeID: "bee-empty-arch", LeadThreadID: "lead-1", Name: "Aria", Task: "修 bug", Summary: "",
+	}); err != nil {
+		t.Fatalf("写入空存档失败: %v", err)
+	}
+	for _, msg := range []store.Message{
+		{ID: "m-1", ThreadID: "bee-empty-arch", Role: "assistant", Kind: "assistant", Text: "正在写入文件"},
+		{ID: "m-2", ThreadID: "bee-empty-arch", Role: "assistant", Kind: "reasoning", Text: "内部推理片段"},
+	} {
+		if _, err := st.AppendMessage(context.Background(), msg); err != nil {
+			t.Fatalf("写入消息失败: %v", err)
+		}
+	}
+
+	text, isError := callSwarmReportGet(t, srv, "lead-1", map[string]any{"bee_id": "bee-empty-arch"})
+	if isError {
+		t.Fatalf("本主会话读取应成功: %s", text)
+	}
+	var got map[string]string
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatalf("结果不是 JSON: %v (%s)", err, text)
+	}
+	if got["status"] != "stopped" || got["summary"] != "正在写入文件" {
+		t.Fatalf("空存档回退结果不对: %+v", got)
+	}
+
+	text, isError = callSwarmReportGet(t, srv, "lead-2", map[string]any{"bee_id": "bee-empty-arch"})
+	if !isError || !strings.Contains(text, CodeForbidden) {
+		t.Fatalf("跨主会话读取空存档应被拒绝, 实际: %v %s", isError, text)
+	}
+}

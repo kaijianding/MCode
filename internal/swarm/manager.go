@@ -223,6 +223,9 @@ type Manager struct {
 	// retryingBees 记录用户手动「沿用改动续做」正在派发中的 bee 线程，
 	// 防止连点在同一份半成品上派出两个子会话；派发结束即清除。
 	retryingBees map[string]bool
+	// stoppingBees 记录 StopBee 正在锁外停止并采集现场的 bee 线程，
+	// 防止收尾尚未回写时 checkReports 抢跑汇报或 ClearFinished 提前清理副本。
+	stoppingBees map[string]bool
 	// acceptanceCancels 记录各 bee 正在运行的验收命令取消函数，键为 bee ThreadID；由 m.mu 保护。
 	acceptanceCancels map[string]context.CancelFunc
 	// continueNudgedBees 记录失败后已经发过「中断续接」催促的 bee，避免同一条 bee 反复催。
@@ -4051,7 +4054,7 @@ func (m *Manager) checkReports(ctx context.Context) {
 		}
 		if !hasRunning {
 			for i := range lead.bees {
-				if lead.bees[i].Status == StatusRunning || lead.bees[i].Interrupted {
+				if lead.bees[i].Status == StatusRunning || lead.bees[i].Interrupted || m.stoppingBees[lead.bees[i].ThreadID] {
 					hasRunning = true
 					break
 				}
@@ -4594,9 +4597,10 @@ func BuildReport(bees []Bee) string {
 		}
 
 		// Summary
-		// 超长总结只保留开头，全文在存档里：ID 字段排在其他字段之后、总结之前，界面会把总结之后的文字都并入总结。
+		// 超长总结只保留开头，全文在存档里；失败与已停止的 bee 也带 ID，方便主代理追查存档或会话消息。
+		// ID 字段排在其他字段之后、总结之前，界面会把总结之后的文字都并入总结。
 		summary, truncated := truncateReportSummary(strings.TrimSpace(h.Summary))
-		if truncated {
+		if (truncated || h.Status == StatusFailed || h.Status == StatusStopped) && h.ThreadID != "" {
 			sb.WriteString(ReportIDPrefix + h.ThreadID + "\n")
 		}
 		if summary != "" {
@@ -4790,13 +4794,40 @@ func mergeStateText(h Bee) string {
 	}
 }
 
-// failureReasonText 提取落地失败原因：优先 MergeError，失败或已停止的 bee 回落到 Summary。
+// manualStopSummary 是手动停止 bee 时写入的固定英文原因，保持与英文汇报一致。
+const manualStopSummary = "Stopped manually"
+
+// buildManualStopSummary 生成手动停止后的摘要：已有摘要优先保留，否则回退到停止前最后输出，并确保首行写明手动停止。
+func buildManualStopSummary(existing, lastOutput string) string {
+	body := strings.TrimSpace(existing)
+	if body == "" {
+		body = strings.TrimSpace(lastOutput)
+	}
+	if body == "" {
+		return manualStopSummary
+	}
+	if body == manualStopSummary || strings.HasPrefix(body, manualStopSummary+"\n") {
+		return body
+	}
+	return manualStopSummary + "\n\n" + body
+}
+
+// firstSummaryLine 提取摘要首行，避免把多行正文塞进单行失败原因字段里。
+func firstSummaryLine(summary string) string {
+	s := strings.TrimSpace(summary)
+	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return s
+}
+
+// failureReasonText 提取落地失败原因：优先 MergeError，失败或已停止的 bee 回落到 Summary 首行。
 func failureReasonText(h Bee) string {
 	if h.MergeError != "" {
 		return h.MergeError
 	}
 	if h.Status == StatusFailed || h.Status == StatusStopped {
-		return strings.TrimSpace(h.Summary)
+		return firstSummaryLine(h.Summary)
 	}
 	return ""
 }
@@ -6293,12 +6324,13 @@ func (m *Manager) StopBee(ctx context.Context, leadThreadID, beeThreadID string)
 		m.mu.Unlock()
 		return nil
 	}
-	// 先在锁内落定 stopped，再中断会话：否则 Tick 可能在中断生效的瞬间把该 bee
-	// 标记为 completed 并合并它的半成品。
+	// 先在锁内落定 stopped 并登记 stoppingBees，再中断会话并采集现场：
+	// 否则 Tick 可能在中断生效瞬间把它标成 completed，checkReports/ClearFinished 也可能抢跑。
 	now := m.now()
 	target.Status = StatusStopped
 	target.FinishedAt = &now
 	target.MergeWaitSince = nil
+	target.ThinkingMinutes = 0
 	target.AcceptanceStep = 0
 	target.AcceptanceStartedAt = nil
 	if accepting {
@@ -6312,11 +6344,60 @@ func (m *Manager) StopBee(ctx context.Context, leadThreadID, beeThreadID string)
 	}
 	m.cancelAcceptanceLocked(beeThreadID)
 	delete(m.beeProgress, beeThreadID)
+	if m.stoppingBees == nil {
+		m.stoppingBees = make(map[string]bool)
+	}
+	m.stoppingBees[beeThreadID] = true
+	snapshot := target.clone()
 	m.mu.Unlock()
+
+	stoppingCleared := false
+	defer func() {
+		if stoppingCleared {
+			return
+		}
+		m.mu.Lock()
+		delete(m.stoppingBees, beeThreadID)
+		m.mu.Unlock()
+	}()
 
 	if m.opts.StopSession != nil {
 		_ = m.opts.StopSession(ctx, beeThreadID)
 	}
+
+	var lastOutput string
+	if m.opts.Driver != nil {
+		if st, err := m.opts.Driver.SessionState(ctx, beeThreadID); err == nil {
+			lastOutput = strings.TrimSpace(st.LastAssistantText)
+		}
+	}
+	tokens, toolCalls, usageOK := m.beeUsage(ctx, beeThreadID)
+	partial := snapshot
+	_ = m.recordPartialWork(ctx, &partial)
+
+	m.mu.Lock()
+	delete(m.stoppingBees, beeThreadID)
+	stoppingCleared = true
+	if lead, ok := m.leads[leadThreadID]; ok {
+		for i := range lead.bees {
+			if lead.bees[i].ThreadID != beeThreadID || lead.bees[i].Status != StatusStopped {
+				continue
+			}
+			b := &lead.bees[i]
+			b.Summary = buildManualStopSummary(b.Summary, lastOutput)
+			if len(partial.ChangedFiles) > 0 {
+				b.ChangedFiles = partial.ChangedFiles
+				b.LinesAdded = partial.LinesAdded
+				b.LinesDeleted = partial.LinesDeleted
+			}
+			if usageOK {
+				b.Tokens = tokens
+				b.ToolCalls = toolCalls
+			}
+			break
+		}
+	}
+	m.mu.Unlock()
 
 	m.notifyChange(leadThreadID)
 	m.processQueue(ctx)
@@ -7072,8 +7153,8 @@ func (m *Manager) clearFinished(ctx context.Context, leadThreadID string, keepIn
 		// 多 bee 分批审查时，不能在最终汇报前清掉已批准或已放弃的结果。
 		awaitingReport := m.reviewEnabled() && m.opts.OnReport != nil && !h.Reported
 		// 因 MCode 重启被打断的 bee 保留到用户续跑或放弃，不能当成已结束的 bee 清掉；
-		// 正在沿用改动续做交接中的 bee 也必须跳过，避免删掉将被新会话复用的副本与记录。
-		if h.Interrupted || m.retryingBees[h.ThreadID] {
+		// 正在沿用改动续做交接中或 StopBee 收尾中的 bee 也必须跳过，避免删掉将被新会话复用或正在统计的副本与记录。
+		if h.Interrupted || m.retryingBees[h.ThreadID] || m.stoppingBees[h.ThreadID] {
 			continue
 		}
 		// 设计 bee 会被用户反复续跑，清掉后续跑就不可见。
@@ -7116,7 +7197,7 @@ func (m *Manager) clearFinished(ctx context.Context, leadThreadID string, keepIn
 	if lead, ok := m.leads[leadThreadID]; ok {
 		remaining := make([]Bee, 0, len(lead.bees))
 		for _, h := range lead.bees {
-			if _, drop := finishedIDs[h.ThreadID]; !drop || m.retryingBees[h.ThreadID] {
+			if _, drop := finishedIDs[h.ThreadID]; !drop || m.retryingBees[h.ThreadID] || m.stoppingBees[h.ThreadID] {
 				remaining = append(remaining, h)
 			}
 		}
@@ -8202,7 +8283,7 @@ func (m *Manager) RetryBee(ctx context.Context, leadThreadID, beeThreadID string
 	}
 
 	// 沿用旧 bee 的失败原因写进接手提示；没有摘要时按状态给一句通用说明。
-	cause := strings.TrimSpace(old.Summary)
+	cause := firstSummaryLine(old.Summary)
 	if cause == "" {
 		if old.Status == StatusFailed {
 			cause = "failed"
