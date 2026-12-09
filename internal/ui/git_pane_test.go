@@ -1713,7 +1713,7 @@ func TestGitPaneHeaderCommentsStripAnimatesAndSettles(t *testing.T) {
 
 func TestGitPaneContentNotRebuiltByReduceMotionAfterClose(t *testing.T) {
 	setAppReduceMotion(t, false)
-	s, ps, h, client, _, start := gitAllTimelineSetup(t, 480, 600)
+	s, ps, h, client, dp, start := gitAllTimelineSetup(t, 480, 600)
 	client.entries = []git.StatusEntry{{Path: "a.go", Worktree: 'M'}}
 	ps.mu.Lock()
 	ps.entries = slices.Clone(client.entries)
@@ -1721,7 +1721,12 @@ func TestGitPaneContentNotRebuiltByReduceMotionAfterClose(t *testing.T) {
 
 	tt := start()
 	gitHistoryWaitLoaded(t, h)
-	waitFor(t, tt, func() bool { return hasText(tt, "未提交") && hasText(tt, "提交信息") })
+	waitFor(t, tt, func() bool {
+		diffPanelMu.Lock()
+		done := !dp.loading
+		diffPanelMu.Unlock()
+		return done && hasText(tt, "未提交") && hasText(tt, "提交信息")
+	})
 	tt.Frame()
 
 	before := tt.Stats().Made

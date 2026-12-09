@@ -58,10 +58,7 @@ func TestGitPRReactiveClean(t *testing.T) {
 	openBranchPopover(bs, "thread")
 	branchOpen := true
 	ttBranch := ui.NewTester(func() { renderGitBranchPopoverContent(bs, "thread", 300, &branchOpen) }, 800, 600)
-	ttBranch.Advance(time.Second)
-	if !hasText(ttBranch, "feature/login") {
-		t.Fatal("分支浮层未渲染分支")
-	}
+	waitFor(t, ttBranch, func() bool { return hasText(ttBranch, "feature/login") })
 	assertReactiveClean(t, ttBranch, files...)
 
 	// 3. 创建 PR 对话框：在标题里打字，断言输入保留

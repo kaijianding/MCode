@@ -117,10 +117,7 @@ func TestSettingsReactiveCleanRemoteProject(t *testing.T) {
 
 	st.currentPage = "workbench"
 	ttWorkbench := ui.NewTester(func() { renderSettingsTreePage(st, pageWorkbench) }, 1000, 1400)
-	ttWorkbench.Frame()
-	if docsRenderCount == 0 {
-		t.Fatal("工作台文档列表首次挂载应渲染至少一行")
-	}
+	waitFor(t, ttWorkbench, func() bool { return docsRenderCount > 0 })
 	countBefore := docsRenderCount
 	commitSettingsControl(st, func(cfg *config.Config) {
 		cfg.Workbench.ContextInjectCustomDocs = setContextInjectDocEnabled(cfg.Workbench.ContextInjectCustomDocs, "decisions", true)

@@ -891,6 +891,14 @@ func (s *chatState) setAutomationEnabled(auto Automation, enabled bool) {
 
 			// 编辑区草稿同步到新状态，避免表单里的启用开关与卡片不一致。
 			automationMu.Lock()
+			if as.projectID == projectID {
+				for i := range as.autos {
+					if as.autos[i].ID == saved.ID {
+						as.autos[i] = saved
+						break
+					}
+				}
+			}
 			if as.projectID == projectID && as.editSession == editSession && saved.ID == as.selectedID && !as.isNew &&
 				as.editRevision == a.Revision && saved.Revision == a.Revision+1 {
 				as.enabled = saved.Enabled

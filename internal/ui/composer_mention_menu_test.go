@@ -213,12 +213,30 @@ func TestMentionMenuDirectoryBrowse(t *testing.T) {
 	}
 
 	// 重新触发 @，进入 internal/ui 并在文件上按 Enter 插入完整路径且带 Tag
+	waitDirItem := func(dir, label string) {
+		t.Helper()
+		waitFor(t, tt, func() bool {
+			s.mu.Lock()
+			ready := s.completionKind == completionMention && s.mentionDir == dir && s.completionLoaded && !s.completionLoading
+			found := false
+			if ready {
+				for _, it := range s.completionItems {
+					if !it.Header && it.Label == label {
+						found = true
+						break
+					}
+				}
+			}
+			s.mu.Unlock()
+			return found && hasText(tt, label)
+		})
+	}
 	tt.Type("@")
-	waitFor(t, tt, func() bool { return hasText(tt, "internal/") })
+	waitDirItem("", "internal/")
 	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return hasText(tt, "ui/") })
+	waitDirItem("internal", "ui/")
 	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return hasText(tt, "composer.go") })
+	waitDirItem("internal/ui", "composer.go")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	wantDraft := "@internal/ui/ @internal/ui/composer.go "
@@ -556,4 +574,35 @@ func TestMentionMenuPreviewCacheResets(t *testing.T) {
 			t.Fatalf("stale inflight request overwrote new cache entry: got=%+v want=%+v", got, newEntry)
 		}
 	})
+}
+
+func TestMentionMenuLoadingConsumesEnterAndTab(t *testing.T) {
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+
+	s.mu.Lock()
+	s.draft = "@"
+	s.completionKind = completionMention
+	s.completionStart = 0
+	s.completionItems = nil
+	s.completionLoading = true
+	s.completionLoaded = false
+	s.mu.Unlock()
+
+	for _, key := range []ui.Key{ui.KeyEnter, ui.KeyTab} {
+		newText, handled := s.handleCompletionKey(key, 0)
+		if !handled || newText != "" || s.draft != "@" {
+			t.Fatalf("loading menu must consume %v without altering draft: handled=%v newText=%q draft=%q", key, handled, newText, s.draft)
+		}
+	}
+
+	s.mu.Lock()
+	s.completionLoading = false
+	s.completionLoaded = true
+	s.mu.Unlock()
+
+	newText, handled := s.handleCompletionKey(ui.KeyEnter, 0)
+	if handled || newText != "" {
+		t.Fatalf("loaded empty menu must allow Enter to pass through: handled=%v newText=%q", handled, newText)
+	}
 }

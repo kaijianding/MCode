@@ -393,6 +393,90 @@ func TestSettings_AgentMagpie_DriftedStatus(t *testing.T) {
 	})
 }
 
+func TestSettings_AgentMagpie_ReloadPreservesGlobalRoute(t *testing.T) {
+	setting := agentMagpieTestSetting()
+	setting.Mode = "global"
+	setting.Global = AgentMagpieGlobal{
+		Supported: true,
+		State:     "drifted",
+		Path:      "/home/me/.claude/settings.json",
+		Drifted:   []string{"ANTHROPIC_API_KEY"},
+	}
+
+	fake := NewFakeClient()
+	fake.customEndpoints = []CustomEndpoint{{ID: "gw", Name: "测试网关", BaseURL: "https://example.com/v1", Enabled: true, Magpie: true, HasAPIKey: true}}
+	fake.SetPiMagpieEndpoints([]PiMagpieEndpoint{{ID: "gw"}})
+	fake.SetAgentMagpie(setting)
+
+	client := &delayedAgentMagpieClient{
+		FakeClient: fake,
+		started:    make(chan struct{}),
+		release:    make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(client.release) }) }
+	t.Cleanup(release)
+
+	chat := newChatState(client)
+	t.Cleanup(chat.close)
+	st := NewSettingsState(settingsTestDir(t), nil, chat)
+	tt := ui.NewTester(func() {
+		renderPageMagpie(st)
+	}, 1000, 4000)
+	waitFor(t, tt, func() bool {
+		connected, known := magpieConnected(st)
+		_, loaded := magpieAgentRouteValue(st, "claude")
+		return known && connected && loaded
+	})
+	waitFor(t, tt, func() bool {
+		_, okReapply := tt.Find("重新写入")
+		_, okKeep := tt.Find("保留我的修改")
+		return okReapply && okKeep
+	})
+
+	beforeReloads := len(client.AgentMagpieCalls())
+	client.mu.Lock()
+	client.block = true
+	client.mu.Unlock()
+
+	if err := tt.Click("重新写入"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待 reloadAgentMagpie 开始超时")
+	}
+
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("保留我的修改"); !ok {
+		t.Fatalf("重载期间「保留我的修改」按钮消失: %v", tt.Texts())
+	}
+	if calls := client.SetAgentMagpieModeCalls(); len(calls) != 0 {
+		t.Fatalf("重载期间不得触发 SetAgentMagpieMode: %+v", calls)
+	}
+
+	release()
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		loading := st.agentMagpieFor("claude").loading
+		st.mu.Unlock()
+		return !loading && len(client.AgentMagpieCalls()) > beforeReloads
+	})
+	tt.Frame()
+	if calls := client.SetAgentMagpieModeCalls(); len(calls) != 0 {
+		t.Fatalf("重载完成后不得误触发 SetAgentMagpieMode: %+v", calls)
+	}
+	if err := tt.Click("保留我的修改"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool {
+		calls := client.AgentMagpieGlobalActionCalls()
+		return len(calls) == 2 && calls[0].Action == "reapply" && calls[1].Action == "keep"
+	})
+}
+
 type delayedAgentMagpieClient struct {
 	*FakeClient
 	mu      sync.Mutex

@@ -30,6 +30,12 @@ type aiWorktreeInfo struct {
 	Branch string
 }
 
+// aiWorktreeJob 表示识别队列中的一个任务及其入队时的代次。
+type aiWorktreeJob struct {
+	threadID string
+	gen      uint64
+}
+
 // aiWorktreeState 按 threadID 缓存识别结果；识别只用于展示与 Diff 归属，
 // 不改变会话的工作目录。按 chatState 附加，同 worktreeUIState 模式。
 type aiWorktreeState struct {
@@ -42,7 +48,7 @@ type aiWorktreeState struct {
 	// 后者记该会话是否已安排延后重绘，避免同一会话堆积多个定时器。
 	lastDetect    map[string]time.Time
 	redetectArmed map[string]bool
-	queue         []string
+	queue         []aiWorktreeJob
 	active        int
 }
 
@@ -177,7 +183,8 @@ func (s *chatState) ensureAIWorktree(threadID string) {
 	st.pending[threadID] = true
 	st.lastDetect[threadID] = time.Now()
 	st.gens[threadID]++
-	st.queue = append(st.queue, threadID)
+	gen := st.gens[threadID]
+	st.queue = append(st.queue, aiWorktreeJob{threadID: threadID, gen: gen})
 	start := st.active < aiWorktreeMaxActive
 	if start {
 		st.active++
@@ -198,20 +205,24 @@ func (s *chatState) runAIWorktreeQueue() {
 			st.mu.Unlock()
 			return
 		}
-		threadID := st.queue[0]
+		job := st.queue[0]
 		st.queue = st.queue[1:]
-		gen := st.gens[threadID]
+		if st.gens[job.threadID] != job.gen {
+			delete(st.pending, job.threadID)
+			st.mu.Unlock()
+			continue
+		}
 		st.mu.Unlock()
 
-		rev := s.aiWorktreeRevision(threadID)
-		info := s.detectAIWorktree(context.Background(), threadID)
+		rev := s.aiWorktreeRevision(job.threadID)
+		info := s.detectAIWorktree(context.Background(), job.threadID)
 
 		st.mu.Lock()
-		if st.gens[threadID] == gen {
-			st.found[threadID] = info
-			st.revs[threadID] = rev
+		if st.gens[job.threadID] == job.gen {
+			st.found[job.threadID] = info
+			st.revs[job.threadID] = rev
 		}
-		delete(st.pending, threadID)
+		delete(st.pending, job.threadID)
 		st.mu.Unlock()
 		publishHeaderGit(s)
 		bumpSidebarAIWorktreeSignal(s)

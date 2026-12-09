@@ -1074,6 +1074,10 @@ func (s *chatState) handleCompletionKey(key ui.Key, mods ui.Modifiers) (newText 
 		return "", true
 	}
 	if n == 0 {
+		// 补全菜单正在异步加载时拦截 Enter/Tab，避免把输入到一半的 '@' 草稿误发出去；加载完成且无匹配时仍放行发送。
+		if s.completionLoading && mods == 0 && (key == ui.KeyEnter || key == ui.KeyTab) {
+			return "", true
+		}
 		return "", false
 	}
 

@@ -160,27 +160,35 @@ func agyReadPath(title string, locations []struct {
 }
 
 func agyGeminiDir(args, env []string) string {
-	for i, arg := range args {
-		if arg == "--gemini_dir" && i+1 < len(args) && args[i+1] != "" {
-			return args[i+1]
-		}
-		if strings.HasPrefix(arg, "--gemini_dir=") {
-			if value := strings.TrimPrefix(arg, "--gemini_dir="); value != "" {
-				return value
+	geminiArg := ""
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--gemini_dir" && i+1 < len(args) {
+			if args[i+1] != "" {
+				geminiArg = args[i+1]
 			}
+			i++
+			continue
+		}
+		if value, ok := strings.CutPrefix(arg, "--gemini_dir="); ok && value != "" {
+			geminiArg = value
 		}
 	}
-	for _, entry := range env {
-		if strings.HasPrefix(entry, "ANTIGRAVITY_GEMINI_DIR=") {
-			if value := strings.TrimPrefix(entry, "ANTIGRAVITY_GEMINI_DIR="); value != "" {
+	if geminiArg != "" {
+		return geminiArg
+	}
+	for i := len(env) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(env[i], "ANTIGRAVITY_GEMINI_DIR="); ok {
+			if value != "" {
 				return value
 			}
+			break
 		}
 	}
 	home := ""
-	for _, entry := range env {
-		if strings.HasPrefix(entry, "HOME=") {
-			home = strings.TrimPrefix(entry, "HOME=")
+	for i := len(env) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(env[i], "HOME="); ok {
+			home = value
 			break
 		}
 	}

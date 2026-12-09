@@ -334,6 +334,7 @@ type FakeClient struct {
 	sendQueuedNowCalls []fakeQueueCall
 	moveQueuedCalls    []fakeQueueCall
 	mcpDisabledCalls   []fakeMCPDisabledCall
+	queueNotifyMu      sync.Mutex // 锁序约定：先锁 queueNotifyMu，再锁 f.mu
 	queueWatchers      map[int]func(string, []QueuedFollowUp)
 	nextQueueWatcherID int
 
@@ -3831,6 +3832,8 @@ func (f *FakeClient) Queue(ctx context.Context, threadID string) ([]QueuedFollow
 
 // Enqueue 记录调用，生成 ID 为 fu-%d 的条目追加到队列并通知 watcher。
 func (f *FakeClient) Enqueue(ctx context.Context, threadID, text string, attachmentIDs []string) error {
+	f.queueNotifyMu.Lock()
+	defer f.queueNotifyMu.Unlock()
 	f.mu.Lock()
 	f.enqueueCalls = append(f.enqueueCalls, fakeQueueCall{
 		ThreadID:      threadID,
@@ -3858,6 +3861,8 @@ func (f *FakeClient) Enqueue(ctx context.Context, threadID, text string, attachm
 
 // RemoveQueued 记录调用，从队列删除对应条目并通知 watcher。
 func (f *FakeClient) RemoveQueued(ctx context.Context, threadID, followUpID string) error {
+	f.queueNotifyMu.Lock()
+	defer f.queueNotifyMu.Unlock()
 	f.mu.Lock()
 	f.removeQueuedCalls = append(f.removeQueuedCalls, fakeQueueCall{
 		ThreadID:   threadID,
@@ -3887,6 +3892,8 @@ func (f *FakeClient) RemoveQueued(ctx context.Context, threadID, followUpID stri
 
 // SendQueuedNow 记录调用，从队列删除对应条目并通知 watcher。
 func (f *FakeClient) SendQueuedNow(ctx context.Context, threadID, followUpID string) error {
+	f.queueNotifyMu.Lock()
+	defer f.queueNotifyMu.Unlock()
 	f.mu.Lock()
 	f.sendQueuedNowCalls = append(f.sendQueuedNowCalls, fakeQueueCall{
 		ThreadID:   threadID,
@@ -3934,6 +3941,8 @@ func (f *FakeClient) SetThreadMCPDisabled(ctx context.Context, threadID string, 
 
 // MoveQueued 记录调用，按 beforeFollowUpID 重排队列条目并通知 watcher。
 func (f *FakeClient) MoveQueued(ctx context.Context, threadID, followUpID, beforeFollowUpID string) error {
+	f.queueNotifyMu.Lock()
+	defer f.queueNotifyMu.Unlock()
 	f.mu.Lock()
 	f.moveQueuedCalls = append(f.moveQueuedCalls, fakeQueueCall{
 		ThreadID:         threadID,
@@ -4022,6 +4031,8 @@ func (f *FakeClient) WatchThreadSummaries(onChange func(update Thread)) (stop fu
 
 // setQueue 测试辅助方法，覆盖指定会话队列并同步通知 watcher。
 func (f *FakeClient) setQueue(threadID string, items []QueuedFollowUp) {
+	f.queueNotifyMu.Lock()
+	defer f.queueNotifyMu.Unlock()
 	f.mu.Lock()
 	if f.queue == nil {
 		f.queue = make(map[string][]QueuedFollowUp)

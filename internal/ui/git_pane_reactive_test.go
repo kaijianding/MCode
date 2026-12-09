@@ -20,7 +20,10 @@ func TestGitPaneReactiveClean(t *testing.T) {
 	}
 	ps.mu.Lock()
 	ps.entries = slices.Clone(client.entries)
+	ps.pathsSig = gitPanePathsSig(ps.state.Head, ps.entries)
+	watchRoot := gitPaneWatchRoot(ps.state)
 	ps.mu.Unlock()
+	gitAutoFetchClaim(watchRoot, time.Now())
 	client.SetReviewSnapshot("git-test", "uncommitted", "", "", ReviewSnapshot{
 		Scope:        "uncommitted",
 		HeadRevision: "head-1",
@@ -88,7 +91,16 @@ func TestGitPaneReactiveClean(t *testing.T) {
 	})
 	s.selectReviewScope(dp, "all")
 	tt.Advance(16 * time.Millisecond)
-	waitFor(t, tt, func() bool { return hasText(tt, "change.go") })
+	waitFor(t, tt, func() bool {
+		ps.mu.Lock()
+		psDone := !ps.refreshing && !ps.loading && !ps.syncing && !ps.fetchPending
+		sig := ps.pathsSig
+		ps.mu.Unlock()
+		diffPanelMu.Lock()
+		dpDone := !dp.loading && dp.scope == "all" && dp.gitSigSeen && dp.gitSig == sig
+		diffPanelMu.Unlock()
+		return psDone && dpDone && hasText(tt, "change.go")
+	})
 
 	// 选中文件查看 diff。
 	diffPanelMu.Lock()

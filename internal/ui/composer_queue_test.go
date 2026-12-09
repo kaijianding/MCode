@@ -668,8 +668,9 @@ func TestComposer_QueueBubbleActions(t *testing.T) {
 
 	waitFor(t, tt, func() bool {
 		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		return len(fake.sendQueuedNowCalls) == 1 && fake.sendQueuedNowCalls[0].FollowUpID == "q1"
+		sent := len(fake.sendQueuedNowCalls) == 1 && fake.sendQueuedNowCalls[0].FollowUpID == "q1"
+		fake.mu.Unlock()
+		return sent && !hasText(tt, "follow up bubble") && !hasText(tt, "排队 1")
 	})
 
 	fake.setQueue("t1", []QueuedFollowUp{{ID: "q2", Text: "second bubble"}})

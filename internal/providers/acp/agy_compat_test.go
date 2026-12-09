@@ -174,3 +174,48 @@ func TestAgyStepUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyGeminiDirLastWins(t *testing.T) {
+	t.Parallel()
+	home1 := filepath.Join("/tmp", "home-1")
+	home2 := filepath.Join("/tmp", "home-2")
+	dir1 := filepath.Join("/tmp", "gemini-1")
+	dir2 := filepath.Join("/tmp", "gemini-2")
+	arg1 := filepath.Join("/tmp", "arg-1")
+	arg2 := filepath.Join("/tmp", "arg-2")
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  []string
+		want string
+	}{
+		{
+			name: "multiple ANTIGRAVITY_GEMINI_DIR uses last",
+			env:  []string{"ANTIGRAVITY_GEMINI_DIR=" + dir1, "ANTIGRAVITY_GEMINI_DIR=" + dir2},
+			want: dir2,
+		},
+		{
+			name: "trailing empty ANTIGRAVITY_GEMINI_DIR falls back to last HOME",
+			env:  []string{"HOME=" + home1, "ANTIGRAVITY_GEMINI_DIR=" + dir1, "HOME=" + home2, "ANTIGRAVITY_GEMINI_DIR="},
+			want: filepath.Join(home2, ".gemini"),
+		},
+		{
+			name: "multiple HOME uses last",
+			env:  []string{"HOME=" + home1, "HOME=" + home2},
+			want: filepath.Join(home2, ".gemini"),
+		},
+		{
+			name: "multiple gemini_dir args uses last and overrides env",
+			args: []string{"--gemini_dir", arg1, "--gemini_dir=" + arg2},
+			env:  []string{"ANTIGRAVITY_GEMINI_DIR=" + dir1, "HOME=" + home1},
+			want: arg2,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agyGeminiDir(tc.args, tc.env); got != tc.want {
+				t.Fatalf("agyGeminiDir = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

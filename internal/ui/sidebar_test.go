@@ -757,7 +757,7 @@ func TestSidebarCopyResumeCommandAIWorktree(t *testing.T) {
 	state, view := buildRoot(fake)
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
-	waitFor(t, tt, func() bool { return hasText(tt, "测试会话1") })
+	waitFor(t, tt, func() bool { return hasText(tt, "测试会话1") && threadReady(state) })
 
 	aw := getAIWorktreeState(state)
 	state.mu.Lock()

@@ -643,13 +643,23 @@ func (ch choiceFuncControl) renderDisabled(st *SettingsState, s setting, disable
 			return idx
 		})
 		idxSig := ui.NewSignal(initIdx)
+		syncedPending := false
+		syncedIdx := initIdx
+		syncIdx := func(v int) {
+			if idxSig.Peek() == v {
+				return
+			}
+			syncedPending = true
+			syncedIdx = v
+			idxSig.Set(v)
+		}
 		if st != nil {
 			ui.Watch(func() int {
 				trackSettings(st)
 				idx, _ := ch.clampedIndex(st)
 				return idx
 			}, func(v, _ int) {
-				idxSig.Set(v)
+				syncIdx(v)
 			})
 		}
 		disabledKey := func() [4]bool {
@@ -669,7 +679,16 @@ func (ch choiceFuncControl) renderDisabled(st *SettingsState, s setting, disable
 				segments[i] = Segment{Label: opt, Disabled: k[i+1]}
 			}
 			apply := func(next int) {
-				cur, _ := ch.clampedIndex(st)
+				if syncedPending && next == syncedIdx {
+					syncedPending = false
+					return
+				}
+				syncedPending = false
+				cur, busy := ch.clampedIndex(st)
+				if disabled || busy || (ch.disabled != nil && ch.disabled(st)) {
+					syncIdx(cur)
+					return
+				}
 				if cur == next {
 					return
 				}
@@ -677,7 +696,7 @@ func (ch choiceFuncControl) renderDisabled(st *SettingsState, s setting, disable
 					ch.set(st, next)
 				}
 				if after, _ := ch.clampedIndex(st); after != next {
-					idxSig.Set(after)
+					syncIdx(after)
 				}
 			}
 			if ch.fill {

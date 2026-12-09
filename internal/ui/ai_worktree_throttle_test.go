@@ -198,3 +198,30 @@ func TestAIWorktreeThrottle_RedetectTimerDisarms(t *testing.T) {
 		return !aiWorktreeThrottleStateOf(s, aiWorktreeThrottleThreadID).armed
 	})
 }
+
+// 旧代次的排队任务出队时不得窃取新代次并覆盖最新识别结果。
+func TestAIWorktreeQueuedJobRespectsEnqueueGeneration(t *testing.T) {
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+
+	aw := getAIWorktreeState(s)
+	want := aiWorktreeInfo{Path: "/keep/wt", Branch: "feat/keep"}
+	aw.mu.Lock()
+	aw.gens["t1"] = 2
+	aw.found["t1"] = want
+	aw.pending["t1"] = true
+	aw.active = 1
+	aw.queue = []aiWorktreeJob{{threadID: "t1", gen: 1}}
+	aw.mu.Unlock()
+
+	s.runAIWorktreeQueue()
+
+	aw.mu.Lock()
+	got := aw.found["t1"]
+	pending := aw.pending["t1"]
+	active := aw.active
+	aw.mu.Unlock()
+	if got != want || pending || active != 0 {
+		t.Fatalf("stale queued job corrupted state: found=%+v pending=%v active=%d", got, pending, active)
+	}
+}

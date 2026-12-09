@@ -616,8 +616,20 @@ func magpieAgentRouteChoice(agent string) choiceFuncControl {
 			value, known := magpieAgentRouteValue(st, agent)
 			st.mu.Lock()
 			state := st.agentMagpieFor(agent)
+			loaded := state.loaded
+			mode := agentMagpieModeOf(state.setting)
 			saving := state.modeSaving
 			st.mu.Unlock()
+			if !known && loaded {
+				switch mode {
+				case agentMagpieModeGlobal:
+					value = locale.T("setExtMagpieRouteGlobal")
+				case agentMagpieModeInject:
+					value = locale.T("setExtMagpieRouteMcode")
+				default:
+					value = locale.T("setExtMagpieRouteDirect")
+				}
+			}
 			for idx, option := range options {
 				if value == option {
 					return idx, !known || saving

@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -444,6 +445,56 @@ func TestAutomationWorkspace_TogglePause(t *testing.T) {
 		automationMu.Lock()
 		defer automationMu.Unlock()
 		return !as.enabled
+	})
+
+	clickWhenSettled(t, tt, "启用自动化")
+	waitFor(t, tt, func() bool {
+		automationMu.Lock()
+		defer automationMu.Unlock()
+		return as.enabled && as.editRevision == 3
+	})
+}
+
+type blockingRefreshAutomationsClient struct {
+	*FakeClient
+	blockRefresh atomic.Bool
+	release      chan struct{}
+}
+
+func (c *blockingRefreshAutomationsClient) Automations(ctx context.Context, projectID string) ([]Automation, error) {
+	if c.blockRefresh.Load() {
+		select {
+		case <-c.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return c.FakeClient.Automations(ctx, projectID)
+}
+
+// 列表异步刷新尚未返回时再次点击启用开关，仍应立即发出第二次切换。
+func TestAutomationWorkspace_TogglePauseBeforeListRefresh(t *testing.T) {
+	fake := NewFakeClient()
+	auto := testAutomation("auto-1", "p1")
+	fake.SetAutomations([]Automation{auto})
+	client := &blockingRefreshAutomationsClient{
+		FakeClient: fake,
+		release:    make(chan struct{}),
+	}
+	t.Cleanup(func() { close(client.release) })
+
+	tt, s := newWorkspaceTester(t, client, "automations")
+	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
+	as := getAutomationState(s)
+	clickWhenSettled(t, tt, "auto-1")
+
+	client.blockRefresh.Store(true)
+
+	clickWhenSettled(t, tt, "启用自动化")
+	waitFor(t, tt, func() bool {
+		automationMu.Lock()
+		defer automationMu.Unlock()
+		return !as.enabled && as.editRevision == 2
 	})
 
 	clickWhenSettled(t, tt, "启用自动化")
