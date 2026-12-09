@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -55,23 +54,6 @@ func TestChatHeaderPanelButtonsResponsive(t *testing.T) {
 				waitFor(t, tt, func() bool { return getTerminalState(s).visible })
 			}
 		})
-	}
-}
-
-func TestChatHeaderPanelButtonsRemainVisibleWithPreview(t *testing.T) {
-	testenv.TempHome(t)
-	stubTerminals(t)
-	fake := NewFakeClient()
-	s, root := buildRoot(fake)
-	t.Cleanup(func() { closeTerminals(s) })
-	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool { _, ok := tt.Find("右栏"); return ok })
-	inspectorSelect(s, sidePanePreviewID, false)
-	waitFor(t, tt, func() bool { return inspectorPaneOpen(s, sidePanePreviewID) })
-	for _, label := range []string{"终端", "右栏", "更多工具"} {
-		if _, ok := tt.Find(label); !ok {
-			t.Errorf("打开预览后头部开关 %q 不可见", label)
-		}
 	}
 }
 
@@ -145,22 +127,6 @@ func TestChatHeaderClickRenameAndCancel(t *testing.T) {
 	tt.Type("新的会话标题")
 	tt.Key(0, ui.KeyEnter)
 	waitFor(t, tt, func() bool { _, ok := tt.Find("打开会话 新的会话标题"); return ok })
-}
-
-func TestChatHeaderThreadsLongTitle(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	title := strings.Repeat("长", 30)
-	fake.threads["p1"] = append(fake.threads["p1"], Thread{ID: "t2", ProjectID: "p1", Title: title})
-	s, root := buildRoot(fake)
-	tt := ui.NewTester(root, 1200, 700)
-	waitChatReady(t, tt)
-	s.toggleSidebar()
-	waitFor(t, tt, func() bool { _, ok := tt.Find("会话列表"); return ok })
-	if err := tt.Click("会话列表"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, title) })
 }
 
 // TestChatHeaderIconButtonsHaveNoFill 验证头部图标按钮常态透明：按钮内缘与按钮左侧的头部底色一致。

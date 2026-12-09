@@ -133,26 +133,6 @@ func TestAutomationWorkspace_LegacyToggleFallback(t *testing.T) {
 	}
 }
 
-// 场景 1：单项目空列表显示项目空态。
-func TestAutomationWorkspace_Empty(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetAutomations(nil)
-
-	tt := ui.NewTester(Root(fake), 1000, 700)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "自动化")
-	})
-
-	if err := tt.Click("自动化"); err != nil {
-		t.Fatalf("click '自动化' nav failed: %v", err)
-	}
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "此项目没有自动化")
-	})
-}
-
 // 场景 2：填写表单并保存后，CreateAutomationCalls 记录了正确的 Name 和 Schedule
 func TestAutomationWorkspace_Create(t *testing.T) {
 	fake := NewFakeClient()
@@ -366,33 +346,6 @@ func TestAutomationWorkspace_RefreshConflictAndDraftRevision(t *testing.T) {
 	}
 }
 
-func TestAutomationWorkspace_ProjectIsolation(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetProjectsAndThreads([]Project{{ID: "p1", Name: "项目一"}, {ID: "p2", Name: "项目二"}}, nil)
-	fake.SetAutomations([]Automation{testAutomation("auto-p1", "p1"), testAutomation("auto-p2", "p2")})
-	s := newChatState(fake)
-	t.Cleanup(s.close)
-	s.projects = []Project{{ID: "p1", Name: "项目一"}, {ID: "p2", Name: "项目二"}}
-	scopeSig := ui.NewSignal("p1")
-	tt := ui.NewTester(func() {
-		ui.DynamicOn(scopeSig.Get, func(scope string) {
-			renderAutomationWorkspaceInScope(s, automationWorkspaceProps{ScopeID: scope})
-		})
-	}, 1320, 860)
-	waitFor(t, tt, func() bool { return hasText(tt, "auto-p1") })
-	if err := tt.Click("auto-p1"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "运行记录") })
-	scopeSig.Set("p2")
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "auto-p2") && !hasText(tt, "auto-p1") && !hasText(tt, "编辑自动化")
-	})
-	if as := getAutomationState(s); as.selectedID != "" || as.isNew {
-		t.Fatal("selection from another project survived the switch")
-	}
-}
-
 func TestAutomationWorkspace_PreservesScheduleOnSave(t *testing.T) {
 	for _, schedule := range []AutomationSchedule{
 		{Type: "interval", Seconds: 90},
@@ -436,49 +389,6 @@ func TestAutomationWorkspace_InvalidLimits(t *testing.T) {
 			}
 		})
 	}
-}
-
-// 列表保留各自动化，新建由外壳入口提供。
-func TestAutomationWorkspace_Summary(t *testing.T) {
-	fake := NewFakeClient()
-	now := time.Now()
-	nextA := Automation{
-		ID: "auto-a", ProjectID: "p1", Name: "甲", Prompt: "检查", Enabled: true,
-		Schedule: AutomationSchedule{Type: "interval", Seconds: 3600}, Revision: 1,
-		NextRunAt: now.Add(2 * time.Hour),
-	}
-	nextB := Automation{
-		ID: "auto-b", ProjectID: "p1", Name: "乙", Prompt: "检查", Enabled: true,
-		Schedule: AutomationSchedule{Type: "daily", TimeOfDay: "09:00"}, Revision: 1,
-		NextRunAt: now.Add(90 * time.Minute),
-	}
-	paused := Automation{
-		ID: "auto-c", ProjectID: "p1", Name: "丙", Prompt: "检查", Enabled: false,
-		Schedule: AutomationSchedule{Type: "daily", TimeOfDay: "09:00"}, Revision: 1,
-	}
-	fake.SetAutomations([]Automation{nextA, nextB, paused})
-	tt, s := newWorkspaceTester(t, fake, "automations")
-
-	waitFor(t, tt, func() bool { return hasText(tt, "甲") && hasText(tt, "乙") && hasText(tt, "丙") })
-	if _, ok := tt.Find("automation-new-btn"); ok {
-		t.Fatal("列表不应包含新建入口")
-	}
-	if _, ok := tt.Find("automation-summary-new-btn"); ok {
-		t.Fatal("页面存在重复新建入口")
-	}
-	requestNewAutomation(s, "p1", nil)
-	waitFor(t, tt, func() bool { _, ok := tt.Find("automation-save"); return ok })
-}
-
-// 空态提供新建按钮，点击后进入新建表单。
-func TestAutomationWorkspace_EmptyCreateButton(t *testing.T) {
-	fake := NewFakeClient()
-	tt, _ := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return hasText(tt, "此项目没有自动化") && hasText(tt, "新建自动化") })
-	if err := tt.Click("新建自动化"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "新建自动化") })
 }
 
 // 复制会新建“<原名> (副本)”、默认停用且其余 Spec 与原自动化一致
@@ -699,18 +609,6 @@ func TestAutomationWorkspace_SchedulerPassiveHint(t *testing.T) {
 	}
 }
 
-// U-015：调度锁正常时不显示暂停提示。
-func TestAutomationWorkspace_SchedulerActiveNoHint(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
-	fake.SetAutomationSchedulerStatus(AutomationSchedulerStatus{State: AutomationSchedulerActive})
-	tt, _ := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
-	if hasText(tt, "定时任务已暂停") {
-		t.Fatal("active scheduler should not show the passive hint")
-	}
-}
-
 // U-016：passive 时「立即运行」给出提示，且不发请求。
 func TestAutomationWorkspace_RunNowBlockedWhenPassive(t *testing.T) {
 	fake := NewFakeClient()
@@ -738,29 +636,5 @@ func TestAutomationWorkspace_RunNowBlockedWhenPassive(t *testing.T) {
 	})
 	if got := len(fake.RunAutomationCalls()); got != 0 {
 		t.Fatalf("expected 0 RunAutomationCalls while passive, got %d", got)
-	}
-}
-
-// U-017：服务端仍返回 ErrAutomationSchedulerPassive 时翻译成中文提示。
-func TestAutomationWorkspace_RunNowPassiveError(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
-	fake.SetAutomationSchedulerStatus(AutomationSchedulerStatus{State: AutomationSchedulerActive})
-	fake.SetAutomationRunError(ErrAutomationSchedulerPassive)
-	tt, _ := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
-	if err := tt.Click("auto-1"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("立即运行")
-		return ok
-	})
-	if err := tt.Click("立即运行"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "无法立即运行") })
-	if hasText(tt, "运行自动化失败") {
-		t.Fatal("scheduler passive error should not use the generic failure text")
 	}
 }

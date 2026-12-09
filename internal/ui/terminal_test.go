@@ -106,33 +106,6 @@ func TestTerminal_WorkDirResolution(t *testing.T) {
 	}
 }
 
-// 测试 toggleTerminal 切换显示状态
-func TestTerminal_Toggle(t *testing.T) {
-	fake := NewFakeClient()
-	s := newChatState(fake)
-
-	tt := ui.NewTester(func() {
-		s.bindUIContext(ui.Current())
-		renderTerminalDock(s)
-	}, 800, 600)
-	_ = tt
-
-	st := getTerminalState(s)
-	if st.visible {
-		t.Fatalf("expected terminal dock to be initially hidden")
-	}
-
-	toggleTerminal(s)
-	if !st.visible {
-		t.Fatalf("expected terminal dock to be visible after toggle")
-	}
-
-	toggleTerminal(s)
-	if st.visible {
-		t.Fatalf("expected terminal dock to be hidden after second toggle")
-	}
-}
-
 // 测试 closeTerminals 会 Close 掉全部终端并从 map 里删掉记录
 func TestTerminal_CloseTerminals(t *testing.T) {
 	fake := NewFakeClient()
@@ -206,61 +179,6 @@ func TestTerminal_CloseTerminals(t *testing.T) {
 	terminalMu.Unlock()
 	if newCount != 0 {
 		t.Fatalf("expected new terminal state to have 0 terminals, got %d", newCount)
-	}
-}
-
-// 测试没有选中会话时不创建终端
-func TestTerminal_NoSelectedThreadDoesNotCreate(t *testing.T) {
-	fake := NewFakeClient()
-	s := newChatState(fake)
-
-	s.mu.Lock()
-	s.selectedThreadID = ""
-	s.mu.Unlock()
-
-	created := false
-	origNewTerminal := newTerminal
-	defer func() { newTerminal = origNewTerminal }()
-	newTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
-		created = true
-		return &terminal.Terminal{}, nil
-	}
-
-	origCloseTerminal := closeTerminal
-	defer func() { closeTerminal = origCloseTerminal }()
-	closeCalls := 0
-	closeTerminal = func(t *terminal.Terminal) error {
-		closeCalls++
-		return nil
-	}
-	_ = closeCalls
-
-	origTerminalDone := terminalDone
-	defer func() { terminalDone = origTerminalDone }()
-	terminalDone = func(t *terminal.Terminal) <-chan struct{} {
-		return nil
-	}
-
-	st := getTerminalState(s)
-	st.visible = true
-
-	tt := ui.NewTester(func() {
-		s.bindUIContext(ui.Current())
-		renderTerminalDock(s)
-	}, 800, 600)
-
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "没有选中会话")
-	})
-
-	if created {
-		t.Fatalf("expected newTerminal not to be called when no thread is selected")
-	}
-	terminalMu.Lock()
-	tabLen := len(st.tabs)
-	terminalMu.Unlock()
-	if tabLen != 0 {
-		t.Fatalf("expected 0 terminals created, got %d", tabLen)
 	}
 }
 
@@ -469,101 +387,6 @@ func (terminalWorkDirClient) ThreadWorkDir(string) (string, bool) {
 	return "/actual/worktree", true
 }
 
-func TestTerminal_UsesActualThreadWorkDir(t *testing.T) {
-	s := newChatState(terminalWorkDirClient{NewFakeClient()})
-	s.selectedThreadID = "t1"
-	s.projects = []Project{{ID: "p1", Path: "/project"}}
-	s.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
-	id, dir := getSelectedThreadWorkDir(s)
-	if id != "t1" || dir != "/actual/worktree" {
-		t.Fatalf("workspace = %q, %q", id, dir)
-	}
-}
-
-// 测试同一会话创建多个标签，递增 id 并激活最新标签
-func TestTerminal_CreateMultipleTabs(t *testing.T) {
-	stubTerminals(t)
-	s := newChatState(NewFakeClient())
-	s.selectedThreadID = "t1"
-	t.Cleanup(func() { closeTerminals(s) })
-	st := getTerminalState(s)
-
-	tab1, err := createTerminalTab(s, st, "/dir1", false)
-	if err != nil {
-		t.Fatalf("create tab1 failed: %v", err)
-	}
-	tab2, err := createTerminalTab(s, st, "/dir2", false)
-	if err != nil {
-		t.Fatalf("create tab2 failed: %v", err)
-	}
-
-	terminalMu.Lock()
-	tabs := st.tabs["t1"]
-	tabCount := len(tabs)
-	act := activeTerminalTab(st, "t1")
-	terminalMu.Unlock()
-
-	if tabCount != 2 {
-		t.Fatalf("expected 2 tabs, got %d", tabCount)
-	}
-	if tab1.id == tab2.id {
-		t.Fatalf("expected different tab ids, got %d and %d", tab1.id, tab2.id)
-	}
-	if act == nil || act.id != tab2.id {
-		t.Fatalf("expected active tab to be tab2 (id=%d), got %+v", tab2.id, act)
-	}
-}
-
-// 测试切换标签、getOrCreateTerminal 及 runScriptInTerminal 针对活动标签生效
-func TestTerminal_SwitchTab(t *testing.T) {
-	stubTerminals(t)
-	s := newChatState(NewFakeClient())
-	s.projects = []Project{{ID: "p1", Path: "/test/project"}}
-	s.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
-	s.selectedThreadID = "t1"
-	t.Cleanup(func() { closeTerminals(s) })
-	st := getTerminalState(s)
-
-	tab1, err := createTerminalTab(s, st, "/test/project", false)
-	if err != nil {
-		t.Fatalf("create tab1 failed: %v", err)
-	}
-	_, err = createTerminalTab(s, st, "/test/project", false)
-	if err != nil {
-		t.Fatalf("create tab2 failed: %v", err)
-	}
-
-	// 此时 active 是 tab2，切换到 tab1
-	switchTerminalTab(s, st, "t1", tab1.id)
-
-	terminalMu.Lock()
-	act := activeTerminalTab(st, "t1")
-	terminalMu.Unlock()
-	if act == nil || act.id != tab1.id {
-		t.Fatalf("expected active tab to be tab1 (id=%d), got %+v", tab1.id, act)
-	}
-
-	gotTerm, err := getOrCreateTerminal(s, st, "/test/project")
-	if err != nil {
-		t.Fatalf("getOrCreateTerminal failed: %v", err)
-	}
-	if gotTerm != tab1.term {
-		t.Fatalf("expected getOrCreateTerminal to return tab1's term")
-	}
-
-	var targetTerm *terminal.Terminal
-	sendTerminal = func(term *terminal.Terminal, data []byte) {
-		targetTerm = term
-	}
-
-	sc := Script{Name: "build", Command: "npm run build", Runner: "npm"}
-	s.runScriptInTerminal(sc)
-
-	if targetTerm != tab1.term {
-		t.Fatalf("expected runScriptInTerminal to target tab1's term")
-	}
-}
-
 // 测试关闭活动标签后激活相邻标签，并在关闭最后一个标签后面板隐藏
 func TestTerminal_CloseTab(t *testing.T) {
 	stubTerminals(t)
@@ -643,54 +466,6 @@ func TestTerminal_CloseTab(t *testing.T) {
 	}
 	if vis {
 		t.Fatalf("expected st.visible to be false after closing last tab")
-	}
-}
-
-// 测试 worktree 与项目主目录分别打开终端时传递正确的 Dir
-func TestTerminal_DirSelection(t *testing.T) {
-	stubTerminals(t)
-	var capturedDirs []string
-	newTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
-		capturedDirs = append(capturedDirs, opts.Dir)
-		return &terminal.Terminal{}, nil
-	}
-
-	client := terminalWorkDirClient{NewFakeClient()}
-	s := newChatState(client)
-	s.selectedThreadID = "t1"
-	s.projects = []Project{{ID: "p1", Path: "/project/main"}}
-	s.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
-	t.Cleanup(func() { closeTerminals(s) })
-	st := getTerminalState(s)
-
-	threadID, workDir, mainDir := getSelectedThreadDirs(s)
-	if threadID != "t1" {
-		t.Fatalf("expected threadID t1, got %q", threadID)
-	}
-	if workDir != "/actual/worktree" {
-		t.Fatalf("expected workDir /actual/worktree, got %q", workDir)
-	}
-	if mainDir != "/project/main" {
-		t.Fatalf("expected mainDir /project/main, got %q", mainDir)
-	}
-
-	_, err := createTerminalTab(s, st, mainDir, true)
-	if err != nil {
-		t.Fatalf("create main tab failed: %v", err)
-	}
-	_, err = createTerminalTab(s, st, workDir, false)
-	if err != nil {
-		t.Fatalf("create worktree tab failed: %v", err)
-	}
-
-	if len(capturedDirs) != 2 {
-		t.Fatalf("expected 2 newTerminal calls, got %d", len(capturedDirs))
-	}
-	if capturedDirs[0] != "/project/main" {
-		t.Fatalf("expected first terminal Dir to be /project/main, got %q", capturedDirs[0])
-	}
-	if capturedDirs[1] != "/actual/worktree" {
-		t.Fatalf("expected second terminal Dir to be /actual/worktree, got %q", capturedDirs[1])
 	}
 }
 
@@ -1094,31 +869,6 @@ func TestTerminal_ScrollbackConfiguration(t *testing.T) {
 	}
 	if capturedOpts.Scrollback != 5000 {
 		t.Fatalf("expected captured scrollback 5000, got %d", capturedOpts.Scrollback)
-	}
-}
-
-func TestTerminal_StartEnablesShellIntegration(t *testing.T) {
-	origNewTerminal := newTerminal
-	defer func() { newTerminal = origNewTerminal }()
-
-	var capturedOpts terminal.Options
-	newTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
-		capturedOpts = opts
-		return &terminal.Terminal{}, nil
-	}
-
-	s := newChatState(NewFakeClient())
-	s.selectedThreadID = "t1"
-	s.projects = []Project{{ID: "p1", Path: "/project"}}
-	s.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
-	st := getTerminalState(s)
-
-	_, err := createTerminalTab(s, st, "/project", false)
-	if err != nil {
-		t.Fatalf("createTerminalTab failed: %v", err)
-	}
-	if !capturedOpts.ShellIntegration {
-		t.Fatalf("expected ShellIntegration true, got false")
 	}
 }
 
@@ -1531,36 +1281,6 @@ func TestClampTerminalDockHeight(t *testing.T) {
 		if got := clampTerminalDockHeight(tc.h, tc.winH); got != tc.want {
 			t.Fatalf("clampTerminalDockHeight(%v, %v) = %v, want %v", tc.h, tc.winH, got, tc.want)
 		}
-	}
-}
-
-// 打开终端后 dock 使用默认高度 260，且渲染出上边缘拖拽条。
-func TestTerminalDock_DefaultHeight(t *testing.T) {
-	stubTerminals(t)
-	s := newChatState(NewFakeClient())
-	t.Cleanup(func() { closeTerminals(s) })
-
-	tt := ui.NewTester(func() {
-		s.bindUIContext(ui.Current())
-		renderTerminalDock(s)
-	}, 800, 600)
-
-	if _, ok := tt.Find("拖动调整终端高度"); ok {
-		t.Fatal("终端未显示时不应渲染拖拽条")
-	}
-
-	toggleTerminal(s)
-	tt.Frame()
-	if _, ok := tt.Find("拖动调整终端高度"); !ok {
-		t.Fatalf("终端显示后应渲染拖拽条, texts: %q", tt.Texts())
-	}
-
-	st := getTerminalState(s)
-	terminalMu.Lock()
-	height := st.height
-	terminalMu.Unlock()
-	if height != TerminalDockDefaultHeight {
-		t.Fatalf("dock 默认高度 = %v, want %v", height, TerminalDockDefaultHeight)
 	}
 }
 

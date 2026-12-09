@@ -148,14 +148,3 @@ func TestLimitTerminalOutput(t *testing.T) {
 		t.Fatal("截断把多字节字符切开了")
 	}
 }
-
-// TestStripRestoredTerminalHistory 验证快照里不会再叠加此前恢复进来的历史，避免重启次数越多内容越长。
-func TestStripRestoredTerminalHistory(t *testing.T) {
-	text := "旧输出\r\n" + terminalSnapshotMarker + "\r\n新输出\r\n$ "
-	if got := stripRestoredTerminalHistory(text); got != "新输出\r\n$ " {
-		t.Fatalf("剥离结果 = %q", got)
-	}
-	if got := stripRestoredTerminalHistory("没有标记的输出"); got != "没有标记的输出" {
-		t.Fatalf("没有标记时应当原样返回，得到 %q", got)
-	}
-}

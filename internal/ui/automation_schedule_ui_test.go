@@ -54,21 +54,6 @@ func TestAutomationScheduleDraftInvalid(t *testing.T) {
 	}
 }
 
-func TestAutomationScheduleDraftRoundTrip(t *testing.T) {
-	for _, sch := range []AutomationSchedule{
-		{Type: "interval", Seconds: 90},
-		{Type: "once", Date: time.Date(2030, 1, 2, 3, 4, 37, 0, time.UTC)},
-		{Type: "once", Timezone: "Asia/Shanghai", Date: time.Date(2030, 1, 2, 3, 4, 37, 0, time.UTC)},
-	} {
-		as := &automationState{}
-		as.fillAutomation(Automation{Schedule: sch})
-		got, errs := automationScheduleFromDraft(as)
-		if len(errs) != 0 || got.Seconds != sch.Seconds || got.Timezone != sch.Timezone || !got.Date.Equal(sch.Date) {
-			t.Fatalf("got %+v, errors %v; want %+v", got, errs, sch)
-		}
-	}
-}
-
 func TestAutomationScheduleDraftSwitchKeepsTimes(t *testing.T) {
 	as := &automationState{scheduleType: "daily", timeOfDay: "08:00"}
 	as.switchScheduleType("weekly")

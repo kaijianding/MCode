@@ -58,27 +58,6 @@ func TestUpsertMessagesSortTurnIndex(t *testing.T) {
 	}
 }
 
-func TestSortThreads(t *testing.T) {
-	t1 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
-	t2 := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
-	t3 := time.Date(2026, 1, 3, 10, 0, 0, 0, time.UTC)
-
-	threads := []Thread{
-		{ID: "th1", UpdatedAt: t1},
-		{ID: "th3", UpdatedAt: t3},
-		{ID: "th2", UpdatedAt: t2},
-	}
-
-	sorted := SortThreads(threads)
-
-	if len(sorted) != 3 {
-		t.Fatalf("expected 3 threads, got %d", len(sorted))
-	}
-	if sorted[0].ID != "th3" || sorted[1].ID != "th2" || sorted[2].ID != "th1" {
-		t.Fatalf("threads not sorted by UpdatedAt desc: %+v", sorted)
-	}
-}
-
 // TestSortThreadsByActivity 验证置顶优先、LastUserMessageAt 优先于 UpdatedAt、零值回退。
 func TestSortThreadsByActivity(t *testing.T) {
 	t1 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)

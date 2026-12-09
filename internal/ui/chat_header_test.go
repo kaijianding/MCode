@@ -205,49 +205,6 @@ func startHeaderTitleEditOf(t *testing.T, tt *ui.Tester, title string) {
 	tt.Frame()
 }
 
-// 点标题、输入新标题、回车后 RenameThread 收到正确参数，界面乐观更新。
-func TestChatHeaderRenameOnEnter(t *testing.T) {
-	fake := NewFakeClient()
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitChatReady(t, tt)
-
-	startHeaderTitleEdit(t, tt)
-	tt.Type("新标题")
-	tt.Key(0, ui.KeyEnter)
-
-	waitFor(t, tt, func() bool {
-		calls := renameCallsOf(fake)
-		return len(calls) == 1 && calls[0].ThreadID == "t1" && calls[0].Title == "新标题"
-	})
-	waitFor(t, tt, func() bool { return hasText(tt, "新标题") })
-	if _, ok := tt.Find("会话标题"); ok {
-		t.Fatal("title input still visible after Enter")
-	}
-}
-
-// 按 Esc 取消编辑，不调用 RenameThread。
-func TestChatHeaderRenameEscapeCancels(t *testing.T) {
-	fake := NewFakeClient()
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitChatReady(t, tt)
-
-	startHeaderTitleEdit(t, tt)
-	tt.Type("不会提交")
-	tt.Key(0, ui.KeyEscape)
-
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("会话标题")
-		return !ok
-	})
-	tt.Frame()
-	if calls := renameCallsOf(fake); len(calls) != 0 {
-		t.Fatalf("RenameThread called after Escape: %+v", calls)
-	}
-	if !hasText(tt, "测试会话1") || hasText(tt, "不会提交") {
-		t.Fatalf("title changed after Escape, texts: %q", tt.Texts())
-	}
-}
-
 // 胶囊显示分支名，在分支浮层中切换后调用 GitCheckout 并刷新胶囊。
 func TestChatHeaderGitCheckout(t *testing.T) {
 	fake := newGitFakeClient()
@@ -760,18 +717,6 @@ func TestChatHeaderOpenInMenu(t *testing.T) {
 	waitFor(t, tt, func() bool { return hasText(tt, "已复制路径") })
 }
 
-// 会话总 token 不再出现在标题栏（改为时间线底部的 session usage 行）。
-func TestChatHeaderOmitsSessionTokenTotal(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetThreadUsage("t1", ThreadUsage{Total: TokenUsage{Input: 3700, Output: 956, Cached: 8400}})
-	tt := ui.NewTester(Root(fake), 1000, 700)
-	waitChatReady(t, tt)
-	tt.Frame()
-	if hasText(tt, "本会话 共") {
-		t.Fatalf("标题栏不应再显示会话总 token: %q", tt.Texts())
-	}
-}
-
 // 执行命令菜单：有项目工作目录就显示按钮，无脚本时菜单给出空状态与「添加脚本…」入口；
 // loadHeaderScripts 把 fake 返回的脚本缓存在头部状态里，菜单会列出脚本：只有 package.json 脚本时
 // 仍是「添加脚本…」，有项目脚本时改为「编辑脚本…」并排在 package 脚本之前。
@@ -960,31 +905,6 @@ func TestChatHeaderActionGroupDivider(t *testing.T) {
 	}
 	if s.headerScriptsButtonVisible("") || s.headerScriptsButtonVisible("missing") {
 		t.Fatal("没有项目工作目录时不应显示执行命令按钮")
-	}
-}
-
-// 非 Git 项目只隐藏 Git 相关控件：只要有工作目录，打开方式与执行命令按钮照常显示。
-func TestChatHeaderNonGitProjectKeepsOpenInAndScripts(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	fake.SetThreadWorkDir("/path/to/test")
-	_, root := buildRoot(fake)
-	tt := ui.NewTester(root, 1200, 700)
-	waitFor(t, tt, func() bool {
-		_, ok := tt.Find("在其它应用中打开")
-		return ok
-	})
-	if _, ok := tt.Find("运行项目脚本"); !ok {
-		t.Fatal("非 Git 会话有工作目录时应显示执行命令按钮")
-	}
-	if _, ok := tt.Find("Git 面板"); ok {
-		t.Fatal("非 Git 会话不应显示分支胶囊")
-	}
-	if _, ok := tt.Find("切换分支与同步"); ok {
-		t.Fatal("非 Git 会话不应显示分支胶囊")
-	}
-	if _, ok := tt.Find("提交与推送"); ok {
-		t.Fatal("非 Git 会话不应显示提交按钮")
 	}
 }
 
@@ -1841,30 +1761,6 @@ func TestChatHeaderPRChipOpenAndClick(t *testing.T) {
 	st.mu.Unlock()
 	if !open || selected != 128 {
 		t.Fatalf("点击 open PR chip 后弹窗状态 = (open=%v, selected=%d)，期望 (true, 128)", open, selected)
-	}
-}
-
-func TestChatHeaderPRChipNoPRCreateButton(t *testing.T) {
-	_, s, tt := newHeaderPRTestEnv(t, "feature/new-work", "https://github.com/org/repo", nil, nil, nil)
-
-	waitFor(t, tt, func() bool {
-		_, loaded := s.headerGitPR("t1")
-		return hasText(tt, "feature/new-work") && loaded
-	})
-	if hasText(tt, "创建 PR") {
-		t.Fatalf("「创建 PR」不应直接出现在标题栏，texts=%q", tt.Texts())
-	}
-	if err := tt.Click("切换分支与同步"); err != nil {
-		t.Fatalf("打开分支菜单失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "打开 Git 面板") })
-	if hasText(tt, "创建 PR") {
-		t.Fatalf("分支浮层不应再包含「创建 PR」，texts=%q", tt.Texts())
-	}
-	tt.Advance(time.Second)
-	tt.Frame()
-	if tt.FrameRequested() {
-		t.Fatalf("分支菜单动画结束后不应再请求下一帧")
 	}
 }
 

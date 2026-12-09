@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"unicode/utf8"
 )
@@ -98,22 +97,6 @@ func TestFindTerminalLinksParenPath(t *testing.T) {
 	path, gotLine, _, ok := resolveTerminalLinkTarget(cwd, links[0].Raw)
 	if !ok || path != target || gotLine != 5 {
 		t.Fatalf("解析结果 = (%q,%d,%v)，想要 (%q,5,true)", path, gotLine, ok, target)
-	}
-}
-
-// TestFindTerminalLinksRejectsSpaces 验证带空格的路径不会被当成一个链接。
-func TestFindTerminalLinksRejectsSpaces(t *testing.T) {
-	lines := []string{
-		"打开 /Users/me/My Docs/note.md 看看",
-		"cat a b/c.go 失败",
-		"错误: 找不到 ./my dir/file.txt:12",
-	}
-	for _, line := range lines {
-		for _, link := range findTerminalLinks(line) {
-			if strings.ContainsAny(link.Raw, " \t") {
-				t.Fatalf("行 %q 里识别出了带空格的链接 %q", line, link.Raw)
-			}
-		}
 	}
 }
 

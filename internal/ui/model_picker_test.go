@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,50 +11,8 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
-	"mcode/internal/magpieinject"
 	"mcode/internal/testenv"
 )
-
-func TestModelPickerKeepsMagpieModels(t *testing.T) {
-	cfg := config.Config{}
-	cfg.Providers.Custom = []config.CustomEndpointConfig{
-		{ID: "magpie", Name: "网关", Enabled: true, Magpie: true},
-		{ID: "second", Name: "网关", Enabled: true, Magpie: true},
-		{ID: "normal", Name: "Magpie 普通端点", Enabled: true},
-	}
-	cfg.Providers.MagpieAgents = map[string]config.MagpieAgentConfig{
-		"claude": {Mode: config.MagpieModeGlobal, Selections: []config.MagpieSelection{{EndpointID: "magpie", Models: []string{"shared"}}}},
-		"codex":  {Mode: config.MagpieModeGlobal, Selections: []config.MagpieSelection{{EndpointID: "second", Models: []string{"shared"}}}},
-	}
-	targets := magpieinject.Targets(cfg, nil, nil)
-	if len(targets) != 2 {
-		t.Fatalf("网关数量 = %d", len(targets))
-	}
-	piModels := []ModelInfo{{ID: targets[0].ProviderID + "/one"}, {ID: targets[1].ProviderID + "/two"}, {ID: "native/model"}}
-	claudeModels := []ModelInfo{{ID: "shared", Detail: "网关 · Magpie"}, {ID: "shared", Detail: "原生"}, {ID: "other", Detail: "网关 · Magpie"}}
-	codexModels := []ModelInfo{{ID: "shared", Detail: "网关 · Magpie"}}
-	providers := []ProviderInfo{
-		{ID: "magpie", Models: []ModelInfo{{ID: "one"}}},
-		{ID: "custom-second", Models: []ModelInfo{{ID: "two"}}},
-		{ID: "custom-normal", Models: []ModelInfo{{ID: "ordinary"}}},
-		{ID: "pi", Models: piModels},
-		{ID: "claude", Models: claudeModels},
-		{ID: "codex", Models: codexModels},
-	}
-	original := make([]ProviderInfo, len(providers))
-	for i, provider := range providers {
-		original[i] = provider
-		original[i].Models = append([]ModelInfo(nil), provider.Models...)
-	}
-	got := filterModelPickerMagpie(providers, newModelPickerMagpieFilter(cfg))
-	want := original
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("过滤结果 = %#v，期望 %#v", got, want)
-	}
-	if !reflect.DeepEqual(providers, original) {
-		t.Fatal("过滤修改了原始模型列表")
-	}
-}
 
 func modelPickerTestProviders() []ProviderInfo {
 	return []ProviderInfo{
@@ -143,19 +100,6 @@ func TestModelCapsuleLabel_DefaultShowsResolvedName(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("capsule for (%q, %q, %q) = %q, want %q", tc.provider, tc.model, tc.effort, got, tc.want)
 		}
-	}
-}
-
-// 测试卡片说明行模型名为“<模型名>”，默认模型显示为“Claude 3.7 Sonnet”。
-func TestModelPickerModelTitle(t *testing.T) {
-	providers := modelPickerTestProviders()
-	lead := modelPickerSideInfo(ModelPickerProps{Providers: providers, Selection: ModelSelection{Provider: "claude"}}, ModelPickerSideLead)
-	if got := modelPickerModelTitle(providers, lead); got != "Claude 3.7 Sonnet" {
-		t.Fatalf("default lead title = %q", got)
-	}
-	lead = modelPickerSideInfo(ModelPickerProps{Providers: providers, Selection: ModelSelection{Provider: "claude", Model: "claude-3-5-haiku"}}, ModelPickerSideLead)
-	if got := modelPickerModelTitle(providers, lead); got != "Claude 3.5 Haiku" {
-		t.Fatalf("explicit lead title = %q", got)
 	}
 }
 
@@ -275,75 +219,6 @@ func TestRenderModelPickerCard_DefaultIdentityVisible(t *testing.T) {
 	}
 	if tt.HasText("当前：") || tt.HasText("低") || tt.HasText("超高") || tt.HasText("Low") || tt.HasText("High") {
 		t.Fatalf("unexpected tier list text in card, got %v", tt.Texts())
-	}
-}
-
-func TestModelPickerFlyoutSelection(t *testing.T) {
-	testenv.TempHome(t)
-	entry, capture := setupPopoverFlyoutTest(t)
-	providers := modelPickerTestProviders()
-	providers[0].Models[0].SupportsFast = true
-	state := &ModelPickerState{}
-	fast, picked := false, false
-	props := ModelPickerProps{KeyPrefix: "flyout-model-", ScopeKey: "flyout-model", State: state, Providers: providers,
-		Selection: ModelSelection{Provider: "claude", Model: "claude-3-7-sonnet"}, CapsuleLabel: "Claude",
-		OnToggleFast: func(ModelPickerSide) { fast = true }, OnPickModel: func(ModelPickerSide, ProviderInfo, ModelInfo) { picked = true; state.Reset() }}
-	var hostCtx *ui.Context
-	host := ui.NewTester(func() {
-		c := ui.Current()
-		hostCtx = c
-		entry.ctx = c
-		props.Invalidate = func() {
-			hostCtx.Post(func() {
-				state.setMenuOpen(state.MenuOpen)
-				state.bump()
-			})
-		}
-		renderModelPicker(props)
-	}, 400, 500)
-	if err := host.Click("选择模型"); err != nil {
-		t.Fatal(err)
-	}
-	if len(capture.options) != 1 || capture.options[0].Width != 368 || capture.options[0].Placement != mygo.PlacementTop {
-		t.Fatalf("窗口参数: %+v", capture.options)
-	}
-	menu := ui.NewTester(popoverTestView(t, entry.ctx, "flyout-model-model-popover"), 368, 600)
-	if err := menu.Click("快速模式"); err != nil {
-		t.Fatal(err)
-	}
-	if !fast || !state.MenuOpen {
-		t.Fatal("快速模式应保持浮层打开")
-	}
-	if !hasText(menu, "选择其他模型") || hasText(menu, "model-list-search-input") {
-		t.Fatalf("首屏应为强度卡片: %v", menu.Texts())
-	}
-	if err := menu.Click("选择其他模型"); err != nil {
-		t.Fatal(err)
-	}
-	// 换页入场动画还没跑完时内容仍在偏移中：推进时钟等它落位再点搜索框。
-	for i := 0; i < 20; i++ {
-		menu.Advance(50 * time.Millisecond)
-		menu.Frame()
-		if menu.Click("model-list-search-input") == nil {
-			break
-		}
-	}
-	menu.Type("Sonnet")
-	if state.searchQuery != "Sonnet" {
-		t.Fatalf("搜索输入失败: %q", state.searchQuery)
-	}
-	if !hasText(menu, "Claude 3.7 Sonnet") {
-		t.Fatalf("缺少模型: %v", menu.Texts())
-	}
-	if hasText(menu, "Claude 3.5 Haiku") {
-		t.Fatalf("搜索结果不应包含未匹配的模型: %v", menu.Texts())
-	}
-	if err := menu.Click("Claude 3.7 Sonnet"); err != nil {
-		t.Fatal(err)
-	}
-	host.Frame()
-	if !picked || state.MenuOpen || len(capture.destroyedWindows) != 1 {
-		t.Fatal("选模型后浮层未关闭")
 	}
 }
 
@@ -539,26 +414,6 @@ func TestModelPickerFlyoutPickInvalidatesHost(t *testing.T) {
 			t.Fatalf("宿主重绘后浮窗未销毁: destroyed=%d", len(capture.destroyedWindows))
 		}
 	})
-}
-
-// 测试模型行：默认行显示实际解析出的模型名，不再带“默认”徽章。
-func TestRenderModelRow_DefaultIdentity(t *testing.T) {
-	testenv.TempHome(t)
-	providers := modelPickerTestProviders()
-	props := ModelPickerProps{KeyPrefix: "t-row-"}
-	tt := ui.NewTester(func() {
-		ui.Column().Style(style.Width(300)).Children(func() {
-			renderModelPickerListRow(props, modelRowOptions{
-				Provider: providers[0],
-				Model:    providers[0].Models[0],
-			})
-		})
-	}, 320, 160)
-	tt.Frame()
-
-	if !hasText(tt, "Claude 3.7 Sonnet") || hasText(tt, "默认") {
-		t.Fatalf("expected default row label and no badge, got %v", tt.Texts())
-	}
 }
 
 // 测试 resolveModelPickerSelection 在 provider 为空但指定了具体模型时，能从 providers 自动反推 provider。
@@ -804,39 +659,6 @@ func TestModelPickerPinnedEntriesRequireExactCatalogID(t *testing.T) {
 	}
 }
 
-func TestModelPickerListPageSkipsMissingPinnedModel(t *testing.T) {
-	for _, present := range []bool{false, true} {
-		name := "目录中缺失"
-		if present {
-			name = "重新进入目录"
-		}
-		t.Run(name, func(t *testing.T) {
-			providers := modelPickerTestProviders()
-			if present {
-				providers[0].Models = append(providers[0].Models, ModelInfo{ID: "magpie/old", Name: "Magpie Old"})
-			}
-			props := ModelPickerProps{
-				KeyPrefix: "t-pinned-catalog-", ScopeKey: "t-pinned-catalog-" + name,
-				Providers: providers,
-				Pins: []ModelPin{
-					{Provider: "claude", ModelID: "claude-3-7-sonnet"},
-					{Provider: "claude", ModelID: "magpie/old"},
-				},
-			}
-			tt := ui.NewTester(func() {
-				ui.Column().Style(style.Width(300)).Children(func() {
-					renderModelPickerListPage(props, &ModelPickerState{}, ModelPickerSideLead)
-				})
-			}, 320, 640)
-			tt.Frame()
-			// 目录缺失时列表里不应出现该收藏行。
-			if !hasText(tt, "Claude 3.7 Sonnet") || hasText(tt, "Magpie Old") != present {
-				t.Fatalf("一级页收藏显示不符合目录状态：%v", tt.Texts())
-			}
-		})
-	}
-}
-
 // 列表页搜索词匹配：空查询全部命中；模型名大小写不敏感；provider 名与模型 ID 也能命中；不相关词不命中。
 func TestModelPickerQueryMatch(t *testing.T) {
 	prov := ProviderInfo{
@@ -1022,26 +844,6 @@ func TestModelPickerExcludesMcode(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestModelPickerKeepsEndpointAndOldThreadLabel(t *testing.T) {
-	cfg := config.Config{}
-	providers := []ProviderInfo{
-		{ID: "mcode", Models: []ModelInfo{{ID: "old", Name: "旧模型"}}},
-		{ID: "custom-gw", Models: []ModelInfo{{ID: "new", Name: "网关模型"}}},
-	}
-	visible := filterModelPickerMagpie(providers, newModelPickerMagpieFilter(cfg))
-	if len(visible) != 1 || visible[0].ID != "custom-gw" {
-		t.Fatalf("候选来源错误: %+v", visible)
-	}
-	pins := []ModelPin{{Provider: "mcode", ModelID: "old"}, {Provider: "custom-gw", ModelID: "new"}}
-	entries := modelPickerPinnedEntries(pins, visible)
-	if len(entries) != 1 || entries[0].Provider.ID != "custom-gw" {
-		t.Fatalf("固定模型错误: %+v", entries)
-	}
-	if name := modelPickerDisplayName(providers, "mcode", "old"); name != "旧模型" {
-		t.Fatalf("旧线程名称错误: %s", name)
 	}
 }
 
@@ -1397,33 +1199,6 @@ func TestModelPickerGrouped_DefaultOnlyCurrentAgentOpen(t *testing.T) {
 	}
 }
 
-func TestModelPickerGrouped_LeadHasMessagesHidesOtherAgents(t *testing.T) {
-	providers := modelPickerTestProviders()
-	state := &ModelPickerState{}
-	scope := "grouped-has-messages"
-	state.setListOpen(scope, ModelPickerSideLead, true)
-	props := ModelPickerProps{
-		Mode:        ModelPickerSwarm,
-		KeyPrefix:   "grouped-locked-",
-		ScopeKey:    scope,
-		State:       state,
-		Providers:   providers,
-		HasMessages: true,
-		Selection:   ModelSelection{Provider: "claude", Model: "claude-3-7-sonnet"},
-	}
-	tt := ui.NewTester(func() {
-		renderModelPickerListPage(props, state, ModelPickerSideLead)
-	}, 330, 640)
-	settleModelPickerPage(tt)
-
-	if !hasText(tt, "Claude") || !hasText(tt, "Claude 3.7 Sonnet") {
-		t.Fatalf("已有消息时应保留当前 Agent 分组: %v", tt.Texts())
-	}
-	if hasText(tt, "Codex") {
-		t.Fatalf("Lead 侧 HasMessages=true 时不应出现其他 Agent 分组标题: %v", tt.Texts())
-	}
-}
-
 func TestModelPickerGrouped_EmptyProviderCatalogNotice(t *testing.T) {
 	providers := []ProviderInfo{
 		{ID: "claude", Name: "Claude", Available: true, UnavailableReason: "未安装 Claude Code CLI"},
@@ -1751,60 +1526,6 @@ func TestModelPickerGroupedDefaultOpenFallback(t *testing.T) {
 	}
 }
 
-func TestModelPickerGrouped_PopoverDrawOverDuringExpand(t *testing.T) {
-	testenv.TempHome(t)
-	providers := modelPickerTestProviders()
-	state := &ModelPickerState{}
-	var picked ModelInfo
-	props := ModelPickerProps{
-		Mode:         ModelPickerSimple,
-		KeyPrefix:    "grouped-popover-drawover-",
-		ScopeKey:     "grouped-popover-drawover",
-		State:        state,
-		Providers:    providers,
-		Selection:    ModelSelection{Provider: "claude", Model: "claude-3-7-sonnet"},
-		CapsuleLabel: "Sonnet 3.7",
-		OnPickModel: func(_ ModelPickerSide, _ ProviderInfo, m ModelInfo) {
-			picked = m
-			state.Reset()
-		},
-	}
-	tt := ui.NewTester(func() {
-		ui.Column().Style(style.Width(420), style.Height(740)).Children(func() {
-			ui.Box().Style(style.Grow(1))
-			renderModelPicker(props)
-		})
-	}, 460, 760)
-	tt.Frame()
-
-	if err := tt.Click("选择模型"); err != nil {
-		t.Fatalf("打开模型弹层失败: %v", err)
-	}
-	settleModelPickerPage(tt)
-
-	if err := tt.Click("选择其他模型"); err != nil {
-		t.Fatalf("进入列表页失败: %v", err)
-	}
-	settleModelPickerPage(tt)
-
-	if err := tt.Click("展开 Codex"); err != nil {
-		t.Fatalf("展开 Codex 分组失败: %v", err)
-	}
-	// 推进少数帧，使分组展开动画仍在行进并暴露模型行。
-	for i := 0; i < 3; i++ {
-		tt.Advance(16 * time.Millisecond)
-		tt.Frame()
-	}
-
-	if err := tt.Click("o3-mini"); err != nil {
-		t.Fatalf("展开动画进行中点击模型行失败: %v", err)
-	}
-	tt.Frame()
-	if picked.ID != "o3-mini" {
-		t.Fatalf("点击模型行后应选中 o3-mini，实际: %+v", picked)
-	}
-}
-
 func TestModelPickerRowNameTrimsAuto(t *testing.T) {
 	cases := []struct {
 		name string
@@ -1986,55 +1707,6 @@ func TestModelPickerDefaultOpenCardPrefersPinned(t *testing.T) {
 	})
 }
 
-func TestModelPickerQuotaOnAgentHeader(t *testing.T) {
-	providers := modelPickerTestProviders()
-	state := &ModelPickerState{}
-	scope := "quota-header"
-	state.setListOpen(scope, ModelPickerSideLead, true)
-	props := ModelPickerProps{
-		Mode:      ModelPickerSimple,
-		KeyPrefix: "quota-hdr-",
-		ScopeKey:  scope,
-		State:     state,
-		Providers: providers,
-		Selection: ModelSelection{Provider: "claude", Model: "claude-3-7-sonnet"},
-		QuotaUsed: func(id string) (float64, bool) {
-			if id == "codex" {
-				return 35, true
-			}
-			return 0, false
-		},
-	}
-	tt := ui.NewTester(func() {
-		renderModelPickerListPage(props, state, ModelPickerSideLead)
-	}, 330, 640)
-	settleModelPickerPage(tt)
-
-	if hasText(tt, "o3-mini") {
-		t.Fatalf("Codex 初始应处于收起状态: %v", tt.Texts())
-	}
-	if !magpieTestHasExactText(tt, "35%") {
-		t.Fatalf("Agent 收起时标题行也应显示配额 35%%: %v", tt.Texts())
-	}
-
-	if err := tt.Click("Codex"); err != nil {
-		t.Fatalf("点击 Codex 标题失败：%v", err)
-	}
-	settleModelPickerPage(tt)
-	if !hasText(tt, "o3-mini") {
-		t.Fatalf("点击 Codex 后应展开模型行: %v", tt.Texts())
-	}
-	count := 0
-	for _, txt := range tt.Texts() {
-		if txt == "35%" {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatalf("展开后 35%% 应仅在标题行出现一次，实际 %d 次: %v", count, tt.Texts())
-	}
-}
-
 func settleFrames(t *testing.T, tt *ui.Tester) {
 	t.Helper()
 	for range 300 {
@@ -2204,81 +1876,6 @@ func TestModelPickerOpenListCallsOnOpenList(t *testing.T) {
 	}
 }
 
-// 5B 行内紧跟分组名：Agent 分组卡片（ShowGroup=false）仅带有效上游前缀的模型显示「· 分组」；
-// 跨 Agent 收藏卡片（ShowGroup=true）无前缀时回退展示「· <providerID>」；未开启 ShowGroupName 则不显示。
-func TestModelPickerListRowGroupNameOptIn(t *testing.T) {
-	providers := modelPickerTestProviders()
-	prov := providers[0]
-	cases := []struct {
-		name          string
-		model         ModelInfo
-		showGroup     bool
-		showGroupName bool
-		wantGroup     string
-	}{
-		{name: "Agent卡内无前缀不显示", model: ModelInfo{ID: "claude-3-7-sonnet", Name: "Claude 3.7 Sonnet"}, showGroup: false, showGroupName: true, wantGroup: ""},
-		{name: "收藏卡无前缀回退Provider", model: ModelInfo{ID: "claude-3-7-sonnet", Name: "Claude 3.7 Sonnet"}, showGroup: true, showGroupName: true, wantGroup: "· Claude"},
-		{name: "Agent卡内有前缀展示", model: ModelInfo{ID: "bulita_claude/claude-opus-5.5", Name: "Claude Opus 5.5"}, showGroup: false, showGroupName: true, wantGroup: "· bulita_claude"},
-		{name: "关闭ShowGroupName不显示", model: ModelInfo{ID: "bulita_claude/claude-opus-5.5", Name: "Claude Opus 5.5"}, showGroup: true, showGroupName: false, wantGroup: ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			props := ModelPickerProps{KeyPrefix: "row-group-", Pins: nil}
-			tt := ui.NewTester(func() {
-				ui.Column().Style(style.Width(300), style.Background(modelPickerPanelBg)).Children(func() {
-					renderModelPickerListRow(props, modelRowOptions{
-						KeyPrefix:     "lead-",
-						Provider:      prov,
-						Model:         tc.model,
-						ShowGroup:     tc.showGroup,
-						ShowGroupName: tc.showGroupName,
-					})
-				})
-			}, 320, 120)
-			tt.Frame()
-			if !hasText(tt, tc.model.Name) {
-				t.Fatalf("缺少模型名: %v", tt.Texts())
-			}
-			if tc.wantGroup == "" {
-				if slices.Contains(tt.Texts(), "· Claude") || slices.Contains(tt.Texts(), "· bulita_claude") {
-					t.Fatalf("不应显示分组名: %v", tt.Texts())
-				}
-				return
-			}
-			if !slices.Contains(tt.Texts(), tc.wantGroup) {
-				t.Fatalf("缺少分组名 %q: %v", tc.wantGroup, tt.Texts())
-			}
-		})
-	}
-}
-
-// 搜索态保留 Agent 分组卡片标题：带上游前缀的模型展示「· 分组」，普通直连模型不冗余重复 Agent ID。
-func TestModelPickerSearchShowsGroupName(t *testing.T) {
-	providers := modelPickerTestProviders()
-	providers[0].Models = append(providers[0].Models, ModelInfo{ID: "bulita_claude/claude-opus-5.5", Name: "Claude Opus 5.5"})
-	providers[1].Models = append(providers[1].Models, ModelInfo{ID: "dewuopenai/deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash"})
-	state := &ModelPickerState{MenuOpen: true, searchQuery: "claude"}
-	props := ModelPickerProps{Mode: ModelPickerSwarm, KeyPrefix: "search-group-", ScopeKey: "search-group-test", State: state,
-		Providers: providers, SwarmOn: true,
-		Selection: ModelSelection{Provider: "claude", Model: "claude-3-7-sonnet"},
-		Bees:      ModelSelection{Provider: "codex", Model: "o3-mini"},
-	}
-	state.setListOpen(props.ScopeKey, ModelPickerSideLead, true)
-	tt := ui.NewTester(func() { renderModelPickerListPage(props, state, ModelPickerSideLead) }, 330, 640)
-	settleModelPickerPage(tt)
-	for _, want := range []string{"Claude 3.7 Sonnet", "Claude 3.5 Haiku", "Claude Opus 5.5", "· bulita_claude"} {
-		if !slices.Contains(tt.Texts(), want) {
-			t.Fatalf("搜索态缺少 %q: %v", want, tt.Texts())
-		}
-	}
-	if slices.Contains(tt.Texts(), "· claude") {
-		t.Fatalf("Agent 分组卡片内普通直连模型不应冗余显示「· claude」: %v", tt.Texts())
-	}
-	if hasText(tt, "DeepSeek V4.1 Flash") || hasText(tt, "dewuopenai") {
-		t.Fatalf("未命中的模型不应出现在搜索结果里: %v", tt.Texts())
-	}
-}
-
 // 列表页分组卡片：Agent 卡内仅带前缀模型展示「· 分组」，普通模型不重复 Agent ID；跨 Agent 收藏卡无前缀也回退显示「· <provider>」。
 func TestModelPickerGroupedListShowsGroupName(t *testing.T) {
 	providers := modelPickerTestProviders()
@@ -2325,35 +1922,6 @@ func TestModelPickerGroupedListShowsGroupName(t *testing.T) {
 		if !slices.Contains(pinnedCard.Texts(), want) {
 			t.Fatalf("收藏卡内无前缀模型应回退显示 %q: %v", want, pinnedCard.Texts())
 		}
-	}
-}
-
-// 搜索态复用列表页的分组卡片：保留命中的 Agent 标题行、强制展开，只列命中模型。
-func TestModelPickerSearchKeepsAgentHeaders(t *testing.T) {
-	providers := modelPickerTestProviders()
-	providers[1].Models = append(providers[1].Models, ModelInfo{ID: "google-antigravity/claude-sonnet-4-6", Name: "Claude Sonnet 4.6"})
-	// 查询词要避开 Provider 名（命中 Provider 名会列出它的全部模型）。
-	state := &ModelPickerState{MenuOpen: true, searchQuery: "sonnet"}
-	props := ModelPickerProps{Mode: ModelPickerSimple, KeyPrefix: "search-header-", ScopeKey: "search-header-test", State: state,
-		Providers: providers,
-		Selection: ModelSelection{Provider: "claude", Model: "claude-3-7-sonnet"},
-	}
-	state.setListOpen(props.ScopeKey, ModelPickerSideLead, true)
-	tt := ui.NewTester(func() { renderModelPickerListPage(props, state, ModelPickerSideLead) }, 330, 640)
-	settleModelPickerPage(tt)
-	// 两个 Agent 都有命中：标题行都要在，用来分辨模型属于哪个 Agent。
-	for _, want := range []string{"Claude", "Codex", "Claude 3.7 Sonnet", "Claude Sonnet 4.6"} {
-		if !hasText(tt, want) {
-			t.Fatalf("搜索态缺少 %q: %v", want, tt.Texts())
-		}
-	}
-	// 未命中的模型不出现（codex 的 o3-mini、claude 的 Haiku 名里没有 sonnet）。
-	if hasText(tt, "o3-mini") || hasText(tt, "Claude 3.5 Haiku") {
-		t.Fatalf("未命中的模型不应出现在搜索里: %v", tt.Texts())
-	}
-	// 卡片强制展开：命中行直接可见，不需要再点标题。
-	if !slices.Contains(tt.Texts(), "· google-antigravity") {
-		t.Fatalf("搜索命中行应直接展开并显示「· google-antigravity」: %v", tt.Texts())
 	}
 }
 

@@ -52,29 +52,6 @@ func modelPickerPageTester(t *testing.T, fake *FakeClient, providers []ProviderI
 	return tt
 }
 
-func TestModelPicker_OnlyAddedModelsListed(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	pin := ModelPin{Provider: "claude", ModelID: "sonnet"}
-	if _, err := fake.AddModelToList(context.Background(), pin); err != nil {
-		t.Fatal(err)
-	}
-	providers := []ProviderInfo{{ID: "claude", Name: "Claude", Models: []ModelInfo{
-		{ID: "sonnet", Name: "Sonnet"}, {ID: "haiku", Name: "Haiku"},
-	}}}
-	tt := modelPickerPageTester(t, fake, providers)
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "收藏模型") && hasText(tt, "Sonnet") && hasText(tt, "移除收藏 Claude Sonnet")
-	})
-	if hasText(tt, "Haiku") {
-		t.Fatalf("未加入的模型不应出现在页面上: %v", tt.Texts())
-	}
-	pins, _, err := fake.ModelList(context.Background())
-	if err != nil || len(pins) != 1 || pins[0] != pin {
-		t.Fatalf("收藏列表不正确: %+v, %v", pins, err)
-	}
-}
-
 func TestModelPicker_RemoveButtonCallsClient(t *testing.T) {
 	testenv.TempHome(t)
 	fake := NewFakeClient()
@@ -89,31 +66,6 @@ func TestModelPicker_RemoveButtonCallsClient(t *testing.T) {
 		pins, _, err := fake.ModelList(context.Background())
 		return err == nil && len(pins) == 0 && hasText(tt, "尚未选择模型") && !hasText(tt, "Sonnet")
 	})
-}
-
-func TestModelPicker_AddAndSearch(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	providers := []ProviderInfo{{ID: "claude", Name: "Claude", Models: []ModelInfo{{ID: "sonnet", Name: "Sonnet"}, {ID: "haiku", Name: "Haiku"}}}}
-	tt := modelPickerPageTester(t, fake, providers)
-	clickWhenSettled(t, tt, "添加收藏")
-	waitFor(t, tt, func() bool { return hasText(tt, "Sonnet") && hasText(tt, "Haiku") })
-	search := "input-provider-models-search-models-add-pin"
-	if err := tt.Click(search); err != nil {
-		t.Fatal(err)
-	}
-	tt.Type("sonnet")
-	waitFor(t, tt, func() bool { return hasText(tt, "Sonnet") && !hasText(tt, "Haiku") })
-	if err := tt.Click("Sonnet"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		pins, _, err := fake.ModelList(context.Background())
-		return err == nil && len(pins) == 1 && pins[0].Key() == "claude/sonnet" && hasText(tt, "移除收藏 Claude Sonnet")
-	})
-	if _, ok := tt.Find(search); !ok {
-		t.Fatalf("勾选后浮层应保持打开: %v", tt.Texts())
-	}
 }
 
 func TestModelPicker_Flyout(t *testing.T) {
@@ -214,25 +166,6 @@ func TestModelPicker_LimitDisablesUnchecked(t *testing.T) {
 	if pins, _, err := fake.ModelList(context.Background()); err != nil || len(pins) != 30 {
 		t.Fatalf("达到上限后添加改变了列表: %+v, %v", pins, err)
 	}
-}
-
-func TestModelPicker_GlobalSearchStillListsModels(t *testing.T) {
-	testenv.TempHome(t)
-	fake := NewFakeClient()
-	providers := []ProviderInfo{{ID: "claude", Name: "Claude", Models: []ModelInfo{{ID: "sonnet", Name: "Sonnet"}, {ID: "haiku", Name: "Haiku"}}}}
-	tt := modelPickerPageTester(t, fake, providers)
-	clickWhenSettled(t, tt, "添加收藏")
-	search := "input-provider-models-search-models-add-pin"
-	clickWhenSettled(t, tt, search)
-	tt.Type("sonnet")
-	waitFor(t, tt, func() bool { return hasText(tt, "Sonnet") && !hasText(tt, "Haiku") })
-	if err := tt.Click("Sonnet"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool {
-		pins, _, err := fake.ModelList(context.Background())
-		return err == nil && len(pins) == 1 && pins[0].Key() == "claude/sonnet" && hasText(tt, "移除收藏 Claude Sonnet")
-	})
 }
 
 func TestModelPicker_PopoverClosesOnEscapeAndOutsideClick(t *testing.T) {

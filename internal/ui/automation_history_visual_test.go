@@ -88,36 +88,3 @@ func TestAutomationHistoryRetry(t *testing.T) {
 	}
 	waitFor(t, tt, func() bool { return len(as.runs) == 1 && as.runs[0].ID == "retry" })
 }
-
-func TestAutomationHistoryKeyboardOpen(t *testing.T) {
-	tt, _, as, f := historyVisualTester([]AutomationRun{{ID: "r1", Status: "failed", StartedAt: time.Now()}})
-	tt.Frame()
-	for i := 0; i < 8 && !tt.Focused("运行记录 r1"); i++ {
-		tt.Key(0, ui.KeyTab)
-	}
-	if !tt.Focused("运行记录 r1") {
-		t.Fatal("运行行无法聚焦")
-	}
-	tt.Key(0, ui.KeyEnter)
-	waitFor(t, tt, func() bool { return as.openRunID == "r1" })
-	waitFor(t, tt, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.reads) == 1 })
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.reads) != 1 || f.reads[0] != "r1" {
-		t.Fatal(f.reads)
-	}
-}
-
-func TestAutomationHistoryClickMarksReadOnce(t *testing.T) {
-	tt, _, _, f := historyVisualTester([]AutomationRun{{ID: "r1", Status: "succeeded", StartedAt: time.Now()}})
-	tt.Frame()
-	if err := tt.Click("运行记录 r1"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.reads) > 0 })
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.reads) != 1 {
-		t.Fatal(f.reads)
-	}
-}

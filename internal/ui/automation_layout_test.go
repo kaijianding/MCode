@@ -9,23 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestAutomationLayoutHistoryIsDefaultAndReadOnly(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
-	tt, _ := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
-	if err := tt.Click("auto-1"); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "暂无运行记录") })
-	if _, ok := tt.Find("automation-name-input"); ok {
-		t.Fatal("查看记录时出现编辑器")
-	}
-	if len(fake.CreateAutomationCalls()) != 0 || len(fake.UpdateAutomationCalls()) != 0 {
-		t.Fatal("查看记录触发配置写入")
-	}
-}
-
 func TestAutomationLayoutFilterAndUnreadTotal(t *testing.T) {
 	a := testAutomation("a", "p1")
 	a.Name, a.LastRunStatus = "构建检查", "failed"

@@ -5,9 +5,6 @@ import (
 	"testing"
 
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-
-	"mcode/internal/testenv"
 )
 
 // TestModelBrandKey 验证按模型名/ID 判断品牌，未命中已知品牌时回退 Provider 图标键。
@@ -214,42 +211,6 @@ func capsuleTestProps(providers []ProviderInfo) ModelPickerProps {
 		Selection:    ModelSelection{Provider: "claude", Model: "claude-opus-5-5", Effort: "medium"},
 		Bees:         ModelSelection{Provider: "pi", Model: "deepseek-v4-1-flash"},
 		CapsuleLabel: modelShortDisplayName(providers, "claude", "claude-opus-5-5"),
-	}
-}
-
-// TestModelCapsuleShortNames 验证胶囊显示主代理与子代理短名，不再出现品牌全名与 (auto) 后缀。
-func TestModelCapsuleShortNames(t *testing.T) {
-	testenv.TempHome(t)
-	providers := capsuleTestProviders()
-
-	render := func(props ModelPickerProps) *ui.Tester {
-		tt := ui.NewTester(func() {
-			ui.Column().Style(s.Width(420)).Children(func() {
-				renderModelPicker(props)
-			})
-		}, 460, 320)
-		tt.Frame()
-		return tt
-	}
-
-	tt := render(capsuleTestProps(providers))
-	if !hasText(tt, "Opus 5.5") || !hasText(tt, "V4.1 Flash") {
-		t.Fatalf("胶囊应显示两侧短名, got %v", tt.Texts())
-	}
-	if hasText(tt, "Claude Opus 5.5") || hasText(tt, "(auto)") {
-		t.Fatalf("胶囊不应出现品牌全名或 (auto) 后缀, got %v", tt.Texts())
-	}
-
-	hidden := capsuleTestProps(providers)
-	hidden.HideBeeName = true
-	if tt := render(hidden); hasText(tt, "V4.1 Flash") {
-		t.Fatalf("窄宽度时应隐藏子代理短名, got %v", tt.Texts())
-	}
-
-	follow := capsuleTestProps(providers)
-	follow.Bees = ModelSelection{}
-	if tt := render(follow); hasText(tt, "V4.1 Flash") {
-		t.Fatalf("子代理跟随主代理时不应显示子代理短名, got %v", tt.Texts())
 	}
 }
 

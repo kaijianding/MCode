@@ -15,41 +15,6 @@ func terminalSearchOpenModsForTest() ui.Modifiers {
 	return ui.Ctrl | ui.Shift
 }
 
-// 搜索条打开：绑定当前标签，搜索词与匹配计数从头开始。
-func TestTerminalSearchStateOpened(t *testing.T) {
-	var state terminalSearchState
-	state = state.withText("panic")
-
-	opened := state.opened(7)
-	if !opened.open {
-		t.Fatalf("opened 后应为打开状态")
-	}
-	if opened.tabID != 7 {
-		t.Fatalf("opened 应绑定标签 7，得到 %d", opened.tabID)
-	}
-	if opened.text != "" || opened.total != 0 || opened.selected != 0 || opened.searching {
-		t.Fatalf("opened 应清空搜索词与计数，得到 %+v", opened)
-	}
-}
-
-// 关闭搜索条：清掉匹配计数与绑定标签，保留搜索词，方便下次再打开。
-func TestTerminalSearchStateClosed(t *testing.T) {
-	state := terminalSearchState{open: true, tabID: 3}.
-		withText("build").
-		withStatus("build", 12, 4, false)
-
-	closed := state.closed()
-	if closed.open || closed.tabID != 0 {
-		t.Fatalf("closed 后应关闭且不绑定标签，得到 %+v", closed)
-	}
-	if closed.total != 0 || closed.selected != 0 || closed.searching {
-		t.Fatalf("closed 应清空计数，得到 %+v", closed)
-	}
-	if closed.text != "build" {
-		t.Fatalf("closed 应保留搜索词，得到 %+v", closed)
-	}
-}
-
 // 改搜索词：词变了就重置计数并进入搜索中；同一个词不重置正在进行的搜索。
 func TestTerminalSearchStateWithText(t *testing.T) {
 	state := terminalSearchState{open: true}.

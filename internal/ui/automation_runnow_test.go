@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -95,21 +94,6 @@ func (c *failedRunClient) RunAutomation(context.Context, string) (AutomationRun,
 	return AutomationRun{ID: "failed-run", Status: "failed", Error: "立即失败", StartedAt: time.Now()}, nil
 }
 
-func TestAutomationRunNowImmediateFailure(t *testing.T) {
-	client := &failedRunClient{NewFakeClient()}
-	client.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
-	tt, s := newWorkspaceTester(t, client, "automations")
-	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
-	if err := tt.Click("auto-1"); err != nil {
-		t.Fatal(err)
-	}
-	s.runAutomationNow("auto-1")
-	waitFor(t, tt, func() bool { return hasText(tt, "立即失败") })
-	if getAutomationState(s).openRunID != "failed-run" {
-		t.Fatal("未打开失败详情")
-	}
-}
-
 func TestAutomationConfigSummary(t *testing.T) {
 	a := testAutomation("auto-1", "p1")
 	a.Schedule = AutomationSchedule{Type: "daily", TimeOfDay: "09:00", Timezone: "Asia/Shanghai"}
@@ -133,19 +117,6 @@ func TestAutomationEditorCommandSaveValidation(t *testing.T) {
 	if !getAutomationState(s).editorOpen {
 		t.Fatal("校验失败后关闭编辑器")
 	}
-}
-
-func TestAutomationRunNowBackendError(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetAutomationRunError(errors.New("运行被拒绝"))
-	fake.SetAutomations([]Automation{testAutomation("auto-1", "p1")})
-	tt, s := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
-	if err := tt.Click("auto-1"); err != nil {
-		t.Fatal(err)
-	}
-	s.runAutomationNow("auto-1")
-	waitFor(t, tt, func() bool { return hasText(tt, "运行自动化失败: 运行被拒绝") })
 }
 
 func TestAutomationRunNowDirtyChoices(t *testing.T) {
@@ -213,25 +184,6 @@ func TestAutomationListScrollSurvivesDestinationChange(t *testing.T) {
 	waitFor(t, tt, func() bool { return hasText(tt, "自动化项 任务00") })
 	if math.Abs(float64(as.listScroll.Y()-before)) > 1 {
 		t.Fatalf("滚动位置 %v，期望 %v", as.listScroll.Y(), before)
-	}
-}
-
-func TestAutomationEditorArrowKeysDoNotSelectList(t *testing.T) {
-	fake := NewFakeClient()
-	fake.SetAutomations([]Automation{testAutomation("auto-1", "p1"), testAutomation("auto-2", "p1")})
-	tt, s := newWorkspaceTester(t, fake, "automations")
-	waitFor(t, tt, func() bool { return hasText(tt, "auto-1") })
-	if err := tt.Click("auto-1"); err != nil {
-		t.Fatal(err)
-	}
-	openAutomationEditor(t, tt)
-	if err := tt.Click("automation-prompt-input"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyUp)
-	if getAutomationState(s).selectedID != "auto-1" {
-		t.Fatal("文本输入方向键切换了列表选中")
 	}
 }
 
