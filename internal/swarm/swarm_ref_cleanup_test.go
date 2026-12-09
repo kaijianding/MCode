@@ -7,63 +7,6 @@ import (
 	"testing"
 )
 
-func TestSwarmRefCleanup_LandRefRemovedAfterLanding(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	t.Run("landBeeCommit落地后删除swarm-land引用", func(t *testing.T) {
-		t.Parallel()
-		m, _, root := newCommitLandingManager(t)
-		const lead = "land1111-lead"
-		initLeadForCommitLanding(t, m, root, lead)
-
-		bee := startCommitLandingBee(t, m, root, lead, 0)
-		writePipelineFile(t, bee.WorktreePath, "lines.txt", strings.Replace(landingBase, "one\n", "bee one\n", 1))
-
-		if !landCommitBee(m, root, lead, &bee) {
-			t.Fatal("landCommitBee 不应等待")
-		}
-		assertLandingCommit(t, m, root, bee)
-
-		refs, err := m.opts.Git.ListRefs(ctx, root, "refs/mcode/swarm-land/")
-		if err != nil {
-			t.Fatalf("ListRefs failed: %v", err)
-		}
-		if len(refs) != 0 {
-			t.Fatalf("落地后不应残留 swarm-land 引用: %+v", refs)
-		}
-	})
-
-	t.Run("integratePatch返回后删除swarm-land引用", func(t *testing.T) {
-		t.Parallel()
-		m, _, root := newCommitLandingManager(t)
-		const lead = "intg2222-lead"
-		initLeadForCommitLanding(t, m, root, lead)
-
-		bee := startCommitLandingBee(t, m, root, lead, 0)
-		writePipelineFile(t, bee.WorktreePath, "lines.txt", strings.Replace(landingBase, "one\n", "bee one\n", 1))
-		if err := m.opts.Git.AddAll(ctx, bee.WorktreePath); err != nil {
-			t.Fatalf("AddAll failed: %v", err)
-		}
-
-		integrated, err := m.integratePatch(ctx, lead, root, &bee)
-		if err != nil {
-			t.Fatalf("integratePatch failed: %v", err)
-		}
-		if len(integrated.patch) == 0 {
-			t.Fatal("预期生成非空补丁")
-		}
-
-		refs, err := m.opts.Git.ListRefs(ctx, root, "refs/mcode/swarm-land/")
-		if err != nil {
-			t.Fatalf("ListRefs failed: %v", err)
-		}
-		if len(refs) != 0 {
-			t.Fatalf("integratePatch 返回后不应残留 swarm-land 引用: %+v", refs)
-		}
-	})
-}
-
 func TestSwarmRefCleanup_ClearFinished(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

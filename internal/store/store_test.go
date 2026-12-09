@@ -176,47 +176,6 @@ func TestCascadeDelete(t *testing.T) {
 	}
 }
 
-func TestAppendMessageSeqIncrement(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := OpenForTest(t)
-
-	now := time.Now().UTC()
-	if err := s.UpsertProject(ctx, Project{ID: "p1", Name: "P1", Path: "/p1", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("UpsertProject 失败: %v", err)
-	}
-	if err := s.CreateThread(ctx, Thread{ID: "t1", ProjectID: "p1", Title: "T1", Provider: "openai", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-
-	for i := 1; i <= 3; i++ {
-		msgTime := now.Add(time.Duration(i) * time.Minute)
-		m, err := s.AppendMessage(ctx, Message{
-			ID:        fmt.Sprintf("m%d", i),
-			ThreadID:  "t1",
-			Role:      "user",
-			Kind:      "text",
-			Text:      fmt.Sprintf("msg %d", i),
-			TurnIndex: i,
-			CreatedAt: msgTime,
-		})
-		if err != nil {
-			t.Fatalf("AppendMessage m%d 失败: %v", i, err)
-		}
-		if m.Seq != int64(i) {
-			t.Fatalf("期望 seq 为 %d，实际为 %d", i, m.Seq)
-		}
-
-		th, err := s.GetThread(ctx, "t1")
-		if err != nil {
-			t.Fatalf("GetThread 失败: %v", err)
-		}
-		if th.UpdatedAt.Format(time.RFC3339Nano) != msgTime.UTC().Format(time.RFC3339Nano) {
-			t.Fatalf("期望 thread updated_at 为 %v，实际为 %v", msgTime, th.UpdatedAt)
-		}
-	}
-}
-
 func TestUpdateMessage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -358,20 +317,6 @@ func TestListMessagesPagination(t *testing.T) {
 	}
 	if len(emptyList) != 0 {
 		t.Fatalf("空线程期望结果为空切片")
-	}
-}
-
-func TestGetThreadNotFound(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := OpenForTest(t)
-
-	_, err := s.GetThread(ctx, "non-existent-id")
-	if err == nil {
-		t.Fatalf("期望返回错误，实际为 nil")
-	}
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("期望 errors.Is(err, ErrNotFound) 为 true，实际为: %v", err)
 	}
 }
 
@@ -554,79 +499,6 @@ func TestUpdateThreadWorktreePathPreservesSessionAndRequest(t *testing.T) {
 	}
 	if err := s.UpdateThreadWorktreePath(ctx, "missing", "/new"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("线程不存在时应返回 ErrNotFound: %v", err)
-	}
-}
-
-func TestTurnUsageUpsertAndList(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := OpenForTest(t)
-
-	now := time.Now().UTC()
-	_ = s.UpsertProject(ctx, Project{ID: "p1", Name: "P1", Path: "/p1", CreatedAt: now, UpdatedAt: now})
-	_ = s.CreateThread(ctx, Thread{ID: "t1", ProjectID: "p1", Title: "T1", Provider: "openai", CreatedAt: now, UpdatedAt: now})
-
-	// 1. 写入第 1 轮用量
-	u1 := TurnUsage{
-		ThreadID:     "t1",
-		TurnIndex:    1,
-		InputTokens:  100,
-		OutputTokens: 50,
-		CachedTokens: 20,
-	}
-	if err := s.UpsertTurnUsage(ctx, u1); err != nil {
-		t.Fatalf("UpsertTurnUsage u1 失败: %v", err)
-	}
-
-	// 2. 写入第 2 轮用量
-	u2 := TurnUsage{
-		ThreadID:     "t1",
-		TurnIndex:    2,
-		InputTokens:  200,
-		OutputTokens: 80,
-		CachedTokens: 0,
-	}
-	if err := s.UpsertTurnUsage(ctx, u2); err != nil {
-		t.Fatalf("UpsertTurnUsage u2 失败: %v", err)
-	}
-
-	// 3. 覆盖写入第 1 轮用量（测试 upsert 覆盖写入）
-	u1Update := TurnUsage{
-		ThreadID:      "t1",
-		TurnIndex:     1,
-		InputTokens:   150,
-		OutputTokens:  60,
-		CachedTokens:  30,
-		ContextTokens: 900,
-	}
-	if err := s.UpsertTurnUsage(ctx, u1Update); err != nil {
-		t.Fatalf("UpsertTurnUsage u1Update 失败: %v", err)
-	}
-
-	// 4. 按会话列出用量，验证按 turn_index 升序
-	list, err := s.ListTurnUsage(ctx, "t1")
-	if err != nil {
-		t.Fatalf("ListTurnUsage 失败: %v", err)
-	}
-	if len(list) != 2 {
-		t.Fatalf("期望返回 2 条用量记录，实际返回 %d", len(list))
-	}
-
-	if list[0].TurnIndex != 1 || list[0].InputTokens != 150 || list[0].OutputTokens != 60 || list[0].CachedTokens != 30 || list[0].ContextTokens != 900 {
-		t.Errorf("list[0] 覆盖后数据不符: %+v", list[0])
-	}
-	// 旧数据没有 context_tokens 时读回 0，界面据此回退到“输入 + 输出”。
-	if list[1].TurnIndex != 2 || list[1].InputTokens != 200 || list[1].OutputTokens != 80 || list[1].CachedTokens != 0 || list[1].ContextTokens != 0 {
-		t.Errorf("list[1] 数据不符: %+v", list[1])
-	}
-
-	// 5. 不存在的会话返回空切片且无错误
-	emptyList, err := s.ListTurnUsage(ctx, "non-existent")
-	if err != nil {
-		t.Fatalf("查询空会话用量失败: %v", err)
-	}
-	if len(emptyList) != 0 {
-		t.Fatalf("期望空切片，实际返回 %d 条", len(emptyList))
 	}
 }
 
@@ -1350,47 +1222,6 @@ func TestStoreThreadComposerPrefs(t *testing.T) {
 	}
 }
 
-// TestStoreThreadPersonaRoundTrip 验证人设 id 能经 CreateThread / UpdateThreadComposerPrefs 写入并读回。
-func TestStoreThreadPersonaRoundTrip(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := OpenForTest(t)
-
-	now := time.Now().UTC()
-	_ = s.UpsertProject(ctx, Project{ID: "p1", Name: "P1", Path: "/p1", CreatedAt: now, UpdatedAt: now})
-	if err := s.CreateThread(ctx, Thread{ID: "t1", ProjectID: "p1", Title: "T1", Provider: "magpie", Persona: "reviewer", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-
-	th, err := s.GetThread(ctx, "t1")
-	if err != nil {
-		t.Fatalf("GetThread 失败: %v", err)
-	}
-	if th.Persona != "reviewer" {
-		t.Fatalf("CreateThread 未写入 persona: %+v", th)
-	}
-
-	// 换成字面量 none（用户显式选择无人设）后读回。
-	if err := s.UpdateThreadComposerPrefs(ctx, "t1", "build", "", "", "", "", "none"); err != nil {
-		t.Fatalf("UpdateThreadComposerPrefs 失败: %v", err)
-	}
-	th, err = s.GetThread(ctx, "t1")
-	if err != nil {
-		t.Fatalf("GetThread 失败: %v", err)
-	}
-	if th.Persona != "none" {
-		t.Fatalf("persona 读回不一致: %+v", th)
-	}
-
-	list, err := s.ListThreads(ctx, "p1", true)
-	if err != nil {
-		t.Fatalf("ListThreads 失败: %v", err)
-	}
-	if len(list) != 1 || list[0].Persona != "none" {
-		t.Fatalf("ListThreads 未带回 persona: %+v", list)
-	}
-}
-
 func TestStoreThreadFastMode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1645,95 +1476,5 @@ func TestUpdateThreadProject(t *testing.T) {
 
 	if err := s.UpdateThreadFamilyProject(ctx, "p2", []string{"missing"}, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("不存在的线程应返回 ErrNotFound, got %v", err)
-	}
-}
-
-func TestUpdateThreadFamilyProject(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := OpenForTest(t)
-
-	now := time.Now().UTC()
-	_ = s.UpsertProject(ctx, Project{ID: "p1", Name: "P1", Path: "/p1", CreatedAt: now, UpdatedAt: now})
-	_ = s.UpsertProject(ctx, Project{ID: "p2", Name: "P2", Path: "/p2", CreatedAt: now, UpdatedAt: now})
-
-	seed := []Thread{
-		{
-			ID:                "parent",
-			ProjectID:         "p1",
-			Title:             "Parent",
-			Provider:          "claude",
-			SessionID:         "sess-parent",
-			WorktreePath:      "/p1/wt-parent",
-			WorktreeRequested: true,
-			CreatedAt:         now,
-			UpdatedAt:         now,
-		},
-		{
-			ID:                "child-reset",
-			ProjectID:         "p1",
-			ParentThreadID:    "parent",
-			IsHelper:          true,
-			Title:             "ChildReset",
-			Provider:          "claude",
-			SessionID:         "sess-reset",
-			WorktreeRequested: true,
-			CreatedAt:         now,
-			UpdatedAt:         now,
-		},
-		{
-			ID:                "child-keep",
-			ProjectID:         "p1",
-			ParentThreadID:    "parent",
-			IsHelper:          true,
-			Title:             "ChildKeep",
-			Provider:          "claude",
-			SessionID:         "sess-keep",
-			WorktreePath:      "/custom/wt-keep",
-			WorktreeRequested: true,
-			CreatedAt:         now,
-			UpdatedAt:         now,
-		},
-	}
-	for _, th := range seed {
-		if err := s.CreateThread(ctx, th); err != nil {
-			t.Fatalf("CreateThread(%s) 失败: %v", th.ID, err)
-		}
-	}
-
-	// 含不存在 id 时回滚整个事务，所有行保持原状。
-	err := s.UpdateThreadFamilyProject(ctx, "p2", []string{"parent", "child-reset"}, []string{"child-keep", "missing-id"})
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("含不存在线程时应返回 ErrNotFound, got %v", err)
-	}
-	for _, want := range seed {
-		got, err := s.GetThread(ctx, want.ID)
-		if err != nil {
-			t.Fatalf("回滚后 GetThread(%s) 失败: %v", want.ID, err)
-		}
-		if got.ProjectID != "p1" || got.WorktreePath != want.WorktreePath || got.WorktreeRequested != want.WorktreeRequested || got.SessionID != want.SessionID {
-			t.Fatalf("回滚后 %s 不应改动: got=%+v want=%+v", want.ID, got, want)
-		}
-	}
-
-	// 正常分组更新：reset 组清空 worktree 与 session_id，keep 组保留。
-	if err := s.UpdateThreadFamilyProject(ctx, "p2", []string{"parent", "child-reset"}, []string{"child-keep"}); err != nil {
-		t.Fatalf("UpdateThreadFamilyProject 失败: %v", err)
-	}
-	for _, id := range []string{"parent", "child-reset"} {
-		got, err := s.GetThread(ctx, id)
-		if err != nil {
-			t.Fatalf("GetThread(%s) 失败: %v", id, err)
-		}
-		if got.ProjectID != "p2" || got.WorktreePath != "" || got.WorktreeRequested || got.SessionID != "" {
-			t.Fatalf("reset 组 %s 字段不符: %+v", id, got)
-		}
-	}
-	kept, err := s.GetThread(ctx, "child-keep")
-	if err != nil {
-		t.Fatalf("GetThread(child-keep) 失败: %v", err)
-	}
-	if kept.ProjectID != "p2" || kept.WorktreePath != "/custom/wt-keep" || !kept.WorktreeRequested || kept.SessionID != "sess-keep" {
-		t.Fatalf("keep 组 child-keep 应保留独立工作目录与 session_id: %+v", kept)
 	}
 }

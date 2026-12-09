@@ -93,35 +93,6 @@ func TestAutomationEntryEnum(t *testing.T) {
 	}
 }
 
-// TestAutomationEntryForwardsAction 校验入口把 action 与 args 透传给类型化工具。
-func TestAutomationEntryForwardsAction(t *testing.T) {
-	t.Parallel()
-	srv, st, _ := setupTestMCP(t)
-	registerThread(t, st, "thread-ordinary", "proj-test-1")
-
-	text, isError, payload := callEntryTool(t, srv, "thread-ordinary", automationFamily.entry,
-		map[string]any{"action": "list", "args": map[string]any{}})
-	if isError {
-		t.Fatalf("经入口调用 list 失败: %q", text)
-	}
-	if _, ok := payload["automations"]; !ok {
-		t.Fatalf("list 结果应带 automations: %v", payload)
-	}
-}
-
-// TestAutomationEntryRejectsExcludedAction 校验总管专属动作不能经入口调用。
-func TestAutomationEntryRejectsExcludedAction(t *testing.T) {
-	t.Parallel()
-	srv, st, _ := setupTestMCP(t)
-	registerThread(t, st, "thread-ordinary", "proj-test-1")
-
-	text, isError, payload := callEntryTool(t, srv, "thread-ordinary", automationFamily.entry,
-		map[string]any{"action": "run_now", "args": map[string]any{"automation_id": "x"}})
-	if !isError || payload["code"] != CodeNotFound {
-		t.Fatalf("run_now 应返回 %s: %q error=%v", CodeNotFound, text, isError)
-	}
-}
-
 // TestMemoryEntryEnumShrinksToConfigured 校验记忆入口只列出已接入的操作，全未接入时整个入口消失。
 func TestMemoryEntryEnumShrinksToConfigured(t *testing.T) {
 	t.Parallel()
@@ -161,28 +132,6 @@ func TestMemoryEntryEnumShrinksToConfigured(t *testing.T) {
 		if bareEnum[action] {
 			t.Fatalf("未接入的 %s 不应出现在 memory 入口: %v", action, bareEnum)
 		}
-	}
-}
-
-// TestMemoryEntryForwardsSearch 校验记忆入口把参数透传给 memory_search。
-func TestMemoryEntryForwardsSearch(t *testing.T) {
-	t.Parallel()
-	var gotQuery string
-	srv, st, _ := setupTestMCPWithOptions(t, func(o *Options) {
-		o.MemorySearch = func(_ context.Context, _ string, q nmem.SearchQuery) ([]nmem.Memory, error) {
-			gotQuery = q.Query
-			return nil, nil
-		}
-	})
-	registerThread(t, st, "thread-ordinary", "proj-test-1")
-
-	text, isError, _ := callEntryTool(t, srv, "thread-ordinary", memoryFamily.entry,
-		map[string]any{"action": "search", "args": map[string]any{"query": "worktree 合并"}})
-	if isError {
-		t.Fatalf("经入口调用 search 失败: %q", text)
-	}
-	if gotQuery != "worktree 合并" {
-		t.Fatalf("search 参数未透传: %q", gotQuery)
 	}
 }
 

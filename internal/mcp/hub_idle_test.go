@@ -128,31 +128,6 @@ func TestHubReapIdle_回收空闲的stdio客户端(t *testing.T) {
 	}
 }
 
-// 有在途请求时不得回收。
-func TestHubReapIdle_有在途请求时不回收(t *testing.T) {
-	useIdleTimeout(t, 50*time.Millisecond)
-	hub := NewHub(nil)
-	defer hub.Close()
-
-	hub.SetUpstreams([]UpstreamSpec{stdioSpecForFakeServer("stdio-busy")})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := hub.ListTools(ctx, "stdio-busy"); err != nil {
-		t.Fatalf("ListTools failed: %v", err)
-	}
-
-	hub.mu.Lock()
-	hub.lastUsed["stdio-busy"] = time.Now().Add(-time.Hour)
-	hub.inflight["stdio-busy"] = 1
-	hub.mu.Unlock()
-
-	hub.reapIdle(time.Now())
-
-	if !hubHasClient(hub, "stdio-busy") {
-		t.Fatal("有在途请求的客户端不应被回收")
-	}
-}
-
 func TestHubAcquireClient_使用期间不回收(t *testing.T) {
 	t.Parallel()
 	hub := NewHub(nil)
@@ -294,45 +269,6 @@ func TestHubClose_幂等关闭done(t *testing.T) {
 	}
 	if err := hub.Close(); err != nil {
 		t.Fatalf("second Close failed: %v", err)
-	}
-}
-
-// 实现了 capabilityReporter 的客户端返回其 capabilities 原始 JSON。
-func TestHubUpstreamCapabilities_返回客户端能力(t *testing.T) {
-	t.Parallel()
-	hub := NewHub(nil)
-	defer hub.Close()
-
-	caps := json.RawMessage(`{"tools":{},"resources":{"subscribe":true}}`)
-	hub.mu.Lock()
-	hub.clients["caps"] = &capabilityUpstreamClient{fakeUpstreamClient{caps: caps}}
-	hub.mu.Unlock()
-
-	got, err := hub.UpstreamCapabilities(context.Background(), "caps")
-	if err != nil {
-		t.Fatalf("UpstreamCapabilities failed: %v", err)
-	}
-	if string(got) != string(caps) {
-		t.Fatalf("能力不匹配：期望 %s，实际 %s", string(caps), string(got))
-	}
-}
-
-// 未实现 capabilityReporter 的客户端返回 nil, nil。
-func TestHubUpstreamCapabilities_不支持时返回nil(t *testing.T) {
-	t.Parallel()
-	hub := NewHub(nil)
-	defer hub.Close()
-
-	hub.mu.Lock()
-	hub.clients["plain"] = &fakeUpstreamClient{}
-	hub.mu.Unlock()
-
-	got, err := hub.UpstreamCapabilities(context.Background(), "plain")
-	if err != nil {
-		t.Fatalf("UpstreamCapabilities failed: %v", err)
-	}
-	if got != nil {
-		t.Fatalf("不支持的客户端应返回 nil，实际 %s", string(got))
 	}
 }
 

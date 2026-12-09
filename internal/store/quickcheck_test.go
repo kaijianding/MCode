@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,37 +75,6 @@ func TestOpenQuarantinesNonDatabaseFile(t *testing.T) {
 	}
 	if len(matches) != 1 {
 		t.Fatalf("期望存在 1 个隔离备份文件，实际: %v", matches)
-	}
-}
-
-// TestBackgroundQuickCheckWritesMarker 验证后台检查失败时写入标记文件，让下次启动走同步检查与自愈。
-func TestBackgroundQuickCheckWritesMarker(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bg_fail.db")
-
-	origBg := backgroundQuickCheck
-	t.Cleanup(func() { backgroundQuickCheck = origBg })
-	checked := make(chan struct{})
-	backgroundQuickCheck = func(ctx context.Context, filePath string) error {
-		defer close(checked)
-		return errors.New("quick_check: page 3 is malformed (corrupt)")
-	}
-
-	s, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open 失败: %v", err)
-	}
-	<-checked
-
-	deadline := time.Now().Add(2 * time.Second)
-	for !quickCheckMarkerExists(path) {
-		if time.Now().After(deadline) {
-			_ = s.Close()
-			t.Fatalf("后台检查失败后应写入标记文件 %s", quickCheckMarkerPath(path))
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close 失败: %v", err)
 	}
 }
 

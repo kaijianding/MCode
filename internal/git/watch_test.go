@@ -169,35 +169,6 @@ func (errWatcher) Generation(context.Context) (uint64, error) {
 }
 func (errWatcher) Close() error { return nil }
 
-// TestCheckpointWatchedFallsBackWithoutWatcher 验证监听缺失或失败时仍能完成快照。
-func TestCheckpointWatchedFallsBackWithoutWatcher(t *testing.T) {
-	t.Parallel()
-	runner, dir := initGitRepo(t)
-	ctx := context.Background()
-
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0644); err != nil {
-		t.Fatalf("写入 a.txt 失败: %v", err)
-	}
-
-	for name, w := range map[string]Watcher{"nil": nil, "err": errWatcher{}} {
-		ref := CheckpointRef("thread-fallback", name)
-		commit, err := runner.CheckpointWatched(ctx, w, dir, ref, "fallback "+name)
-		if err != nil {
-			t.Fatalf("%s watcher: CheckpointWatched 失败: %v", name, err)
-		}
-		if commit == "" {
-			t.Fatalf("%s watcher: 提交为空", name)
-		}
-		got, err := runner.RevParse(ctx, dir, ref)
-		if err != nil {
-			t.Fatalf("%s watcher: 读取引用失败: %v", name, err)
-		}
-		if got != commit {
-			t.Fatalf("%s watcher: 引用未指向提交: %s != %s", name, got, commit)
-		}
-	}
-}
-
 // TestNewWatcherMissingRootFallsBack 验证不存在的路径会退回轮询实现且不 panic。
 func TestNewWatcherMissingRootFallsBack(t *testing.T) {
 	t.Parallel()

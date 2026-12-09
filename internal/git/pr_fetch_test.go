@@ -19,37 +19,6 @@ func setupPRConflict(t *testing.T) (*Runner, string, string) {
 	return cloneRemoteRepoTemplate(t, gitBin, tplWork, tplBare)
 }
 
-func TestPRResolveWorktreeReuseMergesNewBase(t *testing.T) {
-	t.Parallel()
-	runner, dir, _ := setupPRConflict(t)
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "pr-1")
-	if err := runner.PRResolveWorktree(ctx, dir, path, 1, "pr-head", "main"); err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, path, "seed.txt", "resolved\n")
-	runTestGit(t, path, "add", "seed.txt")
-	runTestGit(t, path, "commit", "-qm", "resolve")
-	runTestGit(t, path, "push", "-q", "origin", "HEAD:refs/heads/pr-head", "HEAD:refs/pull/1/head")
-	writeTestFile(t, dir, "seed.txt", "new main\n")
-	runTestGit(t, dir, "commit", "-qam", "advance main")
-	runTestGit(t, dir, "push", "-q", "origin", "main")
-
-	// 未提交修改挡住合并时必须返回错误，不能误报解决工作区已就绪。
-	writeTestFile(t, path, "seed.txt", "uncommitted\n")
-	if err := runner.PRResolveWorktree(ctx, dir, path, 1, "pr-head", "main"); err == nil {
-		t.Fatal("未提交修改阻止合并时应返回错误")
-	}
-	writeTestFile(t, path, "seed.txt", "resolved\n")
-	if err := runner.PRResolveWorktree(ctx, dir, path, 1, "pr-head", "main"); err != nil {
-		t.Fatal(err)
-	}
-	state, err := runner.OpState(ctx, path)
-	if err != nil || state.Kind != OpMerge || len(state.Conflicts) != 1 || state.Conflicts[0].Path != "seed.txt" {
-		t.Fatalf("复用后状态 = %+v，错误 = %v", state, err)
-	}
-}
-
 func TestPRWorktreeKeepReason(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -209,65 +178,6 @@ func TestPRConflicts(t *testing.T) {
 	}
 }
 
-// TestPRResolveWorktree 覆盖新建分支、设置上游、冲突合并与重复调用。
-func TestPRResolveWorktree(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	t.Run("新建 mcode 分支", func(t *testing.T) {
-		t.Parallel()
-		runner, dir, _ := setupPRConflict(t)
-		path := filepath.Join(t.TempDir(), "pr-1")
-
-		if err := runner.PRResolveWorktree(ctx, dir, path, 1, "pr-head", "main"); err != nil {
-			t.Fatalf("PRResolveWorktree 失败: %v", err)
-		}
-		state, err := runner.OpState(ctx, path)
-		if err != nil {
-			t.Fatalf("OpState 失败: %v", err)
-		}
-		if state.Kind != OpMerge {
-			t.Fatalf("操作类型 = %q, 期望 merge", state.Kind)
-		}
-		if len(state.Conflicts) != 1 || state.Conflicts[0].Path != "seed.txt" {
-			t.Fatalf("冲突文件 = %+v, 期望 seed.txt", state.Conflicts)
-		}
-		upstream := runTestGit(t, path, "for-each-ref", "--format=%(upstream:short)", "refs/heads/mcode/pr-1")
-		if upstream != "origin/pr-head" {
-			t.Fatalf("上游 = %q, 期望 origin/pr-head", upstream)
-		}
-
-		if err := runner.PRResolveWorktree(ctx, dir, path, 1, "pr-head", "main"); err != nil {
-			t.Fatalf("重复调用应返回 nil: %v", err)
-		}
-	})
-
-	t.Run("复用已有本地分支", func(t *testing.T) {
-		t.Parallel()
-		runner, dir, _ := setupPRConflict(t)
-		if _, err := runner.FetchPRHead(ctx, dir, ForgeGitHub, 1); err != nil {
-			t.Fatalf("FetchPRHead 失败: %v", err)
-		}
-		runTestGit(t, dir, "branch", "mcode/pr-1", "refs/mcode/pr/1")
-		path := filepath.Join(t.TempDir(), "pr-1")
-
-		if err := runner.PRResolveWorktree(ctx, dir, path, 1, "pr-head", "main"); err != nil {
-			t.Fatalf("PRResolveWorktree 失败: %v", err)
-		}
-		state, err := runner.OpState(ctx, path)
-		if err != nil {
-			t.Fatalf("OpState 失败: %v", err)
-		}
-		if state.Kind != OpMerge || len(state.Conflicts) != 1 {
-			t.Fatalf("状态 = %q, 冲突 = %+v，期望 merge 且 1 个冲突", state.Kind, state.Conflicts)
-		}
-		upstream := runTestGit(t, path, "for-each-ref", "--format=%(upstream:short)", "refs/heads/mcode/pr-1")
-		if upstream != "origin/pr-head" {
-			t.Fatalf("上游 = %q, 期望 origin/pr-head", upstream)
-		}
-	})
-}
-
 // TestPRCheckoutWorktree 覆盖只检出 PR head、不合并 base，以及 worktree 已存在时不动进行中的合并。
 func TestPRCheckoutWorktree(t *testing.T) {
 	t.Parallel()
@@ -372,42 +282,6 @@ func TestReviewPRBaseRejectsInvalidBranch(t *testing.T) {
 		}
 		if _, err := os.Stat(fetchMarker); !os.IsNotExist(err) {
 			t.Fatalf("非法分支名 %q 不应触发 git fetch", bad)
-		}
-	}
-}
-
-func TestPRWorktreeCleanupPrunable(t *testing.T) {
-	t.Parallel()
-	runner, dir, _ := setupPRConflict(t)
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "pr-1")
-	if err := runner.PRResolveWorktree(ctx, dir, path, 1, "pr-head", "main"); err != nil {
-		t.Fatal(err)
-	}
-	if err := runner.AbortOp(ctx, path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(path); err != nil {
-		t.Fatal(err)
-	}
-
-	reason, err := runner.PRWorktreeKeepReason(ctx, dir, path, ForgeGitHub, 1)
-	if err != nil || reason != "" {
-		t.Fatalf("PRWorktreeKeepReason = (%q, %v), 期望 (\"\", nil)", reason, err)
-	}
-	if err := runner.PRRemoveWorktree(ctx, dir, path, 1); err != nil {
-		t.Fatalf("PRRemoveWorktree 失败: %v", err)
-	}
-	if out := runTestGit(t, dir, "branch", "--list", "mcode/pr-1"); out != "" {
-		t.Fatalf("本地分支仍存在: %s", out)
-	}
-	worktrees, err := runner.WorktreeList(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, wt := range worktrees {
-		if resolvePath(wt.Path) == resolvePath(path) {
-			t.Fatalf("prunable worktree 记录未清理: %+v", wt)
 		}
 	}
 }

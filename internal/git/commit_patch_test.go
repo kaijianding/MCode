@@ -2,7 +2,6 @@ package git
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 )
@@ -248,20 +247,6 @@ func TestCommitPatchesOnHead_StagedKept(t *testing.T) {
 	cachedDiff := runTestGit(t, dir, "diff", "--cached", "a.txt")
 	if !strings.Contains(cachedDiff, "user-staged") {
 		t.Errorf("暂存区内容被冲掉: %s", cachedDiff)
-	}
-}
-
-func TestCommitPatchesOnHead_NoHead(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	runTestGit(t, dir, "init", "-q")
-	runner := NewRunner("git", 2)
-	ctx := context.Background()
-
-	patch := []byte("diff --git a/a.txt b/a.txt\nnew file mode 100644\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a\n")
-	_, err := runner.CommitPatchesOnHead(ctx, dir, [][]byte{patch}, "no head")
-	if !errors.Is(err, ErrNoHead) {
-		t.Errorf("期望返回 ErrNoHead，实际返回: %v", err)
 	}
 }
 

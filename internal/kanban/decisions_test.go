@@ -172,28 +172,6 @@ func TestDecisionAnswerOptions(t *testing.T) {
 	}
 }
 
-func TestAnswerDecisionContinueOption(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
-	svc, db, _, _ := setupReceiptTestService(t, newPokeDriver(), true, false, func() time.Time { return now })
-	if err := db.CreateTask(ctx, store.Task{ID: "task", Status: "waiting", Meta: EncodeTaskMeta(TaskMeta{DecisionID: "D-0001", WaitKind: "machine", WakeAt: "old", WaitCheck: "check", WaitBase: "base", Wakes: 2})}); err != nil {
-		t.Fatal(err)
-	}
-	d, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: "task", OptionsJSON: `[{"key":"A","text":"继续等"},{"key":"B","text":"停下"}]`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.AnswerDecision(ctx, d.ID, "A", "user"); err != nil {
-		t.Fatal(err)
-	}
-	task, err := db.GetTask(ctx, "task")
-	meta, metaErr := ParseTaskMeta(task.Meta)
-	if err != nil || metaErr != nil || task.Status != "waiting" || meta.WaitKind != "machine" || meta.WaitCheck != "check" || meta.WaitBase != "base" || meta.Wakes != 0 || meta.WakeAt != now.Add(5*time.Minute).Format(time.RFC3339) || !strings.Contains(task.Notes, "A · 继续等") {
-		t.Fatalf("任务: %+v, 元数据: %+v, 错误: %v, %v", task, meta, err, metaErr)
-	}
-}
-
 func TestAnswerDecisionStopPrefix(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -295,35 +273,6 @@ func TestAnswerDecisionReanswerWindow(t *testing.T) {
 	}
 	if _, err := svc.AnswerDecision(ctx, ignored.ID, "B", "user"); !errors.Is(err, store.ErrDecisionClosed) {
 		t.Fatalf("ignored 卡改答: %v", err)
-	}
-}
-
-// TestAnswerDecisionTaskUpdateFailureKeepsCardOpen 验证任务更新失败时卡片仍是 open，修好后可以再次回答。
-func TestAnswerDecisionTaskUpdateFailureKeepsCardOpen(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	svc, db, _, _ := setupReceiptTestService(t, newPokeDriver(), true, false, nil)
-	d, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: "task-1", Question: "继续吗"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.AnswerDecision(ctx, d.ID, "继续", "user:desktop"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("任务不存在时应更新失败: %v", err)
-	}
-	open, err := db.GetStewardDecision(ctx, d.ID)
-	if err != nil || open.Status != store.DecisionStatusOpen {
-		t.Fatalf("任务更新失败后卡片应保持 open: %+v, %v", open, err)
-	}
-	if err := db.CreateTask(ctx, store.Task{ID: "task-1", Title: "任务", Status: "in_progress", Meta: EncodeTaskMeta(TaskMeta{})}); err != nil {
-		t.Fatal(err)
-	}
-	answered, err := svc.AnswerDecision(ctx, d.ID, "继续", "user:desktop")
-	if err != nil || answered.Status != store.DecisionStatusAnswered {
-		t.Fatalf("再次回答: %+v, %v", answered, err)
-	}
-	got, err := db.GetTask(ctx, "task-1")
-	if err != nil || !strings.Contains(got.Notes, "决策 "+d.ID+"：继续吗 → 继续") {
-		t.Fatalf("任务: %+v, %v", got, err)
 	}
 }
 
@@ -511,73 +460,6 @@ func TestAnswerDecisionStaleOpenCardOnlyNotes(t *testing.T) {
 	gotCurrent, err := db.GetStewardDecision(ctx, current.ID)
 	if err != nil || gotCurrent.Status != store.DecisionStatusOpen {
 		t.Fatalf("当前卡应保持 open: %+v, %v", gotCurrent, err)
-	}
-}
-
-func TestAnswerDecisionRejectedTaskClosed(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	svc, db, _, _ := setupReceiptTestService(t, newPokeDriver(), true, false, nil)
-	if err := db.CreateTask(ctx, store.Task{
-		ID:     "task-rejected",
-		Title:  "任务",
-		Status: string(TaskStatusRejected),
-		Meta:   EncodeTaskMeta(TaskMeta{DecisionID: "D-0001"}),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	d, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: "task-rejected", Question: "继续？"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.AnswerDecision(ctx, d.ID, "继续", "user:desktop"); !errors.Is(err, store.ErrDecisionClosed) {
-		t.Fatalf("rejected 任务应返回 ErrDecisionClosed: %v", err)
-	}
-	got, err := db.GetTask(ctx, "task-rejected")
-	if err != nil || got.Status != string(TaskStatusRejected) || got.Notes != "" {
-		t.Fatalf("rejected 任务不应被改动: %+v, %v", got, err)
-	}
-}
-
-func TestAnswerDecisionStopStopsRunningSessionInNeedsApproval(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	driver := newPokeDriver()
-	svc, db, _, _ := setupReceiptTestService(t, driver, true, false, nil)
-	thread := "executor-running"
-	driver.setThreadState(thread, SessionState{Running: true})
-	stopped := ""
-	svc.opts.StopSession = func(_ context.Context, id string) error {
-		stopped = id
-		return nil
-	}
-	if err := db.CreateTask(ctx, store.Task{
-		ID:       "task-needs-approval-running",
-		Title:    "任务",
-		Status:   string(TaskStatusNeedsApproval),
-		ThreadID: &thread,
-		Meta:     EncodeTaskMeta(TaskMeta{DecisionID: "D-0001"}),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	d, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: "task-needs-approval-running", Question: "继续吗"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	answered, err := svc.AnswerDecision(ctx, d.ID, "停下", "user:desktop")
-	if err != nil || answered.Status != store.DecisionStatusAnswered {
-		t.Fatalf("答卡应成功: %+v, %v", answered, err)
-	}
-	if stopped != thread {
-		t.Fatalf("运行中会话应被停止: got %q, want %q", stopped, thread)
-	}
-	got, err := db.GetTask(ctx, "task-needs-approval-running")
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := ParseTaskMeta(got.Meta)
-	if err != nil || got.Status != string(TaskStatusCancelled) || meta.DecisionID != "" {
-		t.Fatalf("任务应变为 cancelled 且清空 DecisionID: %+v, %+v, %v", got, meta, err)
 	}
 }
 

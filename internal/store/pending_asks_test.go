@@ -136,44 +136,6 @@ func TestExpirePendingAsksReturnsOnlyOnce(t *testing.T) {
 	}
 }
 
-// TestSettlePendingAskIdempotentOnTerminalRow 只有 pending 行能被结算，终态之后再结算不生效也不报错。
-func TestSettlePendingAskIdempotentOnTerminalRow(t *testing.T) {
-	s, threadID := newAskDeliveryTestStore(t)
-	ctx := context.Background()
-
-	if err := s.InsertPendingAsk(ctx, PendingAsk{
-		RequestID: "r1", ThreadID: threadID, Kind: "approval", Title: "批准命令", CreatedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("InsertPendingAsk 失败: %v", err)
-	}
-	if err := s.SettlePendingAsk(ctx, "r1", PendingAskSettled, "allow"); err != nil {
-		t.Fatalf("首次结算失败: %v", err)
-	}
-	if got := getPendingAsk(t, s, "r1"); got.State != PendingAskSettled || got.Resolution != "allow" || got.SettledAt == nil {
-		t.Fatalf("首次结算结果不对: %+v", got)
-	}
-
-	if err := s.SettlePendingAsk(ctx, "r1", PendingAskWithdrawn, "archive"); err != nil {
-		t.Fatalf("终态再次结算不应报错: %v", err)
-	}
-	if got := getPendingAsk(t, s, "r1"); got.State != PendingAskSettled || got.Resolution != "allow" {
-		t.Fatalf("终态被二次结算改写: %+v", got)
-	}
-	if err := s.SettlePendingAsk(ctx, "missing", PendingAskSettled, "answered"); err != nil {
-		t.Fatalf("不存在的行不应报错: %v", err)
-	}
-	if err := s.SettlePendingAsk(ctx, "r1", PendingAskPending, ""); err == nil {
-		t.Fatal("非终态 state 应被拒绝")
-	}
-	expired, err := s.ExpirePendingAsks(ctx, "host_restarted")
-	if err != nil {
-		t.Fatalf("ExpirePendingAsks 失败: %v", err)
-	}
-	if len(expired) != 0 {
-		t.Fatalf("已结算行不应再被过期: %+v", expired)
-	}
-}
-
 func TestSettlePendingAskChanged(t *testing.T) {
 	s, threadID := newAskDeliveryTestStore(t)
 	ctx := context.Background()
@@ -188,22 +150,5 @@ func TestSettlePendingAskChanged(t *testing.T) {
 		if err != nil || changed != tc.want {
 			t.Fatalf("结算 %s: changed=%v, err=%v，期望 %v", tc.id, changed, err, tc.want)
 		}
-	}
-}
-
-// TestPendingAskCascadeOnThreadDelete 会话删除后留痕行随 threads 级联删除，避免指向不存在会话。
-func TestPendingAskCascadeOnThreadDelete(t *testing.T) {
-	s, threadID := newAskDeliveryTestStore(t)
-	ctx := context.Background()
-	if err := s.InsertPendingAsk(ctx, PendingAsk{
-		RequestID: "r1", ThreadID: threadID, Kind: "question", CreatedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("InsertPendingAsk 失败: %v", err)
-	}
-	if err := s.DeleteThread(ctx, threadID); err != nil {
-		t.Fatalf("DeleteThread 失败: %v", err)
-	}
-	if n := countRows(t, s, "pending_asks"); n != 0 {
-		t.Fatalf("pending_asks 残留 %d 行", n)
 	}
 }

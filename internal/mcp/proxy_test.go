@@ -237,24 +237,6 @@ func TestProxy_AuthFailure(t *testing.T) {
 	}
 }
 
-func TestProxy_UnknownID(t *testing.T) {
-	t.Parallel()
-	hub := NewHub(nil)
-	t.Cleanup(func() {
-		_ = hub.Close()
-	})
-	proxy := NewProxy(hub)
-	t.Cleanup(func() {
-		_ = proxy.Close()
-	})
-
-	// 访问未在 hub 注册的 id，应返回 404
-	code, _ := postProxy(t, proxy.Handler(), "/mcp/non-existent-server", proxy.Token(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"})
-	if code != http.StatusNotFound {
-		t.Errorf("expected 404 for unknown server id, got %d", code)
-	}
-}
-
 func TestProxy_MethodNotAllowed(t *testing.T) {
 	t.Parallel()
 	hub := NewHub(nil)

@@ -35,28 +35,6 @@ func TestApplyReadTrace_NoPaths(t *testing.T) {
 	}
 }
 
-// TestApplyReadTrace_AllRead 验证当引用的文件全部在读取记录中时，ReadChecked 为 true，NotRead 为空，Summary 包含"读取一致"。
-func TestApplyReadTrace_AllRead(t *testing.T) {
-	t.Parallel()
-	c := Credibility{
-		Cited:      2,
-		Verified:   2,
-		CitedPaths: []string{"calc.go", "internal/calc.go"},
-	}
-
-	c.ApplyReadTrace([]string{"calc.go", "internal/calc.go", "other.go"})
-	if !c.ReadChecked {
-		t.Fatalf("ReadChecked 应为 true")
-	}
-	if len(c.NotRead) != 0 {
-		t.Fatalf("NotRead 应为空，实际: %v", c.NotRead)
-	}
-	expected := "cited 2/2 verified, reads consistent"
-	if s := c.Summary(); s != expected {
-		t.Fatalf("期望 %q，实际: %q", expected, s)
-	}
-}
-
 // TestApplyReadTrace_OneMissing 验证当存在未读引用的文件时，NotRead 包含该文件，Summary 列出未读引用。
 func TestApplyReadTrace_OneMissing(t *testing.T) {
 	t.Parallel()

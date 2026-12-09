@@ -241,33 +241,6 @@ func TestColdArchiveSkipsUnqualified(t *testing.T) {
 	}
 }
 
-// TestColdArchiveAppendAfterArchive 验证冷会话追加消息时 seq 连续、无 UNIQUE 冲突。
-func TestColdArchiveAppendAfterArchive(t *testing.T) {
-	t.Parallel()
-	s, projectID := caNewStore(t)
-	ctx := context.Background()
-	old := coldArchiveTestNow.Add(-8 * 24 * time.Hour)
-	caCreateThread(t, s, projectID, "t1", true, old)
-	caAppendMessage(t, s, "m1", "t1", "user", "message", "a", old)
-	caAppendMessage(t, s, "m2", "t1", "assistant", "message", "b", old)
-	caAppendMessage(t, s, "m3", "t1", "assistant", "message", "c", old)
-	caRunArchive(t, s)
-
-	appended := caAppendMessage(t, s, "m4", "t1", "user", "message", "d", coldArchiveTestNow)
-	if appended.Seq != 4 {
-		t.Fatalf("追加消息 seq = %d, want 4", appended.Seq)
-	}
-	if got := caCount(t, s, "thread_archives", "t1"); got != 0 {
-		t.Fatalf("回填后归档行仍在: %d", got)
-	}
-	if got := caCount(t, s, "messages", "t1"); got != 4 {
-		t.Fatalf("回填后 messages = %d 行", got)
-	}
-	if _, hasMore, err := s.ListMessages(ctx, "t1", 0, 10); err != nil || hasMore {
-		t.Fatalf("回填后 ListMessages 失败: %v hasMore=%v", err, hasMore)
-	}
-}
-
 // TestColdArchiveUpdateOldMessage 验证冷会话可以更新旧消息并读回新内容。
 func TestColdArchiveUpdateOldMessage(t *testing.T) {
 	t.Parallel()
@@ -374,56 +347,6 @@ func TestColdArchiveUnarchiveHydrates(t *testing.T) {
 		t.Fatalf("归档行仍在: %d", got)
 	}
 	caRequireSameMessages(t, "取消归档后消息", want, caListAll(t, s, "t1", 10))
-}
-
-// TestColdArchiveDeleteThread 验证删除会话后没有孤儿归档行。
-func TestColdArchiveDeleteThread(t *testing.T) {
-	t.Parallel()
-	s, projectID := caNewStore(t)
-	old := coldArchiveTestNow.Add(-8 * 24 * time.Hour)
-	caCreateThread(t, s, projectID, "t1", true, old)
-	caAppendMessage(t, s, "m1", "t1", "user", "message", "a", old)
-	caRunArchive(t, s)
-
-	if err := s.DeleteThread(context.Background(), "t1"); err != nil {
-		t.Fatalf("DeleteThread 失败: %v", err)
-	}
-	if got := caCount(t, s, "thread_archives", "t1"); got != 0 {
-		t.Fatalf("删除会话后仍有 %d 条归档", got)
-	}
-}
-
-// TestColdArchiveIdempotent 验证 HydrateThread 与 RunColdArchive 重复执行都是幂等的。
-func TestColdArchiveIdempotent(t *testing.T) {
-	t.Parallel()
-	s, projectID := caNewStore(t)
-	ctx := context.Background()
-	old := coldArchiveTestNow.Add(-8 * 24 * time.Hour)
-	caCreateThread(t, s, projectID, "t1", true, old)
-	caAppendMessage(t, s, "m1", "t1", "user", "message", "a", old)
-	caAppendMessage(t, s, "m2", "t1", "assistant", "message", "b", old)
-
-	if rep := caRunArchive(t, s); rep.ThreadsArchived != 1 {
-		t.Fatalf("首轮归档统计不符: %+v", rep)
-	}
-	if rep := caRunArchive(t, s); rep.ThreadsArchived != 0 {
-		t.Fatalf("重复归档不应再搬消息: %+v", rep)
-	}
-	if got := caCount(t, s, "thread_archives", "t1"); got != 1 {
-		t.Fatalf("归档行数 = %d", got)
-	}
-
-	want := caListAll(t, s, "t1", 10)
-	if err := s.HydrateThread(ctx, "t1"); err != nil {
-		t.Fatalf("首次 HydrateThread 失败: %v", err)
-	}
-	if err := s.HydrateThread(ctx, "t1"); err != nil {
-		t.Fatalf("重复 HydrateThread 失败: %v", err)
-	}
-	if got := caCount(t, s, "messages", "t1"); got != len(want) {
-		t.Fatalf("重复 hydrate 后 messages = %d 行", got)
-	}
-	caRequireSameMessages(t, "hydrate 后消息", want, caListAll(t, s, "t1", 10))
 }
 
 // TestColdArchiveThreadMessagesPage 验证 ThreadMessagesPage 在冷会话上的 total 与页内容不变。

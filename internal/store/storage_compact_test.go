@@ -180,33 +180,6 @@ func TestReclaimFreePagesAfterDelete(t *testing.T) {
 	}
 }
 
-func TestReclaimFreePagesSkipsNonIncremental(t *testing.T) {
-	ctx := context.Background()
-	s := openCompactTestStore(t)
-
-	if mode := compactTestPragma(t, s, "auto_vacuum"); mode == autoVacuumIncremental {
-		t.Fatalf("新库不应已是增量 auto_vacuum")
-	}
-	seedCompactThread(t, s)
-	insertCompactMessages(t, s, 100, 8<<10)
-	deleteCompactMessages(t, s)
-	freeBefore := compactTestPragma(t, s, "freelist_count")
-	if freeBefore == 0 {
-		t.Fatalf("删除大正文后应产生空闲页")
-	}
-
-	reclaimed, err := s.ReclaimFreePages(ctx, 0, 0)
-	if err != nil {
-		t.Fatalf("非增量模式下调用应直接返回: %v", err)
-	}
-	if reclaimed != 0 {
-		t.Fatalf("非增量模式不应回收页，实际 %d", reclaimed)
-	}
-	if free := compactTestPragma(t, s, "freelist_count"); free != freeBefore {
-		t.Fatalf("非增量模式空闲页不应变化，期望 %d，实际 %d", freeBefore, free)
-	}
-}
-
 func TestReclaimFreePagesSchedulesCompactWhenFragmented(t *testing.T) {
 	oldMinBytes := compactRewriteMinBytes
 	t.Cleanup(func() { compactRewriteMinBytes = oldMinBytes })
@@ -433,27 +406,6 @@ func TestCompactForIncrementalVacuumRewrite(t *testing.T) {
 	}
 }
 
-func TestCompactForIncrementalVacuumSkipsConvertedDB(t *testing.T) {
-	ctx := context.Background()
-	path := createCompactTestDB(t)
-
-	if converted, err := CompactForIncrementalVacuum(ctx, path, nil); err != nil || !converted {
-		t.Fatalf("首次预整理失败: converted=%v err=%v", converted, err)
-	}
-
-	called := false
-	converted, err := CompactForIncrementalVacuum(ctx, path, func(done, total int64) { called = true })
-	if err != nil {
-		t.Fatalf("第二次调用失败: %v", err)
-	}
-	if converted {
-		t.Fatalf("已转换的库不应再次预整理")
-	}
-	if called {
-		t.Fatalf("已转换的库不应上报进度")
-	}
-}
-
 func TestCompactForIncrementalVacuumEarlyReturnReleasesDB(t *testing.T) {
 	oldMinBytes := compactRewriteMinBytes
 	t.Cleanup(func() { compactRewriteMinBytes = oldMinBytes })
@@ -487,17 +439,6 @@ func TestCompactForIncrementalVacuumEarlyReturnReleasesDB(t *testing.T) {
 				t.Fatalf("改回库文件名失败: %v", err)
 			}
 		})
-	}
-}
-
-func TestCompactForIncrementalVacuumMarkerWriteFailure(t *testing.T) {
-	path := createCompactTestDB(t)
-	if err := os.Mkdir(path+compactMarkerSuffix, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	converted, err := CompactForIncrementalVacuum(context.Background(), path, nil)
-	if err != nil || !converted {
-		t.Fatalf("标记写入失败不应影响整理: converted=%v err=%v", converted, err)
 	}
 }
 

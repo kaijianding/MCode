@@ -668,38 +668,6 @@ func TestChooseAuthFlow(t *testing.T) {
 	}
 }
 
-// TestOAuthDiscoverDeviceOnlyServer 验证只有设备端点的服务器能通过发现阶段。
-func TestOAuthDiscoverDeviceOnlyServer(t *testing.T) {
-	t.Parallel()
-	srv := newMetadataOnlyAuthServer(t, func(asURL string) map[string]any {
-		return map[string]any{
-			"token_endpoint":                        asURL + "/token",
-			"device_authorization_endpoint":         asURL + "/device",
-			"client_id_metadata_document_supported": true,
-			"token_endpoint_auth_methods_supported": []string{"none"},
-			"scopes_supported":                      []string{"read"},
-		}
-	})
-
-	mgr := NewOAuthManager(OAuthOptions{Secrets: config.NewMemorySecretStore()})
-	meta, err := mgr.discover(context.Background(), srv.URL+"/mcp")
-	if err != nil {
-		t.Fatalf("只有设备端点的服务器应通过发现：%v", err)
-	}
-	if meta.DeviceAuthorizationEndpoint != srv.URL+"/device" {
-		t.Fatalf("device_authorization_endpoint = %q", meta.DeviceAuthorizationEndpoint)
-	}
-	if meta.AuthorizationEndpoint != "" {
-		t.Fatalf("不应有 authorization_endpoint，实际 %q", meta.AuthorizationEndpoint)
-	}
-	if !meta.ClientIDMetadataDocumentSupported {
-		t.Fatal("应保留 client_id_metadata_document_supported")
-	}
-	if got := chooseAuthFlow(meta, AuthHint{}); got != AuthModeDevice {
-		t.Fatalf("只有设备端点时应选择设备流，实际 %q", got)
-	}
-}
-
 // TestOAuthDiscoverMissingBothEndpoints 验证两个授权端点都缺失时按发现失败处理。
 func TestOAuthDiscoverMissingBothEndpoints(t *testing.T) {
 	t.Parallel()

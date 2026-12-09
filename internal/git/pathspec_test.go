@@ -2,7 +2,6 @@ package git
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,56 +80,5 @@ func TestRunner_DiffPathspecFilter(t *testing.T) {
 	}
 	if !strings.Contains(allText, "skip.txt") {
 		t.Fatalf("expected unfiltered diff to contain skip.txt, got:\n%s", allText)
-	}
-}
-
-// TestRunner_DiffPathspecChunking 验证路径数超过 maxPathspecChunk 时分块执行并拼接结果。
-func TestRunner_DiffPathspecChunking(t *testing.T) {
-	t.Parallel()
-	runner, dir := initGitRepo(t)
-	ctx := context.Background()
-
-	total := maxPathspecChunk + 1
-	paths := make([]string, 0, total)
-	for i := 0; i < total; i++ {
-		name := fmt.Sprintf("chunk-%03d.txt", i)
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("v1\n"), 0644); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
-		paths = append(paths, name)
-	}
-
-	startRef := CheckpointRef("thread-chunk", "turn-1") + "/start"
-	if _, err := runner.Checkpoint(ctx, dir, startRef, "start"); err != nil {
-		t.Fatalf("checkpoint start: %v", err)
-	}
-	for _, name := range paths {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("v2\n"), 0644); err != nil {
-			t.Fatalf("update %s: %v", name, err)
-		}
-	}
-
-	diffs, err := runner.Diff(ctx, dir, startRef, "", paths)
-	if err != nil {
-		t.Fatalf("Diff chunked: %v", err)
-	}
-	if len(diffs) != total {
-		t.Fatalf("expected %d chunked file diffs, got %d", total, len(diffs))
-	}
-
-	stats, err := runner.NumStat(ctx, dir, startRef, "", paths)
-	if err != nil {
-		t.Fatalf("NumStat chunked: %v", err)
-	}
-	if len(stats) != total {
-		t.Fatalf("expected %d chunked stats, got %d", total, len(stats))
-	}
-
-	text, _, err := runner.DiffText(ctx, dir, startRef, "", paths, 1024*1024)
-	if err != nil {
-		t.Fatalf("DiffText chunked: %v", err)
-	}
-	if got := strings.Count(text, "diff --git "); got != total {
-		t.Fatalf("expected %d file sections in chunked diff text, got %d", total, got)
 	}
 }

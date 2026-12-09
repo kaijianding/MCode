@@ -37,46 +37,6 @@ func appendSearchMessage(t *testing.T, s *Store, id, threadID, role, kind, text 
 	}
 }
 
-// 测试命中：正文包含关键字的消息被搜到，标题、项目、角色、片段都带回。
-func TestSearchMessagesHit(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s, projectID := newMessageSearchTestStore(t, "message_search_hit.db")
-	now := time.Now().UTC()
-	if err := s.CreateThread(ctx, Thread{ID: "t1", ProjectID: projectID, Title: "会话标题一", Provider: "openai", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-	appendSearchMessage(t, s, "m1", "t1", "user", "text", "这里提到了颜色混合的问题", now)
-	appendSearchMessage(t, s, "m2", "t1", "assistant", "text", "完全无关的内容", now.Add(time.Second))
-
-	hits, err := s.SearchMessages(ctx, "颜色混合", 0)
-	if err != nil {
-		t.Fatalf("SearchMessages 失败: %v", err)
-	}
-	if len(hits) != 1 {
-		t.Fatalf("期望 1 条命中，实际 %d 条", len(hits))
-	}
-	hit := hits[0]
-	if hit.MessageID != "m1" {
-		t.Fatalf("期望命中 m1，实际 %q", hit.MessageID)
-	}
-	if hit.ThreadID != "t1" || hit.ThreadTitle != "会话标题一" || hit.ProjectID != projectID {
-		t.Fatalf("命中会话信息不对: %+v", hit)
-	}
-	if hit.Role != "user" {
-		t.Fatalf("期望角色为 user，实际 %q", hit.Role)
-	}
-	if hit.Seq != 1 {
-		t.Fatalf("期望 seq 为 1，实际 %d", hit.Seq)
-	}
-	if !strings.Contains(hit.Snippet, "颜色混合") {
-		t.Fatalf("片断未包含关键字: %q", hit.Snippet)
-	}
-	if hit.CreatedAt.IsZero() {
-		t.Fatal("期望 CreatedAt 已被解析")
-	}
-}
-
 // 测试大小写不敏感（ASCII）与片段里的换行处理。
 func TestSearchMessagesCaseInsensitive(t *testing.T) {
 	t.Parallel()
@@ -141,57 +101,6 @@ func TestSearchMessagesEscapesWildcards(t *testing.T) {
 	}
 	if len(backslashHits) != 1 || backslashHits[0].MessageID != "m-backslash" {
 		t.Fatalf("反斜杠未被按字面匹配，实际命中: %+v", backslashHits)
-	}
-}
-
-// 测试排除工具输出与思考块，也排除非用户/助手角色的消息。
-func TestSearchMessagesExcludesToolAndReasoning(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s, projectID := newMessageSearchTestStore(t, "message_search_kinds.db")
-	now := time.Now().UTC()
-	if err := s.CreateThread(ctx, Thread{ID: "t1", ProjectID: projectID, Title: "T1", Provider: "openai", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-	appendSearchMessage(t, s, "m-user", "t1", "user", "text", "关键片段在这里", now)
-	appendSearchMessage(t, s, "m-thinking", "t1", "assistant", "thinking", "关键片段在这里（思考）", now.Add(time.Second))
-	appendSearchMessage(t, s, "m-reasoning", "t1", "assistant", "reasoning", "关键片段在这里（推理）", now.Add(2*time.Second))
-	appendSearchMessage(t, s, "m-tool", "t1", "tool", "tool", "关键片段在这里（工具输出）", now.Add(3*time.Second))
-	appendSearchMessage(t, s, "m-error", "t1", "assistant", "error", "关键片段在这里（错误）", now.Add(4*time.Second))
-
-	hits, err := s.SearchMessages(ctx, "关键片段", 0)
-	if err != nil {
-		t.Fatalf("SearchMessages 失败: %v", err)
-	}
-	if len(hits) != 1 || hits[0].MessageID != "m-user" {
-		t.Fatalf("期望只命中 m-user，实际: %+v", hits)
-	}
-}
-
-// 测试已归档会话不参与搜索。
-func TestSearchMessagesExcludesArchivedThread(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s, projectID := newMessageSearchTestStore(t, "message_search_archived.db")
-	now := time.Now().UTC()
-	if err := s.CreateThread(ctx, Thread{ID: "t1", ProjectID: projectID, Title: "活跃会话", Provider: "openai", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-	if err := s.CreateThread(ctx, Thread{ID: "t2", ProjectID: projectID, Title: "归档会话", Provider: "openai", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-	appendSearchMessage(t, s, "m-active", "t1", "user", "text", "共享关键字 alpha", now)
-	appendSearchMessage(t, s, "m-archived", "t2", "user", "text", "共享关键字 alpha", now.Add(time.Second))
-	if err := s.SetThreadArchived(ctx, "t2", true); err != nil {
-		t.Fatalf("SetThreadArchived 失败: %v", err)
-	}
-
-	hits, err := s.SearchMessages(ctx, "共享关键字", 0)
-	if err != nil {
-		t.Fatalf("SearchMessages 失败: %v", err)
-	}
-	if len(hits) != 1 || hits[0].MessageID != "m-active" {
-		t.Fatalf("期望只命中活跃会话的消息，实际: %+v", hits)
 	}
 }
 

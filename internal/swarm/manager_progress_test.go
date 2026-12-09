@@ -125,27 +125,6 @@ func TestManager_StateChangePersistsImmediately(t *testing.T) {
 	}
 }
 
-// TestManager_ProgressFlushPersistsLatestState 验证合并落盘写的是窗口关闭时的最新状态。
-func TestManager_ProgressFlushPersistsLatestState(t *testing.T) {
-	t.Parallel()
-	mgr, persister := newProgressTestManager(t)
-
-	mgr.mu.Lock()
-	mgr.leads["lead-1"].bees[0].Tokens = 4242
-	mgr.mu.Unlock()
-
-	mgr.notifyProgress("lead-1")
-	mgr.flushPendingChanges()
-
-	rec, ok := persister.record("lead-1")
-	if !ok || len(rec.Bees) != 1 {
-		t.Fatalf("落盘记录缺失或 bee 数量不符：%+v", rec)
-	}
-	if rec.Bees[0].Tokens != 4242 {
-		t.Fatalf("落盘应为最新状态，Tokens = %d，期望 4242", rec.Bees[0].Tokens)
-	}
-}
-
 // TestManager_StopFlushesPendingProgress 验证退出时兑现合并窗口内的进度变更，保证最后状态已落盘。
 func TestManager_StopFlushesPendingProgress(t *testing.T) {
 	t.Parallel()

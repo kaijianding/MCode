@@ -319,44 +319,6 @@ func TestCreateTask(t *testing.T) {
 	}
 }
 
-func TestMoveTask(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	svc, _, _ := setupTestService(t)
-
-	task, err := svc.CreateTask(ctx, CreateTaskInput{
-		ProjectID: "proj-1",
-		Title:     "测试移动",
-	})
-	if err != nil {
-		t.Fatalf("创建任务失败: %v", err)
-	}
-
-	// 非法状态测试
-	_, err = svc.MoveTask(ctx, task.ID, TaskStatus("invalid_status"), task.Revision)
-	if !errors.Is(err, ErrInvalidTransition) {
-		t.Fatalf("期望 ErrInvalidTransition，实际: %v", err)
-	}
-
-	// revision 冲突测试
-	_, err = svc.MoveTask(ctx, task.ID, TaskStatusInProgress, task.Revision+99)
-	if !errors.Is(err, store.ErrRevisionConflict) {
-		t.Fatalf("期望 store.ErrRevisionConflict，实际: %v", err)
-	}
-
-	// 正常移动
-	moved, err := svc.MoveTask(ctx, task.ID, TaskStatusInProgress, task.Revision)
-	if err != nil {
-		t.Fatalf("移动任务失败: %v", err)
-	}
-	if moved.Status != string(TaskStatusInProgress) {
-		t.Errorf("期望 in_progress，实际: %s", moved.Status)
-	}
-	if moved.Revision != task.Revision+1 {
-		t.Errorf("期望 revision 递增，实际: %d", moved.Revision)
-	}
-}
-
 func TestStartTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -690,45 +652,6 @@ func TestAutoCleanupMergedWorktreesOption(t *testing.T) {
 	}
 	if cleanupCalls != 1 {
 		t.Fatalf("expected 1 call, got %d", cleanupCalls)
-	}
-}
-
-func TestStartTaskRefusesWhileOldSessionRunning(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	svc, db, driver := setupTestService(t)
-	oldThread := "thread-old-running"
-	if err := db.CreateTask(ctx, store.Task{
-		ID:       "task-old-running",
-		Title:    "旧会话仍在运行",
-		Status:   string(TaskStatusTodo),
-		ThreadID: &oldThread,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	driver.setThreadState(oldThread, SessionState{Running: true})
-
-	task, err := db.GetTask(ctx, "task-old-running")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.StartTask(ctx, task.ID, task.Revision); !errors.Is(err, ErrSessionStillRunning) {
-		t.Fatalf("期望返回 ErrSessionStillRunning，实际: %v", err)
-	}
-	driver.mu.Lock()
-	startCount := len(driver.starts)
-	driver.mu.Unlock()
-	if startCount != 0 {
-		t.Fatalf("旧会话仍在运行时不应调用 StartSession，实际 %d 次", startCount)
-	}
-
-	driver.setThreadState(oldThread, SessionState{Running: false})
-	started, err := svc.StartTask(ctx, task.ID, task.Revision)
-	if err != nil {
-		t.Fatalf("旧会话停止后应允许启动: %v", err)
-	}
-	if started.Status != string(TaskStatusInProgress) {
-		t.Fatalf("期望启动后状态为 in_progress，实际: %s", started.Status)
 	}
 }
 

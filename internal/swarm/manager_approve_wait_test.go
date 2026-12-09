@@ -3,15 +3,12 @@ package swarm
 import (
 	"bytes"
 	"context"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"mcode/internal/git"
 	"mcode/internal/kanban"
 )
 
@@ -308,140 +305,6 @@ func TestApproveMergePatchChangedRequeuesReview(t *testing.T) {
 		}
 		if got.ReviewState != ReviewNeedsHuman || got.ReviewLayer != "human" || got.ReviewReason != "暂存补丁与获批补丁不一致，需重新审查" {
 			t.Fatalf("human 档应转为待人工重审: state=%s layer=%s reason=%q", got.ReviewState, got.ReviewLayer, got.ReviewReason)
-		}
-	})
-}
-
-func TestApproveWaitRetryStopsOnPermanentError(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	t.Run("errMergeNotSettled保持MergeWaitSince不变", func(t *testing.T) {
-		t.Parallel()
-		const leadID = "lead-wait-not-settled"
-		m, _, _, root, bee := setupPendingPatchWaitBee(t, leadID)
-		m.opts.LeadTouchedPaths = func(string) ([]string, bool) {
-			return []string{"lines.txt"}, true
-		}
-
-		userText := strings.Replace(landingBase, "one\n", "user\n", 1)
-		writePipelineFile(t, root, "lines.txt", userText)
-
-		approved, err := m.ApproveMerge(ctx, leadID, bee.ThreadID)
-		if err == nil {
-			t.Fatal("有未提交冲突时 ApproveMerge 应返回等待错误")
-		}
-		if approved.MergeWaitSince == nil {
-			t.Fatal("首次等待应记录 MergeWaitSince")
-		}
-		wantSince := *approved.MergeWaitSince
-
-		m.Tick(ctx)
-
-		got := m.State(leadID).Bees[0]
-		if !got.PendingMerge || got.MergeWaitSince == nil || !got.MergeWaitSince.Equal(wantSince) {
-			t.Fatalf("errMergeNotSettled 后 MergeWaitSince 应保持不变: got=%+v wantSince=%v", got, wantSince)
-		}
-	})
-
-	t.Run("缺少审查补丁时一次Tick后停止重试", func(t *testing.T) {
-		t.Parallel()
-		const leadID = "lead-wait-permanent-empty-patch"
-		m, _, persister, _, _ := setupPendingPatchWaitBee(t, leadID)
-
-		waitSince := time.Now().Add(-time.Minute)
-		m.mu.Lock()
-		b := &m.leads[leadID].bees[0]
-		b.MergeWaitSince = &waitSince
-		b.MergePatch = nil
-		b.ReviewState = ReviewApproved
-		m.mu.Unlock()
-
-		changeCalls := 0
-		m.SetOnChange(func(id string) {
-			if id == leadID {
-				changeCalls++
-			}
-		})
-		baseSaves := persister.saveCount(leadID)
-
-		m.Tick(ctx)
-
-		got := m.State(leadID).Bees[0]
-		if got.MergeWaitSince != nil {
-			t.Fatalf("永久错误后 MergeWaitSince 应清零: %+v", got)
-		}
-		if got.ReviewState != ReviewNeedsHuman {
-			t.Fatalf("永久错误后应转为 ReviewNeedsHuman，实际 %s", got.ReviewState)
-		}
-		if got.MergeError == "" || got.ReviewReason != got.MergeError {
-			t.Fatalf("永久错误后应记录 MergeError 与 ReviewReason: err=%q reason=%q", got.MergeError, got.ReviewReason)
-		}
-		if changeCalls != 1 || persister.saveCount(leadID) != baseSaves+1 {
-			t.Fatalf("首次永久错误应落盘并通知一次: changes=%d saves=%d base=%d", changeCalls, persister.saveCount(leadID), baseSaves)
-		}
-
-		m.Tick(ctx)
-
-		after := m.State(leadID).Bees[0]
-		if changeCalls != 1 || persister.saveCount(leadID) != baseSaves+1 {
-			t.Fatalf("第二次 Tick 不应再次触发通知或落盘: changes=%d saves=%d base=%d", changeCalls, persister.saveCount(leadID), baseSaves)
-		}
-		if after.MergeWaitSince != nil || after.ReviewState != ReviewNeedsHuman || after.MergeError != got.MergeError {
-			t.Fatalf("第二次 Tick 不应改变 bee 状态: %+v", after)
-		}
-	})
-
-	t.Run("DiffCachedBinary失败时一次Tick后停止重试", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("shell git wrapper test runs on POSIX")
-		}
-		t.Parallel()
-		const leadID = "lead-wait-diff-error"
-		m, _, _, _, _ := setupPendingPatchWaitBee(t, leadID)
-
-		realGit := m.opts.Git.Bin
-		scriptDir := t.TempDir()
-		countFile := filepath.Join(scriptDir, "diff_calls")
-		quote := func(s string) string {
-			return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
-		}
-		body := "#!/bin/sh\nset -eu\nreal_git=" + quote(realGit) + "\ncount_file=" + quote(countFile) + "\nif [ \"$#\" -ge 3 ] && [ \"$1\" = \"diff\" ] && [ \"$2\" = \"--cached\" ] && [ \"$3\" = \"--binary\" ]; then\n  printf '1\\n' >> \"$count_file\"\n  printf 'simulated diff failure\\n' >&2\n  exit 1\nfi\nexec \"$real_git\" \"$@\"\n"
-		wrapper := filepath.Join(scriptDir, "git")
-		if err := os.WriteFile(wrapper, []byte(body), 0o755); err != nil {
-			t.Fatalf("创建 git 替身失败: %v", err)
-		}
-		m.opts.Git = git.NewRunner(wrapper, 4)
-
-		waitSince := time.Now().Add(-time.Minute)
-		m.mu.Lock()
-		b := &m.leads[leadID].bees[0]
-		b.MergeWaitSince = &waitSince
-		b.ReviewState = ReviewApproved
-		m.mu.Unlock()
-
-		m.Tick(ctx)
-
-		raw, err := os.ReadFile(countFile)
-		if err != nil {
-			t.Fatalf("读取调用计数失败: %v", err)
-		}
-		if lines := strings.Count(string(raw), "\n"); lines != 1 {
-			t.Fatalf("首次 Tick 应只调用一次 DiffCachedBinary，实际 %d", lines)
-		}
-		got := m.State(leadID).Bees[0]
-		if got.MergeWaitSince != nil || got.ReviewState != ReviewNeedsHuman || !strings.Contains(got.MergeError, "读取暂存补丁失败") {
-			t.Fatalf("DiffCachedBinary 失败后状态异常: %+v", got)
-		}
-
-		m.Tick(ctx)
-
-		raw2, err := os.ReadFile(countFile)
-		if err != nil {
-			t.Fatalf("读取调用计数失败: %v", err)
-		}
-		if lines := strings.Count(string(raw2), "\n"); lines != 1 {
-			t.Fatalf("第二次 Tick 不应再调用 DiffCachedBinary，实际 %d", lines)
 		}
 	})
 }

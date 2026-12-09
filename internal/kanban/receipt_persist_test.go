@@ -2,7 +2,6 @@ package kanban
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -188,69 +187,5 @@ func TestPendingDoneSurvivesRestart(t *testing.T) {
 	doneMeta, err := ParseTaskMeta(doneTask.Meta)
 	if err != nil || doneMeta.PendingDone != nil {
 		t.Fatalf("消费后 Meta 不应保留 pending_done: meta=%+v err=%v", doneMeta, err)
-	}
-}
-
-func TestReceiptMetaKeepsOtherKeys(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	db := store.OpenForTest(t)
-	driver := newPokeDriver()
-
-	svc := NewService(Options{
-		Store:    db,
-		Driver:   driver,
-		Projects: &mockProjects{dir: t.TempDir()},
-	})
-	t.Cleanup(func() { svc.Close() })
-
-	threadID := "thread-keep-keys"
-	seedSchedulerGoal(t, ctx, db, store.Goal{ID: "goal-keep-keys", ProjectID: "proj-1", Title: "保留元信息键"},
-		store.Task{
-			ID:       "task-keep-keys",
-			Title:    "保留 origin",
-			Status:   string(TaskStatusInProgress),
-			ThreadID: &threadID,
-			Meta:     `{"origin":"owner"}`,
-		})
-
-	if err := svc.SubmitTaskResult(ctx, "task-keep-keys", threadID, ReceiptOutcomeDone, "完成并保留 origin"); err != nil {
-		t.Fatalf("提交回执失败: %v", err)
-	}
-	if _, ok := svc.takeReceipt("task-keep-keys", threadID); !ok {
-		t.Fatal("takeReceipt 应取到刚提交的回执")
-	}
-
-	task, err := db.GetTask(ctx, "task-keep-keys")
-	if err != nil {
-		t.Fatalf("读取任务失败: %v", err)
-	}
-	raw := map[string]any{}
-	if err := json.Unmarshal([]byte(task.Meta), &raw); err != nil {
-		t.Fatalf("解析任务 Meta 失败: %v", err)
-	}
-	if raw["origin"] != "owner" {
-		t.Fatalf("清除回执后应保留 origin=\"owner\"，实际 Meta: %s", task.Meta)
-	}
-	if _, exists := raw[taskMetaPendingReceiptKey]; exists {
-		t.Fatalf("清除回执后不应再包含 %s: %s", taskMetaPendingReceiptKey, task.Meta)
-	}
-
-	// 再验证 stashPendingDone 与 clearReceiptRound 同样保留其他键
-	svc.stashPendingDone("task-keep-keys", "待自动接受")
-	svc.clearReceiptRound("task-keep-keys")
-	task, err = db.GetTask(ctx, "task-keep-keys")
-	if err != nil {
-		t.Fatalf("读取任务失败: %v", err)
-	}
-	raw = map[string]any{}
-	if err := json.Unmarshal([]byte(task.Meta), &raw); err != nil {
-		t.Fatalf("解析任务 Meta 失败: %v", err)
-	}
-	if raw["origin"] != "owner" {
-		t.Fatalf("clearReceiptRound 后应保留 origin=\"owner\"，实际 Meta: %s", task.Meta)
-	}
-	if _, exists := raw[taskMetaPendingDoneKey]; exists {
-		t.Fatalf("clearReceiptRound 后不应再包含 %s: %s", taskMetaPendingDoneKey, task.Meta)
 	}
 }

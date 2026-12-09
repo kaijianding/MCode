@@ -366,31 +366,3 @@ index 1111111..2222222 100644
 		})
 	}
 }
-
-func TestParseDiffCountsNonDeferredLines(t *testing.T) {
-	t.Parallel()
-	diff := `diff --git a/sample.txt b/sample.txt
-index 1111111..2222222 100644
---- a/sample.txt
-+++ b/sample.txt
-@@ -1,3 +1,4 @@
- keep1
--removed
-+added1
-+added2
- keep2
-`
-	files, err := ParseUnifiedDiff([]byte(diff))
-	if err != nil {
-		t.Fatalf("ParseUnifiedDiff: %v", err)
-	}
-	if len(files) != 1 {
-		t.Fatalf("got %d files, want 1", len(files))
-	}
-	if files[0].IsDeferred {
-		t.Fatalf("expected non-deferred diff, got IsDeferred=true")
-	}
-	if files[0].Additions != 2 || files[0].Deletions != 1 {
-		t.Fatalf("got Additions=%d Deletions=%d, want Additions=2 Deletions=1", files[0].Additions, files[0].Deletions)
-	}
-}

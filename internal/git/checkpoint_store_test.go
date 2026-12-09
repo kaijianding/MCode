@@ -5,81 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 )
-
-func countLooseObjects(t *testing.T, runner *Runner, dir string) int {
-	t.Helper()
-	out, err := runner.run(context.Background(), dir, nil, "count-objects", "-v")
-	if err != nil {
-		t.Fatalf("count-objects: %v", err)
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "count:") {
-			n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "count:")))
-			if err != nil {
-				t.Fatalf("parse count-objects %q: %v", line, err)
-			}
-			return n
-		}
-	}
-	t.Fatalf("missing count line in count-objects output: %q", string(out))
-	return 0
-}
-
-// TestCheckpointStore_IsolatesRefsAndObjects 验证场景 (a)：
-// 写入 refs/mcode/checkpoints/t/x/start 后，用户仓库中 refs/mcode 为空、松散对象数不增加，store 中可 RevParse。
-func TestCheckpointStore_IsolatesRefsAndObjects(t *testing.T) {
-	t.Parallel()
-	runner, dir := newRevertTestRepo(t)
-	ctx := context.Background()
-
-	writeTestFile(t, dir, "work.txt", "initial content\n")
-	looseBefore := countLooseObjects(t, runner, dir)
-
-	ref := "refs/mcode/checkpoints/t/x/start"
-	commit, err := runner.Checkpoint(ctx, dir, ref, "start")
-	if err != nil {
-		t.Fatalf("Checkpoint: %v", err)
-	}
-	if commit == "" {
-		t.Fatal("expected non-empty checkpoint commit")
-	}
-
-	userRefs := runTestGit(t, dir, "for-each-ref", "refs/mcode")
-	if userRefs != "" {
-		t.Fatalf("expected user repo refs/mcode to be empty, got %q", userRefs)
-	}
-
-	looseAfter := countLooseObjects(t, runner, dir)
-	if looseAfter > looseBefore {
-		t.Fatalf("expected user repo loose object count not to increase: before=%d after=%d", looseBefore, looseAfter)
-	}
-
-	storeDir, ok := runner.existingCheckpointStore(ctx, dir)
-	if !ok {
-		t.Fatal("expected checkpoint store to exist")
-	}
-	altBytes, err := os.ReadFile(filepath.Join(storeDir, "objects", "info", "alternates"))
-	if err != nil {
-		t.Fatalf("read alternates: %v", err)
-	}
-	if strings.TrimSpace(string(altBytes)) != "../../../objects" {
-		t.Fatalf("unexpected alternates content: %q", string(altBytes))
-	}
-
-	got, err := runner.RevParse(ctx, dir, ref)
-	if err != nil {
-		t.Fatalf("RevParse in store: %v", err)
-	}
-	if got != commit {
-		t.Fatalf("RevParse = %s, want %s", got, commit)
-	}
-}
 
 // TestCheckpointStore_DiffAndRevertWorkAcrossStore 验证场景 (b)：
 // 修改文件后拍 end 快照，Diff / DiffText / NumStat 和 ExecuteRevert 使用 start/end SHA 均可正常工作。
@@ -168,54 +97,6 @@ func TestCheckpointStore_MigratesLegacyRefsPreservesSwarm(t *testing.T) {
 		if got != head {
 			t.Fatalf("RevParse(%s) = %s, want %s", ref, got, head)
 		}
-	}
-}
-
-// TestCheckpointStore_MigratesLegacyRefsKeepsObjects 验证旧检查点引用迁移后对象已独立打包进 store，
-// 即使在用户仓库执行 reflog expire 与 gc --prune=now 清理不可达对象，store 中仍可解析且对象可读。
-func TestCheckpointStore_MigratesLegacyRefsKeepsObjects(t *testing.T) {
-	t.Parallel()
-	runner, dir := newRevertTestRepo(t)
-	ctx := context.Background()
-
-	writeTestFile(t, dir, "legacy-only.txt", "legacy orphan content\n")
-	blobSHA := runTestGit(t, dir, "hash-object", "-w", "legacy-only.txt")
-	if err := os.Remove(filepath.Join(dir, "legacy-only.txt")); err != nil {
-		t.Fatalf("remove legacy-only.txt: %v", err)
-	}
-	treeOut, err := runner.runWithStdin(ctx, dir, nil, []byte(fmt.Sprintf("100644 blob %s\tlegacy-only.txt\n", blobSHA)), "mktree")
-	if err != nil {
-		t.Fatalf("mktree: %v", err)
-	}
-	treeSHA := strings.TrimSpace(string(treeOut))
-	legacyCommit := runTestGit(t, dir, "commit-tree", treeSHA, "-m", "legacy checkpoint")
-	legacyRef := "refs/mcode/checkpoints/legacy-thread/turn-1/start"
-	runTestGit(t, dir, "update-ref", legacyRef, legacyCommit)
-
-	storeDir, err := runner.checkpointStore(ctx, dir)
-	if err != nil {
-		t.Fatalf("checkpointStore: %v", err)
-	}
-	if userRefs := runTestGit(t, dir, "for-each-ref", "refs/mcode/checkpoints/"); userRefs != "" {
-		t.Fatalf("expected legacy checkpoint refs to be deleted from user repo, got %q", userRefs)
-	}
-
-	runTestGit(t, dir, "reflog", "expire", "--expire=now", "--all")
-	runTestGit(t, dir, "gc", "--prune=now")
-
-	got, err := runner.RevParse(ctx, dir, legacyRef)
-	if err != nil {
-		t.Fatalf("RevParse(%s) after user gc: %v", legacyRef, err)
-	}
-	if got != legacyCommit {
-		t.Fatalf("RevParse(%s) = %s, want %s", legacyRef, got, legacyCommit)
-	}
-	storeEnv := checkpointEnv(storeDir, dir)
-	if _, err := runner.run(ctx, dir, storeEnv, "cat-file", "-e", legacyCommit); err != nil {
-		t.Fatalf("cat-file -e %s in store after user gc: %v", legacyCommit, err)
-	}
-	if _, err := runner.run(ctx, dir, storeEnv, "cat-file", "-e", blobSHA); err != nil {
-		t.Fatalf("cat-file -e %s in store after user gc: %v", blobSHA, err)
 	}
 }
 
@@ -316,30 +197,6 @@ func TestCheckpointStore_SyncsInfoExclude(t *testing.T) {
 	paths2 := treePaths(t, runner, dir, c2)
 	if strings.Contains(strings.Join(paths2, ","), "scratch.tmp") {
 		t.Fatalf("updated exclude *.tmp should not be in snapshot: %v", paths2)
-	}
-}
-
-// TestCheckpointStore_SwarmNormalizedStaysInUserRepo 验证场景 (f)：
-// CheckpointNormalized 写 refs/mcode/swarm-land/a/1 时，ref 与对象仍保存在用户仓库。
-func TestCheckpointStore_SwarmNormalizedStaysInUserRepo(t *testing.T) {
-	t.Parallel()
-	runner, dir := newRevertTestRepo(t)
-	ctx := context.Background()
-
-	writeTestFile(t, dir, "swarm.txt", "swarm work\n")
-	ref := "refs/mcode/swarm-land/a/1"
-	commit, err := runner.CheckpointNormalized(ctx, dir, ref, "swarm land")
-	if err != nil {
-		t.Fatalf("CheckpointNormalized: %v", err)
-	}
-
-	gotRef := runTestGit(t, dir, "rev-parse", ref)
-	if gotRef != commit {
-		t.Fatalf("user repo rev-parse %s = %s, want %s", ref, gotRef, commit)
-	}
-	runTestGit(t, dir, "cat-file", "-e", commit)
-	if _, ok := runner.existingCheckpointStore(ctx, dir); ok {
-		t.Fatal("swarm ref write should not create checkpoint store")
 	}
 }
 

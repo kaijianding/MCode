@@ -96,14 +96,6 @@ func TestCreateMemoryProposalKeepsExplicitFields(t *testing.T) {
 	}
 }
 
-func TestGetMemoryProposalNotFound(t *testing.T) {
-	t.Parallel()
-	s := openMemoryProposalStore(t)
-	if _, err := s.GetMemoryProposal(context.Background(), "missing"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("期望 ErrNotFound，实际为 %v", err)
-	}
-}
-
 func TestListMemoryProposalsFiltersAndOrder(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

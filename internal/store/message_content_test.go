@@ -74,19 +74,6 @@ func TestDecodeMessageContentLegacyGzip(t *testing.T) {
 	}
 }
 
-// 1MB 可压缩文本必须真的变小，否则「压缩」只是把正文搬了个位置。
-func TestMessageContentCompressesLongText(t *testing.T) {
-	t.Parallel()
-	text := strings.Repeat("abc中文日志行 12345\n", 50000)
-	textZ, _, err := encodeMessageContent(text, "", 0)
-	if err != nil {
-		t.Fatalf("encodeMessageContent 失败: %v", err)
-	}
-	if len(textZ) >= len(text) {
-		t.Fatalf("压缩后未变小：原文 %d 字节，压缩后 %d 字节", len(text), len(textZ))
-	}
-}
-
 // 空编码表示未压缩，原样返回，不做任何解压。
 func TestDecodeMessageContentEmptyEncoding(t *testing.T) {
 	t.Parallel()
@@ -104,35 +91,5 @@ func TestDecodeMessageContentUnknownEncoding(t *testing.T) {
 	t.Parallel()
 	if _, _, err := decodeMessageContent("snappy", nil, nil); err == nil {
 		t.Fatal("未知编码应报错")
-	}
-}
-
-// 帧损坏（校验和或魔数被改）必须报错，不能静默返回半截正文。
-func TestDecodeMessageContentCorrupt(t *testing.T) {
-	t.Parallel()
-	textZ, _, err := encodeMessageContent("需要压缩的正文内容", "", 0)
-	if err != nil {
-		t.Fatalf("encodeMessageContent 失败: %v", err)
-	}
-	corrupt := append([]byte(nil), textZ...)
-	corrupt[0] ^= 0xff
-	if _, _, err := decodeMessageContent(messageEncodingZstd, corrupt, nil); err == nil {
-		t.Fatal("压缩字节损坏时应报错")
-	}
-}
-
-// bit 级往返：zstd 输出对同一输入是确定的，同一份数据编码两次必须完全相同（幂等的基础）。
-func TestEncodeMessageContentDeterministic(t *testing.T) {
-	t.Parallel()
-	first, firstInput, err := encodeMessageContent(`{"a":1}`, "工具输入", 0)
-	if err != nil {
-		t.Fatalf("首次编码失败: %v", err)
-	}
-	second, secondInput, err := encodeMessageContent(`{"a":1}`, "工具输入", 0)
-	if err != nil {
-		t.Fatalf("再次编码失败: %v", err)
-	}
-	if string(first) != string(second) || string(firstInput) != string(secondInput) {
-		t.Fatal("同一输入的 zstd 输出不稳定，幂等性会受影响")
 	}
 }

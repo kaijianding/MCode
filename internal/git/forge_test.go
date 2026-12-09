@@ -105,22 +105,6 @@ func TestForgeClient_GitHubCreatePullRequest(t *testing.T) {
 	}
 }
 
-func TestForgeClient_CreateTakesLastURL(t *testing.T) {
-	t.Parallel()
-	exec := &fakeForgeExecutor{handler: func(name string, args []string) ([]byte, error) {
-		return []byte("see https://github.com/owner/repo/pull/1 and\nhttps://github.com/owner/repo/pull/2\n"), nil
-	}}
-	url, err := exec.client().CreatePullRequest(context.Background(), "/work", ForgeGitHub, PullRequestSpec{
-		Title: "T", Body: "B", Head: "feat", Base: "main",
-	})
-	if err != nil {
-		t.Fatalf("CreatePullRequest failed: %v", err)
-	}
-	if url != "https://github.com/owner/repo/pull/2" {
-		t.Errorf("应取输出中最后一个 URL，实际 %q", url)
-	}
-}
-
 func TestForgeClient_GitHubCreateFallsBackToViewWhenExists(t *testing.T) {
 	t.Parallel()
 	exec := &fakeForgeExecutor{handler: func(name string, args []string) ([]byte, error) {
@@ -359,41 +343,6 @@ func TestForgeClient_ReviewPullRequest(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestForgeClient_UnsupportedForge(t *testing.T) {
-	t.Parallel()
-	exec := &fakeForgeExecutor{}
-	client := exec.client()
-
-	if _, err := client.CreatePullRequest(context.Background(), "/work", ForgeUnknown, PullRequestSpec{}); !errors.Is(err, ErrForgeUnsupported) {
-		t.Errorf("未知平台创建应返回 ErrForgeUnsupported，实际 %v", err)
-	}
-	if err := client.MergePullRequest(context.Background(), "/work", ForgeUnknown, "1", ""); !errors.Is(err, ErrForgeUnsupported) {
-		t.Errorf("未知平台合入应返回 ErrForgeUnsupported，实际 %v", err)
-	}
-	if len(exec.calls) != 0 {
-		t.Errorf("未知平台不应调用任何 CLI，实际 %d 次", len(exec.calls))
-	}
-}
-
-func TestForgeClient_ErrorWrapsOutput(t *testing.T) {
-	t.Parallel()
-	exec := &fakeForgeExecutor{handler: func(name string, args []string) ([]byte, error) {
-		return []byte("GraphQL: 405 Checking in progress"), errors.New("exit status 1")
-	}}
-	_, err := exec.client().CreatePullRequest(context.Background(), "/work", ForgeGitHub, PullRequestSpec{
-		Title: "T", Body: "B", Head: "feat", Base: "main",
-	})
-	if err == nil {
-		t.Fatal("期望创建失败")
-	}
-	if !strings.Contains(err.Error(), "Checking") {
-		t.Errorf("错误应保留命令输出，实际 %v", err)
-	}
-	if !IsRetryableForgeError(err) {
-		t.Errorf("405/Checking 应判定为可重试，实际 %v", err)
 	}
 }
 

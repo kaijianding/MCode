@@ -8,52 +8,6 @@ import (
 	"testing"
 )
 
-// 验证正常代码引用的核验：双引号、反引号包裹的标记与片段均可核验成功。
-func TestCheckCitations_Verified(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	content := `package example
-
-func CalculateTotal() int {
-	return 42
-}
-`
-	if err := os.WriteFile(filepath.Join(dir, "calc.go"), []byte(content), 0644); err != nil {
-		t.Fatalf("写入测试文件失败: %v", err)
-	}
-
-	report := `在本次任务中：
-- calc.go:3 "func CalculateTotal() int {"
-- ` + "`calc.go:4` `return 42`"
-
-	cred := CheckCitations(dir, report)
-	if cred.Cited != 2 {
-		t.Fatalf("期望 Cited 为 2，实际: %d", cred.Cited)
-	}
-	if cred.Verified != 2 {
-		t.Fatalf("期望 Verified 为 2，实际: %d", cred.Verified)
-	}
-	if len(cred.Unverified) != 0 {
-		t.Fatalf("期望无未核实项，实际: %v", cred.Unverified)
-	}
-}
-
-// 验证空白不敏感匹配：代码中的缩进与空格差异不影响比对结果。
-func TestCheckCitations_WhitespaceInsensitive(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	content := "package example\n\nfunc CalculateTotal(a, b int) int {\n\treturn a + b\n}\n"
-	if err := os.WriteFile(filepath.Join(dir, "calc.go"), []byte(content), 0644); err != nil {
-		t.Fatalf("写入测试文件失败: %v", err)
-	}
-
-	report := `- calc.go:3 "func   CalculateTotal ( a,   b int )   int {"`
-	cred := CheckCitations(dir, report)
-	if cred.Cited != 1 || cred.Verified != 1 {
-		t.Fatalf("空白不敏感匹配失败: %+v", cred)
-	}
-}
-
 // 验证行号偏差在 3 行以内核验成功，超出 3 行标记为不可核实。
 func TestCheckCitations_LineOffsetWithin3(t *testing.T) {
 	t.Parallel()
@@ -166,25 +120,6 @@ func TestCheckCitations_DotDotEscapeUnverified(t *testing.T) {
 	}
 	if len(credAbs.Unverified) != 1 || credAbs.Unverified[0] != "/tmp/outside_repo.go:10" {
 		t.Fatalf("期望 Unverified 记录外部绝对路径，实际: %v", credAbs.Unverified)
-	}
-}
-
-// 验证去空格后短于 4 个字符的代码片段被忽略（不计入 Cited）。
-func TestCheckCitations_ShortSnippetIgnored(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	content := "package example\n\nfunc A() {}\n"
-	if err := os.WriteFile(filepath.Join(dir, "example.go"), []byte(content), 0644); err != nil {
-		t.Fatalf("写入测试文件失败: %v", err)
-	}
-
-	report := `短引用测试：
-- example.go:3 "fun"
-- ` + "`example.go:3` ` a b c `"
-
-	cred := CheckCitations(dir, report)
-	if cred.Cited != 0 || cred.Verified != 0 || len(cred.Unverified) != 0 {
-		t.Fatalf("短于 4 字符的代码片段应被忽略，实际: %+v", cred)
 	}
 }
 

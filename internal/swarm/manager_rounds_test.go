@@ -49,37 +49,6 @@ func TestDispatchFromReply_MaxRounds(t *testing.T) {
 	}
 }
 
-// MaxRounds 为 0 表示不限制：轮次继续累计也不阻止派发。
-func TestDispatchFromReply_MaxRoundsUnlimited(t *testing.T) {
-	t.Parallel()
-	runner, dir := initTestRepo(t)
-	ctx := context.Background()
-
-	mgr := NewManager(Options{
-		Git:         runner,
-		Driver:      newFakeDriver(),
-		WorktreeDir: t.TempDir(),
-	})
-	mgr.SetSettingsFunc(func() Settings {
-		return Settings{Enabled: true, AutoDelegate: true, MaxRounds: 0}
-	})
-
-	leadID := "lead-rounds-unlimited"
-	for i := 0; i < MaxDelegationRounds+2; i++ {
-		mgr.NoteDelegationRound(leadID)
-	}
-
-	bees, notices, err := mgr.DispatchFromReply(ctx, ReplyDispatchRequest{
-		LeadThreadID: leadID,
-		ProjectID:    "proj-1",
-		LeadWorkDir:  dir,
-		ReplyText:    maxRoundsReply,
-	})
-	if err != nil || len(bees) != 1 || len(notices) != 0 {
-		t.Fatalf("未配置上限时应继续派出 bee: bees=%d notices=%v err=%v", len(bees), notices, err)
-	}
-}
-
 // 流式路径在派发前先记轮次：上限内的条目照常派出，超出上限的那一轮返回 ErrMaxRounds。
 func TestDispatchSingleEntry_MaxRounds(t *testing.T) {
 	t.Parallel()

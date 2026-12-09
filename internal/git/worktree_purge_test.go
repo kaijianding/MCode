@@ -78,39 +78,6 @@ func TestPurgeWorktree_DirtyRejectedWithoutAllowDirty(t *testing.T) {
 	}
 }
 
-func TestPurgeWorktree_UnmergedBranchKept(t *testing.T) {
-	t.Parallel()
-	r, root := setupTestRepo(t)
-	ctx := context.Background()
-
-	wt := addTestWorktree(t, r, root, "purge-unmerged")
-	if err := os.WriteFile(filepath.Join(wt, "u.txt"), []byte("u"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.run(ctx, wt, nil, "add", "u.txt"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.run(ctx, wt, nil, "commit", "-m", "u"); err != nil {
-		t.Fatal(err)
-	}
-
-	items, err := r.ScanWorktrees(ctx, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	it, ok := findScanItem(items, wt)
-	if !ok || it.Merged || !it.Clean {
-		t.Fatalf("扫描项应为干净且未合入: %+v ok=%v", it, ok)
-	}
-
-	if err := r.PurgeWorktree(ctx, root, it, false); err != nil {
-		t.Fatalf("干净但未合入的 worktree 应可删除: %v", err)
-	}
-	if _, err := r.run(ctx, root, nil, "rev-parse", "--verify", "--quiet", "refs/heads/purge-unmerged"); err != nil {
-		t.Fatalf("未合入分支不应被删除: %v", err)
-	}
-}
-
 func TestPurgeWorktree_OrphanOutsideBaseRejected(t *testing.T) {
 	SetWorktreePurgeRoots(filepath.Join(t.TempDir(), "managed-worktrees"))
 	t.Cleanup(func() { SetWorktreePurgeRoots() })

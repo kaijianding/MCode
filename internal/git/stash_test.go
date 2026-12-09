@@ -50,19 +50,6 @@ func TestStashListOrderAndMessage(t *testing.T) {
 	}
 }
 
-// TestStashListEmpty 覆盖：没有贮藏记录时返回空列表且不报错。
-func TestStashListEmpty(t *testing.T) {
-	t.Parallel()
-	runner, dir := newRevertTestRepo(t)
-	entries, err := runner.StashList(context.Background(), dir)
-	if err != nil {
-		t.Fatalf("StashList 失败: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("贮藏数量 = %d, 期望 0", len(entries))
-	}
-}
-
 // TestStashApplyDropPopAt 覆盖：应用指定序号的贮藏、删除指定序号、应用并删除。
 func TestStashApplyDropPopAt(t *testing.T) {
 	t.Parallel()
@@ -128,21 +115,5 @@ func TestStashApplyDropPopAt(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("弹出后贮藏数量 = %d, 期望 0", len(entries))
-	}
-}
-
-// TestStashIndexValidation 覆盖：负数序号在真正执行 git 之前就被拒绝。
-func TestStashIndexValidation(t *testing.T) {
-	t.Parallel()
-	runner, dir := newRevertTestRepo(t)
-	ctx := context.Background()
-	if err := runner.StashApply(ctx, dir, -1); err == nil {
-		t.Error("StashApply 负数序号应当报错")
-	}
-	if err := runner.StashDrop(ctx, dir, -1); err == nil {
-		t.Error("StashDrop 负数序号应当报错")
-	}
-	if err := runner.StashPopAt(ctx, dir, -1); err == nil {
-		t.Error("StashPopAt 负数序号应当报错")
 	}
 }

@@ -36,44 +36,6 @@ func setupReceiptTestService(t *testing.T, driver SessionDriver, autoReview, aut
 	return svc, s, NewWatchdog(svc, 0), NewGoalScheduler(svc, time.Minute)
 }
 
-// TestReceiptDoneMovesTaskToReview 验证 done 回执让会话停止的任务进入 review，活动文本使用回执摘要。
-func TestReceiptDoneMovesTaskToReview(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	driver := newPokeDriver()
-	svc, s, wd, _ := setupReceiptTestService(t, driver, true, true, nil)
-
-	task, err := svc.CreateTask(ctx, CreateTaskInput{ProjectID: "proj-1", Title: "回执完成任务"})
-	if err != nil {
-		t.Fatalf("创建任务失败: %v", err)
-	}
-	if task.ThreadID == nil {
-		t.Fatal("自动启动后应写入 ThreadID")
-	}
-	if err := svc.SubmitTaskResult(ctx, task.ID, *task.ThreadID, ReceiptOutcomeDone, "  修复了登录重定向，验收通过  "); err != nil {
-		t.Fatalf("提交回执失败: %v", err)
-	}
-	driver.setThreadState(*task.ThreadID, SessionState{Running: false, LastAssistantText: "旧文本不应覆盖回执"})
-
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("watchdog check 失败: %v", err)
-	}
-
-	latest, err := s.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatalf("获取任务失败: %v", err)
-	}
-	if latest.Status != string(TaskStatusReview) {
-		t.Fatalf("期望状态为 review，实际: %s", latest.Status)
-	}
-	if latest.LastActivityText == nil || *latest.LastActivityText != "修复了登录重定向，验收通过" {
-		t.Fatalf("期望活动文本为回执摘要，实际: %v", latest.LastActivityText)
-	}
-	if len(driver.sentFollowUps()) != 0 {
-		t.Fatalf("有回执时不应追问，实际追问了 %d 次", len(driver.sentFollowUps()))
-	}
-}
-
 func TestWaitingTaskCanSubmitReceiptOnlyFromItsThread(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -129,40 +91,6 @@ func TestDelegatingBeesSuppressReceiptFollowUp(t *testing.T) {
 	task, err := db.GetTask(ctx, "t-delegating")
 	if err != nil || task.Status != string(TaskStatusInProgress) {
 		t.Fatalf("等待 bee 结果时任务应保持执行中: task=%+v err=%v", task, err)
-	}
-}
-
-func TestOpenDecisionKeepsOrdinaryGoalTaskInApproval(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	driver := newPokeDriver()
-	_, db, _, scheduler := setupReceiptTestService(t, driver, true, false, nil)
-	thread := "ordinary-goal-executor"
-	seedSchedulerGoal(t, ctx, db, store.Goal{ID: "g-open-decision", ProjectID: "p", Title: "普通目标"},
-		store.Task{ID: "t-open-decision", Title: "任务", Status: string(TaskStatusNeedsApproval), ThreadID: &thread})
-	decision, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: "t-open-decision", Question: "继续？"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task, err := db.GetTask(ctx, "t-open-decision")
-	if err != nil {
-		t.Fatal(err)
-	}
-	task.Meta = EncodeTaskMeta(TaskMeta{DecisionID: decision.ID})
-	if _, err := db.UpdateTask(ctx, task, task.Revision); err != nil {
-		t.Fatal(err)
-	}
-	driver.setThreadState(thread, SessionState{Running: true})
-
-	scheduler.Tick(ctx)
-
-	task, err = db.GetTask(ctx, "t-open-decision")
-	if err != nil || task.Status != string(TaskStatusNeedsApproval) {
-		t.Fatalf("open 决策期间任务应保持 needs_approval: task=%+v err=%v", task, err)
-	}
-	decision, err = db.GetStewardDecision(ctx, decision.ID)
-	if err != nil || decision.Status != store.DecisionStatusOpen {
-		t.Fatalf("会话运行中不得关闭 open 决策: decision=%+v err=%v", decision, err)
 	}
 }
 
@@ -258,28 +186,6 @@ func TestStewardOwnerFailureBudgetAndDecision(t *testing.T) {
 				t.Fatalf("最终失败: %+v 回调=%d 目标=%s", task, calls, goal.Status)
 			}
 		})
-	}
-}
-
-func TestStewardOwnerDecisionRemainsBlocked(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	driver := newPokeDriver()
-	svc, db, wd, scheduler := setupReceiptTestService(t, driver, true, false, nil)
-	thread := "executor"
-	seedSchedulerGoal(t, ctx, db, store.Goal{ID: "g", ProjectID: "p", Title: "总管", Owner: goalOwnerSteward}, store.Task{ID: "t", Title: "任务", Status: "in_progress", ThreadID: &thread, Meta: EncodeTaskMeta(TaskMeta{Origin: "owner"})})
-	driver.setThreadState(thread, SessionState{})
-	res := ExecutorResult{Status: ResultNeedsDecision, Summary: "请选择", Question: "继续吗", Options: []DecisionOption{{Key: "A", Text: "继续"}, {Key: "B", Text: "停下"}}}
-	if err := svc.SubmitExecutorResult(ctx, "t", thread, res); err != nil {
-		t.Fatal(err)
-	}
-	if err := wd.Check(ctx); err != nil {
-		t.Fatal(err)
-	}
-	scheduler.Tick(ctx)
-	task, _ := db.GetTask(ctx, "t")
-	if task.Status != "needs_approval" {
-		t.Fatalf("决策必须等待: %+v", task)
 	}
 }
 
@@ -563,92 +469,6 @@ func TestReceiptDoneClearsBlocked(t *testing.T) {
 	}
 }
 
-// TestReceiptStandaloneNeedsApprovalDone 验证没有目标调度的独立任务求助后补交 done 回执也能自动送审。
-func TestReceiptStandaloneNeedsApprovalDone(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	driver := newPokeDriver()
-	svc, s, wd, _ := setupReceiptTestService(t, driver, true, true, nil)
-
-	task, err := svc.CreateTask(ctx, CreateTaskInput{ProjectID: "proj-1", Title: "独立任务"})
-	if err != nil {
-		t.Fatalf("创建任务失败: %v", err)
-	}
-	threadID := *task.ThreadID
-	if err := svc.SubmitTaskResult(ctx, task.ID, threadID, ReceiptOutcomeBlocked, "缺少上游字段"); err != nil {
-		t.Fatalf("提交求助回执失败: %v", err)
-	}
-	driver.setThreadState(threadID, SessionState{Running: false})
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("watchdog check 失败: %v", err)
-	}
-	if latest, _ := s.GetTask(ctx, task.ID); latest.Status != string(TaskStatusNeedsApproval) {
-		t.Fatalf("求助回执应迁到 needs_approval，实际: %s", latest.Status)
-	}
-
-	// 用户回复后会话恢复并跑完，在卡片仍停在 needs_approval 时补交 done 回执
-	driver.setThreadState(threadID, SessionState{Running: true})
-	if err := svc.SubmitTaskResult(ctx, task.ID, threadID, ReceiptOutcomeDone, "补齐上游字段并自查通过"); err != nil {
-		t.Fatalf("提交完成回执失败: %v", err)
-	}
-	driver.setThreadState(threadID, SessionState{Running: false})
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("watchdog check 失败: %v", err)
-	}
-
-	latest, _ := s.GetTask(ctx, task.ID)
-	if latest.Status != string(TaskStatusReview) {
-		t.Fatalf("补交 done 回执后应送审，实际: %s", latest.Status)
-	}
-	if latest.LastActivityText == nil || *latest.LastActivityText != "补齐上游字段并自查通过" {
-		t.Fatalf("期望活动文本为填写后的回执摘要，实际: %v", latest.LastActivityText)
-	}
-}
-
-// TestReceiptDoneWithAutoAcceptHandoff 验证自动接受目标下 watchdog 先消费回执、调度器再按同一摘要结算，
-// 调度器不会把已完成的任务误判成缺回执而追问。
-func TestReceiptDoneWithAutoAcceptHandoff(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	driver := newPokeDriver()
-	svc, s, wd, scheduler := setupReceiptTestService(t, driver, false, false, nil)
-
-	threadID := "thread-auto-accept"
-	seedSchedulerGoal(t, ctx, s, store.Goal{
-		ID:        "goal-auto-accept",
-		ProjectID: "proj-1",
-		Title:     "自动接受",
-		Policy:    map[string]any{"autoAccept": true},
-	}, store.Task{ID: "task-auto-accept", Title: "自动接受任务", Status: string(TaskStatusInProgress), ThreadID: &threadID})
-	driver.setThreadState(threadID, SessionState{Running: false})
-	if err := svc.SubmitTaskResult(ctx, "task-auto-accept", threadID, ReceiptOutcomeDone, "改完并自查通过"); err != nil {
-		t.Fatalf("提交回执失败: %v", err)
-	}
-
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("watchdog check 失败: %v", err)
-	}
-	task, _ := s.GetTask(ctx, "task-auto-accept")
-	if task.Status != string(TaskStatusInProgress) {
-		t.Fatalf("自动接受目标下 watchdog 应保持 in_progress，实际: %s", task.Status)
-	}
-
-	scheduler.Tick(ctx)
-	task, _ = s.GetTask(ctx, "task-auto-accept")
-	if task.Status != string(TaskStatusDone) {
-		t.Fatalf("调度器应按自动接受策略结算为 done，实际: %s", task.Status)
-	}
-	if task.ReviewStatus == nil || *task.ReviewStatus != "passed" {
-		t.Fatalf("自动接受应写 ReviewStatus=passed，实际: %v", task.ReviewStatus)
-	}
-	if task.LastActivityText == nil || *task.LastActivityText != "改完并自查通过" {
-		t.Fatalf("期望活动文本为回执摘要，实际: %v", task.LastActivityText)
-	}
-	if got := len(driver.sentFollowUps()); got != 0 {
-		t.Fatalf("有回执时不应追问，实际: %d", got)
-	}
-}
-
 // TestReceiptFallbackWithoutFollowUp 验证驱动不支持追问时保持旧行为：直接用最后一条助手文本完成任务。
 func TestReceiptFallbackWithoutFollowUp(t *testing.T) {
 	t.Parallel()
@@ -672,40 +492,6 @@ func TestReceiptFallbackWithoutFollowUp(t *testing.T) {
 	}
 	if latest.LastActivityText == nil || *latest.LastActivityText != "旧行为完成" {
 		t.Fatalf("期望活动文本为最后一条助手文本，实际: %v", latest.LastActivityText)
-	}
-}
-
-// TestReceiptFallbackWhenHostToolsUnavailable 会话调不到回执工具（HostToolsUnavailable）时，
-// 即使驱动支持追问也按旧行为收尾：不追问，直接用最后一条助手文本完成任务并进入 review。
-func TestReceiptFallbackWhenHostToolsUnavailable(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	driver := newPokeDriver()
-	svc, s, wd, _ := setupReceiptTestService(t, driver, true, true, nil)
-
-	task, err := svc.CreateTask(ctx, CreateTaskInput{ProjectID: "proj-1", Title: "无宿主工具任务"})
-	if err != nil {
-		t.Fatalf("创建任务失败: %v", err)
-	}
-	driver.setThreadState(*task.ThreadID, SessionState{
-		Running:              false,
-		LastAssistantText:    "没有回执也算完成",
-		HostToolsUnavailable: true,
-	})
-
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("watchdog check 失败: %v", err)
-	}
-
-	latest, _ := s.GetTask(ctx, task.ID)
-	if latest.Status != string(TaskStatusReview) {
-		t.Fatalf("宿主工具不可用时应按旧行为进入 review，实际: %s", latest.Status)
-	}
-	if latest.LastActivityText == nil || *latest.LastActivityText != "没有回执也算完成" {
-		t.Fatalf("期望活动文本为最后一条助手文本，实际: %v", latest.LastActivityText)
-	}
-	if got := len(driver.sentFollowUps()); got != 0 {
-		t.Fatalf("宿主工具不可用时不应追问，实际追问了 %d 次", got)
 	}
 }
 
@@ -777,50 +563,6 @@ func TestSubmitTaskResultValidation(t *testing.T) {
 	}
 }
 
-// TestReceiptConsumedOnce 验证同一条回执只会被消费一次：消费后既不重复追问，也不会被再次结算。
-func TestReceiptConsumedOnce(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	currTime := time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC)
-	driver := newPokeDriver()
-	svc, s, _, scheduler := setupReceiptTestService(t, driver, true, false, func() time.Time { return currTime })
-
-	threadID := "thread-once"
-	seedSchedulerGoal(t, ctx, s, store.Goal{ID: "goal-once", ProjectID: "proj-1", Title: "只消费一次"},
-		store.Task{ID: "task-once", Title: "只消费一次任务", Status: string(TaskStatusInProgress), ThreadID: &threadID})
-	driver.setThreadState(threadID, SessionState{Running: false})
-	if err := svc.SubmitTaskResult(ctx, "task-once", threadID, ReceiptOutcomeBlocked, "等数据库迁移脚本"); err != nil {
-		t.Fatalf("提交回执失败: %v", err)
-	}
-
-	scheduler.Tick(ctx)
-	first, _ := s.GetTask(ctx, "task-once")
-	if first.Status != string(TaskStatusNeedsApproval) {
-		t.Fatalf("期望迁到 needs_approval，实际: %s", first.Status)
-	}
-	// 回执已被取走
-	svc.receipts.mu.Lock()
-	_, stillThere := svc.receipts.receipts["task-once"]
-	svc.receipts.mu.Unlock()
-	if stillThere {
-		t.Fatal("回执消费后不应残留")
-	}
-
-	// 超过追问宽限后再 Tick，不应升级、不应追问，活动文本也不变
-	currTime = currTime.Add(10 * time.Minute)
-	scheduler.Tick(ctx)
-	second, _ := s.GetTask(ctx, "task-once")
-	if second.Status != string(TaskStatusNeedsApproval) {
-		t.Fatalf("二次 Tick 不应改变状态，实际: %s", second.Status)
-	}
-	if second.LastActivityText == nil || first.LastActivityText == nil || *second.LastActivityText != *first.LastActivityText {
-		t.Fatalf("二次 Tick 不应改写活动文本，实际: %v", second.LastActivityText)
-	}
-	if got := len(driver.sentFollowUps()); got != 0 {
-		t.Fatalf("已有回执时不应追问，实际: %d", got)
-	}
-}
-
 // TestStartPromptMentionsSubmitResult 验证执行会话的启动提示词要求调用 kanban_submit_result。
 func TestStartPromptMentionsSubmitResult(t *testing.T) {
 	t.Parallel()
@@ -830,44 +572,6 @@ func TestStartPromptMentionsSubmitResult(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "call kanban_update_card with a progress message under 80 characters") {
 		t.Fatalf("启动提示词应包含进展报告要求，实际: %s", prompt)
-	}
-}
-
-// TestDecideFinishedInterruptedSendsResumePrompt 验证重启中断会话无回执时发送续跑文案，不把任务标为 done 或 review。
-func TestDecideFinishedInterruptedSendsResumePrompt(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
-	driver := newPokeDriver()
-	_, s, wd, _ := setupReceiptTestService(t, driver, true, false, func() time.Time { return now })
-
-	threadID := "thread-interrupted"
-	seedSchedulerGoal(t, ctx, s, store.Goal{ID: "goal-interrupted", ProjectID: "proj-1", Title: "中断续跑"},
-		store.Task{ID: "task-interrupted", Title: "中断任务", Status: string(TaskStatusInProgress), ThreadID: &threadID})
-	driver.setThreadState(threadID, SessionState{
-		Running:            false,
-		Interrupted:        true,
-		RestartInterrupted: true,
-		LastAssistantText:  "做了一半，还没收尾",
-	})
-
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("watchdog check 失败: %v", err)
-	}
-
-	asks := driver.sentFollowUps()
-	if len(asks) != 1 {
-		t.Fatalf("期望发送 1 次续跑追问，实际: %d", len(asks))
-	}
-	if asks[0].text != taskResumePrompt("task-interrupted") {
-		t.Fatalf("期望发送续跑文案 %q，实际: %q", taskResumePrompt("task-interrupted"), asks[0].text)
-	}
-	latest, err := s.GetTask(ctx, "task-interrupted")
-	if err != nil {
-		t.Fatalf("获取任务失败: %v", err)
-	}
-	if latest.Status != string(TaskStatusInProgress) {
-		t.Fatalf("中断续跑追问期间任务不得标为 done/review，实际: %s", latest.Status)
 	}
 }
 

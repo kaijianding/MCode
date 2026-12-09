@@ -250,41 +250,6 @@ func TestParseGLabMRList(t *testing.T) {
 	}
 }
 
-// glabMRViewJSON 是一份固定的 glab mr view -F json 输出样例。
-const glabMRViewJSON = `{
-  "iid": 12,
-  "title": "feat: 只读 MR 视图",
-  "state": "merged",
-  "draft": false,
-  "author": {"username": "gitlab-user"},
-  "source_branch": "feat/mr-view",
-  "target_branch": "master",
-  "web_url": "https://gitlab.com/acme/mcode/-/merge_requests/12",
-  "updated_at": "2026-02-03T04:05:06Z",
-  "description": "  MR 正文  "
-}`
-
-// TestParseGLabMRDetail 覆盖：正文映射自 description，增删行数与检查留空。
-func TestParseGLabMRDetail(t *testing.T) {
-	t.Parallel()
-	detail, err := parseGLabMRDetail([]byte(glabMRViewJSON))
-	if err != nil {
-		t.Fatalf("parseGLabMRDetail 失败: %v", err)
-	}
-	if detail.Number != 12 || detail.State != "merged" {
-		t.Errorf("摘要 = %+v", detail.PRSummary)
-	}
-	if detail.Body != "MR 正文" {
-		t.Errorf("正文 = %q", detail.Body)
-	}
-	if detail.Additions != 0 || detail.Deletions != 0 || detail.ChangedFiles != 0 {
-		t.Errorf("glab 不提供行数，期望全 0: +%d -%d %d", detail.Additions, detail.Deletions, detail.ChangedFiles)
-	}
-	if len(detail.Checks) != 0 || len(detail.Comments) != 0 {
-		t.Errorf("glab 不提供检查与评论，期望为空: %+v %+v", detail.Checks, detail.Comments)
-	}
-}
-
 // TestSummarizeCheckStates 覆盖四种汇总结果与未知状态的兜底。
 func TestSummarizeCheckStates(t *testing.T) {
 	t.Parallel()

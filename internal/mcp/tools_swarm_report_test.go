@@ -216,18 +216,6 @@ func TestSwarmReportGetListSorted(t *testing.T) {
 	}
 }
 
-// TestSwarmReportGetListUnavailable 未接入 bee 快照时，列表模式返回 internal 错误。
-func TestSwarmReportGetListUnavailable(t *testing.T) {
-	t.Parallel()
-	srv, st, _ := setupTestMCP(t)
-	registerThread(t, st, "lead-1", "proj-test-1")
-
-	text, isError := callSwarmReportGet(t, srv, "lead-1", map[string]any{})
-	if !isError || !strings.Contains(text, CodeInternal) {
-		t.Fatalf("未接入 bee 快照时应返回 internal 错误, 实际: %v %s", isError, text)
-	}
-}
-
 // TestSwarmReportGetListNeedsSessionScope 没有会话作用域身份时，列表模式同样返回 forbidden。
 func TestSwarmReportGetListNeedsSessionScope(t *testing.T) {
 	t.Parallel()

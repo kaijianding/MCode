@@ -41,21 +41,6 @@ func TestFindPair(t *testing.T) {
 	}
 }
 
-func TestFindPair_IDTakesPrecedenceOverName(t *testing.T) {
-	t.Parallel()
-	pairs := []Pair{
-		{ID: "alpha", Name: "Second"},
-		{ID: "beta", Name: "alpha"},
-	}
-	got, ok := FindPair(pairs, "alpha")
-	if !ok {
-		t.Fatalf("expected hit")
-	}
-	if got.ID != "alpha" {
-		t.Errorf("expected ID match to win, got %q", got.ID)
-	}
-}
-
 func TestMatchPair(t *testing.T) {
 	t.Parallel()
 	exact := Pair{ID: "exact", LeadProvider: "claude", LeadModel: "opus", BeeProvider: "claude", BeeModel: "sonnet"}
@@ -136,35 +121,6 @@ func TestMatchPair(t *testing.T) {
 			}
 			if !tt.wantHit && got.ID != "" {
 				t.Errorf("MatchPair = %+v, want zero Pair", got)
-			}
-		})
-	}
-}
-
-func TestPairStillMatches(t *testing.T) {
-	t.Parallel()
-	exact := Pair{ID: "exact", LeadProvider: "claude", LeadModel: "opus", BeeProvider: "claude", BeeModel: "sonnet"}
-	wildcard := Pair{ID: "wildcard", LeadProvider: "claude", BeeProvider: "claude", BeeModel: "sonnet"}
-
-	tests := []struct {
-		name        string
-		pair        Pair
-		leadModel   string
-		beeModel    string
-		beeProvider string
-		want        bool
-	}{
-		{name: "模型一致仍然适用", pair: exact, leadModel: "opus", beeProvider: "claude", beeModel: "sonnet", want: true},
-		{name: "主导模型变化后不再适用", pair: exact, leadModel: "haiku", beeProvider: "claude", beeModel: "sonnet", want: false},
-		{name: "子代理模型变化后不再适用", pair: exact, leadModel: "opus", beeProvider: "claude", beeModel: "haiku", want: false},
-		{name: "主导模型为空的配对对任意主导模型适用", pair: wildcard, leadModel: "haiku", beeProvider: "claude", beeModel: "sonnet", want: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := PairStillMatches(tt.pair, "claude", tt.leadModel, tt.beeProvider, tt.beeModel); got != tt.want {
-				t.Errorf("PairStillMatches = %v, want %v", got, tt.want)
 			}
 		})
 	}

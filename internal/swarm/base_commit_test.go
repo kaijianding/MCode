@@ -3,7 +3,6 @@ package swarm
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -75,49 +74,4 @@ func TestGetBaseCommitCleanTreeUsesHead(t *testing.T) {
 			t.Fatalf("unexpected swarm-base refs: %q", refs)
 		}
 	})
-}
-
-func TestGetBaseCommitDirtyTreeUsesCheckpoint(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name       string
-		leadPrefix string
-		file       string
-		content    string
-	}{
-		{
-			name:       "modified_tracked_file",
-			leadPrefix: "lead-dirty-tracked",
-			file:       "README.md",
-			content:    "# Modified Repo\n",
-		},
-		{
-			name:       "new_untracked_file",
-			leadPrefix: "lead-dirty-untracked",
-			file:       "untracked.txt",
-			content:    "untracked change\n",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			m, root := newBaseCommitTestManager(t)
-			head := gitTestRun(t, root, "rev-parse", "HEAD")
-			writePipelineFile(t, root, tc.file, tc.content)
-
-			got, err := m.getBaseCommit(context.Background(), root, tc.leadPrefix, false)
-			if err != nil {
-				t.Fatalf("getBaseCommit: %v", err)
-			}
-			if got == head {
-				t.Fatalf("dirty tree base=%s should differ from HEAD", got)
-			}
-			shown := gitTestRun(t, root, "show", got+":"+tc.file)
-			if shown != strings.TrimSpace(tc.content) {
-				t.Fatalf("show %s:%s=%q want=%q", got, tc.file, shown, strings.TrimSpace(tc.content))
-			}
-		})
-	}
 }

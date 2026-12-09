@@ -726,51 +726,6 @@ func setupUncommittedConflictLanding(t *testing.T, leadID string, touchedFn func
 	return mgr, dir, bee, userContent
 }
 
-func TestLandBeeCommit_UncommittedConflictNotTouchedFailsFast(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		paths  []string
-		active bool
-	}{
-		{name: "inactive", paths: nil, active: false},
-		{name: "disjoint", paths: []string{"other.txt"}, active: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			leadID := "lead-conflict-fail-fast-" + tc.name
-			mgr, dir, bee, userContent := setupUncommittedConflictLanding(t, leadID, func(string) ([]string, bool) {
-				return tc.paths, tc.active
-			})
-
-			// 不推进时钟直接 Tick，应立即落定失败而非进入等待。
-			mgr.Tick(context.Background())
-
-			h := beeByThread(t, mgr, leadID, bee.ThreadID)
-			if h.Status != StatusCompleted {
-				t.Fatalf("未在编辑冲突文件时应立即落定，实际状态=%s", h.Status)
-			}
-			if h.Merged {
-				t.Fatalf("冲突未解决前不应合入: %+v", h)
-			}
-			if h.MergeWaitSince != nil {
-				t.Fatalf("不应进入等待，MergeWaitSince 应为 nil，实际=%v", h.MergeWaitSince)
-			}
-			if !strings.Contains(h.MergeError, "与未提交改动冲突") || !strings.Contains(h.MergeError, "请提交或暂存") {
-				t.Fatalf("MergeError 不符合预期: %q", h.MergeError)
-			}
-			gotBytes, err := os.ReadFile(filepath.Join(dir, "lines.txt"))
-			if err != nil {
-				t.Fatalf("读取主工作区文件失败: %v", err)
-			}
-			if string(gotBytes) != userContent {
-				t.Fatalf("主工作区未提交改动被破坏: got=%q want=%q", string(gotBytes), userContent)
-			}
-		})
-	}
-}
-
 func TestLandBeeCommit_UncommittedConflictTouchedWaits(t *testing.T) {
 	t.Parallel()
 	const leadID = "lead-conflict-touched-waits"

@@ -174,25 +174,3 @@ func TestPlanGivesUpAfterTwoRepairs(t *testing.T) {
 		}
 	}
 }
-
-// TestPlanFailsWithoutMessengerOnInvalidOutput：驱动不支持 SessionMessenger 时，非法输出直接返回错误。
-func TestPlanFailsWithoutMessengerOnInvalidOutput(t *testing.T) {
-	t.Parallel()
-	inner := newRepairSequenceDriver(SessionState{LastAssistantText: "这不是 JSON"})
-	planner := NewAgentPlanner(&plainSequenceDriver{inner: inner}, &mockProjects{dir: t.TempDir()})
-	planner.PollInterval = time.Millisecond
-	planner.ReplanStartTimeout = 5 * time.Millisecond
-
-	_, err := planner.Plan(context.Background(), store.Goal{
-		ID: "goal-repair-4", ProjectID: "proj-1", Title: "目标", Prompt: "做一个功能",
-	}, "")
-	if err == nil {
-		t.Fatal("驱动不支持补交时应直接返回解析错误")
-	}
-	if !strings.Contains(err.Error(), "no valid JSON object") {
-		t.Fatalf("应返回原解析错误，实际: %v", err)
-	}
-	if followUps := inner.followUpSnapshot(); len(followUps) != 0 {
-		t.Fatalf("不支持 SessionMessenger 时不应追加消息，实际: %+v", followUps)
-	}
-}

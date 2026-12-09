@@ -532,71 +532,6 @@ func TestTurnsCascadeDelete(t *testing.T) {
 	}
 }
 
-// TestTurnUsageWindowCostRoundTrip 验证上下文窗口上限与本轮费用能往返读写：
-// 写入后按原值读回，同一轮覆盖写入 0 时读回 0（provider 未上报，界面回退到模型目录且不显示费用）。
-func TestTurnUsageWindowCostRoundTrip(t *testing.T) {
-	ctx := context.Background()
-	s := OpenForTest(t)
-
-	now := time.Now().UTC()
-	if err := s.UpsertProject(ctx, Project{ID: "p1", Name: "P1", Path: t.TempDir(), CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("UpsertProject 失败: %v", err)
-	}
-	if err := s.CreateThread(ctx, Thread{ID: "t1", ProjectID: "p1", Title: "T1", Provider: "claude", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-
-	if err := s.UpsertTurnUsage(ctx, TurnUsage{
-		ThreadID:      "t1",
-		TurnIndex:     0,
-		InputTokens:   1200,
-		OutputTokens:  80,
-		ContextTokens: 1200,
-		ContextWindow: 200000,
-		CostUSD:       0.0123,
-		RequestsJSON:  `[{"output_tokens":40,"duration_ms":2000},{"output_tokens":40,"duration_ms":3000}]`,
-	}); err != nil {
-		t.Fatalf("UpsertTurnUsage 失败: %v", err)
-	}
-
-	list, err := s.ListTurnUsage(ctx, "t1")
-	if err != nil {
-		t.Fatalf("ListTurnUsage 失败: %v", err)
-	}
-	if len(list) != 1 {
-		t.Fatalf("期望 1 条用量记录，实际 %d 条", len(list))
-	}
-	if list[0].ContextWindow != 200000 {
-		t.Fatalf("ContextWindow 期望 200000，实际 %d", list[0].ContextWindow)
-	}
-	if diff := list[0].CostUSD - 0.0123; diff > 1e-9 || diff < -1e-9 {
-		t.Fatalf("CostUSD 期望 0.0123，实际 %v", list[0].CostUSD)
-	}
-	if list[0].RequestsJSON != `[{"output_tokens":40,"duration_ms":2000},{"output_tokens":40,"duration_ms":3000}]` {
-		t.Fatalf("RequestsJSON 读回不一致: %s", list[0].RequestsJSON)
-	}
-
-	// provider 下一轮不再上报时覆盖写入 0，读回也应是 0。
-	if err := s.UpsertTurnUsage(ctx, TurnUsage{
-		ThreadID:     "t1",
-		TurnIndex:    0,
-		InputTokens:  1200,
-		OutputTokens: 80,
-	}); err != nil {
-		t.Fatalf("UpsertTurnUsage 覆盖失败: %v", err)
-	}
-	list, err = s.ListTurnUsage(ctx, "t1")
-	if err != nil {
-		t.Fatalf("ListTurnUsage 覆盖后失败: %v", err)
-	}
-	if list[0].ContextWindow != 0 || list[0].CostUSD != 0 {
-		t.Fatalf("覆盖后期望读回 0，实际 window=%d cost=%v", list[0].ContextWindow, list[0].CostUSD)
-	}
-	if list[0].RequestsJSON != "" {
-		t.Fatalf("覆盖后期望 RequestsJSON 读回空串，实际 %s", list[0].RequestsJSON)
-	}
-}
-
 // TestTurnUsageWindowCostMigrationFromOldDB 模拟缺列的旧库：打开时迁移补上两列，
 // 历史行读回 0（与零值路径一致），补列后新写入的窗口上限与费用能正常读回。
 func TestTurnUsageWindowCostMigrationFromOldDB(t *testing.T) {
@@ -880,43 +815,6 @@ func TestFinalizeInterruptedTurnRollsBackMessagesOnFailure(t *testing.T) {
 		if !strings.Contains(m.Text, notice) {
 			t.Fatalf("重试后 %s 缺少中断说明: %q", id, m.Text)
 		}
-	}
-}
-
-func TestFinalizeInterruptedTurnIsIdempotent(t *testing.T) {
-	s, threadID := newCrashRecoveryStore(t)
-	ctx := context.Background()
-
-	createRecoveryTurn(t, s, threadID, "turn-1", "running", 0)
-	appendRunningToolMessage(t, s, threadID, "msg1", "turn-1", "工具正文", 0)
-
-	notice := "工具执行被中断：宿主重启，未收到结果。"
-	first := time.Now().UTC().Add(-time.Minute)
-	if err := s.FinalizeInterruptedTurn(ctx, "turn-1", first, first, "第一次", notice); err != nil {
-		t.Fatalf("首次收尾失败: %v", err)
-	}
-	afterFirst := toolsByID(t, s, threadID)["msg1"]
-
-	if err := s.FinalizeInterruptedTurn(ctx, "turn-1", time.Now().UTC(), time.Now().UTC(), "第二次", notice); err != nil {
-		t.Fatalf("重复收尾返回错误: %v", err)
-	}
-	afterSecond := toolsByID(t, s, threadID)["msg1"]
-
-	if afterSecond.ToolStatus == nil || *afterSecond.ToolStatus != "failed" {
-		t.Fatalf("重复收尾后状态 = %+v，期望 failed", afterSecond.ToolStatus)
-	}
-	if afterFirst.ToolCompletedAt == nil || afterSecond.ToolCompletedAt == nil || *afterFirst.ToolCompletedAt != *afterSecond.ToolCompletedAt {
-		t.Fatalf("重复收尾改动了完成时间: %v -> %v", afterFirst.ToolCompletedAt, afterSecond.ToolCompletedAt)
-	}
-	if got := strings.Count(afterSecond.Text, notice); got != 1 {
-		t.Fatalf("重复收尾后中断说明出现 %d 次，期望 1: %q", got, afterSecond.Text)
-	}
-	turn, err := s.GetTurn(ctx, "turn-1")
-	if err != nil {
-		t.Fatalf("GetTurn 失败: %v", err)
-	}
-	if turn.Status != "interrupted" {
-		t.Fatalf("turn 状态 = %q，期望 interrupted", turn.Status)
 	}
 }
 

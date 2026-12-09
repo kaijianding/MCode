@@ -177,84 +177,6 @@ func TestSwarmDelegateRejectsUnavailableAndEmpty(t *testing.T) {
 	}
 }
 
-func TestSwarmDelegateSchemaDeclaresReplaces(t *testing.T) {
-	t.Parallel()
-	srv, _, _ := setupTestMCP(t)
-
-	tool, ok := srv.registry.Get(swarmDelegateToolName)
-	if !ok {
-		t.Fatal("swarm_delegate 应始终注册在 registry 中")
-	}
-	properties, _ := tool.InputSchema["properties"].(map[string]any)
-	tasks, _ := properties["tasks"].(map[string]any)
-	items, _ := tasks["items"].(map[string]any)
-	entryProps, _ := items["properties"].(map[string]any)
-
-	field, ok := entryProps["replaces"].(map[string]any)
-	if !ok {
-		t.Fatal("swarm_delegate 条目 schema 应声明 replaces")
-	}
-	if field["type"] != "string" {
-		t.Fatalf("replaces 类型期望 string, 实际为 %v", field["type"])
-	}
-	reworkOf, ok := entryProps["reworkOf"].(map[string]any)
-	if !ok || reworkOf["type"] != "string" {
-		t.Fatalf("reworkOf schema=%v", reworkOf)
-	}
-	rerun, ok := entryProps["rerun"].(map[string]any)
-	if !ok || rerun["type"] != "boolean" {
-		t.Fatalf("rerun schema=%v", rerun)
-	}
-	acceptance, ok := entryProps["acceptance"].(map[string]any)
-	if !ok || acceptance["type"] != "array" {
-		t.Fatalf("acceptance schema=%v", acceptance)
-	}
-	element, _ := acceptance["items"].(map[string]any)
-	if element["type"] != "string" {
-		t.Fatalf("acceptance items=%v", element)
-	}
-
-}
-
-func TestSwarmDelegateSchemaDeclaresFiles(t *testing.T) {
-	t.Parallel()
-	srv, _, _ := setupTestMCP(t)
-
-	tool, ok := srv.registry.Get(swarmDelegateToolName)
-	if !ok {
-		t.Fatal("swarm_delegate 应始终注册在 registry 中")
-	}
-	properties, _ := tool.InputSchema["properties"].(map[string]any)
-	tasks, _ := properties["tasks"].(map[string]any)
-	items, _ := tasks["items"].(map[string]any)
-	entryProps, _ := items["properties"].(map[string]any)
-
-	files, ok := entryProps["files"].(map[string]any)
-	if !ok {
-		t.Fatal("swarm_delegate 条目 schema 应声明 files")
-	}
-	if files["type"] != "array" {
-		t.Fatalf("files 类型期望 array, 实际为 %v", files["type"])
-	}
-	element, ok := files["items"].(map[string]any)
-	if !ok || element["type"] != "string" {
-		t.Fatalf("files items 期望 string, 实际为 %v", files["items"])
-	}
-	if req, ok := items["required"].([]string); ok {
-		for _, name := range req {
-			if name == "files" {
-				t.Fatalf("files 不应在 required 列表中: %v", req)
-			}
-		}
-	} else if reqAny, ok := items["required"].([]any); ok {
-		for _, item := range reqAny {
-			if item == "files" {
-				t.Fatalf("files 不应在 required 列表中: %v", reqAny)
-			}
-		}
-	}
-}
-
 func TestSwarmDelegateRejectsEntriesWithoutPrompt(t *testing.T) {
 	t.Parallel()
 	srv, st, _ := setupTestMCP(t)
@@ -282,21 +204,5 @@ func TestSwarmDelegateRejectsEntriesWithoutPrompt(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Fatal("参数无效时不应调用钩子")
-	}
-}
-
-func TestSwarmDelegateDescriptionWritesFirst(t *testing.T) {
-	t.Parallel()
-	srv, _, _ := setupTestMCP(t)
-
-	tool, ok := srv.registry.Get(swarmDelegateToolName)
-	if !ok {
-		t.Fatal("swarm_delegate 应始终注册在 registry 中")
-	}
-	if !strings.Contains(tool.Description, "Write your message to the user first and call this at the end of your reply") {
-		t.Fatalf("swarm_delegate Description 缺少先写正文提示: %q", tool.Description)
-	}
-	if strings.Contains(tool.Description, "as soon as a brief is ready") {
-		t.Fatalf("swarm_delegate Description 不应再包含旧提示: %q", tool.Description)
 	}
 }

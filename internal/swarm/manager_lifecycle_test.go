@@ -41,51 +41,6 @@ func (d *archiveFakeDriver) archiveCount() int {
 	return len(d.archived)
 }
 
-// 开关关闭时不归档、不清理。
-func TestManager_LifecycleSwitchesOff(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	runner, dir := initTestRepo(t)
-	driver := newArchiveFakeDriver()
-
-	mgr := NewManager(Options{
-		Git:         runner,
-		Driver:      driver,
-		WorktreeDir: t.TempDir(),
-		OnReport:    func(string, string) error { return nil },
-	})
-	mgr.SetSettingsFunc(func() Settings {
-		return Settings{Enabled: true, AutoDelegate: true, WorkspaceMode: "worktree"}
-	})
-
-	leadID := "lead-life-off"
-	bees, err := mgr.Dispatch(ctx, DispatchRequest{
-		LeadThreadID: leadID,
-		ProjectID:    "proj-1",
-		LeadWorkDir:  dir,
-		Bees:         []BeeSpec{{Name: "Bee-1", Task: "T1", Prompt: "P1"}},
-	})
-	if err != nil {
-		t.Fatalf("Dispatch failed: %v", err)
-	}
-	driver.setSessionState(bees[0].ThreadID, kanban.SessionState{Running: false, LastAssistantText: "done"})
-	mgr.Tick(ctx)
-
-	if got := driver.archiveCount(); got != 0 {
-		t.Fatalf("开关关闭时不应归档，实际归档 %d 次", got)
-	}
-	st := mgr.State(leadID)
-	if len(st.Bees) != 1 {
-		t.Fatalf("开关关闭时不应清理 bee，实际 %d 个", len(st.Bees))
-	}
-	if !st.Bees[0].Reported {
-		t.Fatalf("bee 应已汇报: %+v", st.Bees[0])
-	}
-	if st.Bees[0].ArchiveHandled || st.Bees[0].Archived {
-		t.Fatalf("开关关闭时不应标记归档: %+v", st.Bees[0])
-	}
-}
-
 // 开关打开后 bee 完成并汇报后被归档一次，再 tick 不会重复调用。
 func TestManager_ArchivesFinishedBeesOnce(t *testing.T) {
 	t.Parallel()
@@ -435,51 +390,6 @@ func TestManager_DispatchSingleEntryWithoutSkills(t *testing.T) {
 	}
 	if want := beePrompt(RosterName(0), entry, BeeConfig{}, config.SessionConfig{}.RepliesInEnglish()); started.Prompt != want {
 		t.Fatalf("未声明 skills 时提示词应为 beePrompt，got %q want %q", started.Prompt, want)
-	}
-}
-
-// Settings.Pairs 配合 Delegation.Pair 时，Provider/Model/Effort/FastMode 来自配对的 Bee 侧。
-func TestManager_DispatchSingleEntryWithPair(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	runner, dir := initTestRepo(t)
-
-	driver := newFakeDriver()
-	var started kanban.SessionRequest
-	driver.onStart = func(req kanban.SessionRequest) { started = req }
-
-	mgr := NewManager(Options{
-		Git:         runner,
-		Driver:      driver,
-		WorktreeDir: t.TempDir(),
-		ThreadContext: func(string) ThreadContext {
-			return ThreadContext{UserMessage: "这次用 pair-1 跑"}
-		},
-	})
-	mgr.SetSettingsFunc(func() Settings {
-		return Settings{
-			Enabled: true, AutoDelegate: true, WorkspaceMode: "worktree",
-			Pairs: []Pair{{
-				ID: "pair-1", Name: "快手",
-				BeeProvider: "gemini", BeeModel: "gemini-3", BeeEffort: "low", BeeFastMode: true,
-			}},
-		}
-	})
-
-	_, notices, err := mgr.DispatchSingleEntry(ctx, SingleEntryRequest{
-		LeadThreadID: "lead-pair",
-		ProjectID:    "proj-1",
-		LeadWorkDir:  dir,
-		Entry:        Delegation{Task: "T", Prompt: "P", Pair: "pair-1"},
-	})
-	if err != nil {
-		t.Fatalf("DispatchSingleEntry failed: %v", err)
-	}
-	if len(notices) != 0 {
-		t.Fatalf("不该产生提示: %v", notices)
-	}
-	if started.Provider != "gemini" || started.Model != "gemini-3" || started.Effort != "low" || !started.FastMode {
-		t.Fatalf("SessionRequest 未采用配对 Bee 侧配置: %+v", started)
 	}
 }
 

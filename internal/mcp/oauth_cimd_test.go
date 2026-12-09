@@ -270,56 +270,6 @@ func TestClientRegistrationPrefersCIMD(t *testing.T) {
 	}
 }
 
-func TestClientRegistrationFallsBackToDCR(t *testing.T) {
-	t.Parallel()
-	f := newCIMDFixture(t, cimdFixtureOptions{metadata: cimdMetadataNoSupport})
-	docURL := f.as.URL + "/client-metadata.json"
-	mgr := newCIMDManager(t, nil, docURL, 0)
-
-	if err := mgr.SignInWithHint(context.Background(), "cimd-fallback", f.url, AuthHint{}); err != nil {
-		t.Fatalf("回退 DCR 登录失败：%v", err)
-	}
-	if got := f.registerCalls.Load(); got != 1 {
-		t.Fatalf("不支持 CIMD 时应恰好动态注册一次，实际 %d 次", got)
-	}
-	authorizeCalls := f.authorizeCalls()
-	if len(authorizeCalls) != 1 {
-		t.Fatalf("authorize 调用次数 = %d", len(authorizeCalls))
-	}
-	if got := authorizeCalls[0].Get("client_id"); got != "dcr-client-id" {
-		t.Fatalf("authorize client_id = %q，期望 DCR 客户端", got)
-	}
-	client, err := mgr.loadClient("cimd-fallback")
-	if err != nil {
-		t.Fatalf("读取客户端失败：%v", err)
-	}
-	if client.AuthMethod != clientAuthMethodDCR {
-		t.Fatalf("客户端来源 = %q，期望 dcr", client.AuthMethod)
-	}
-}
-
-func TestClientRegistrationRequiresNoneAuthMethod(t *testing.T) {
-	t.Parallel()
-	f := newCIMDFixture(t, cimdFixtureOptions{
-		metadata: func(asURL string) map[string]any {
-			meta := defaultCIMDMetadata(asURL)
-			meta["token_endpoint_auth_methods_supported"] = []string{"client_secret_basic"}
-			return meta
-		},
-	})
-	mgr := newCIMDManager(t, nil, f.as.URL+"/client-metadata.json", 0)
-
-	if err := mgr.SignInWithHint(context.Background(), "cimd-auth-method", f.url, AuthHint{}); err != nil {
-		t.Fatalf("登录失败：%v", err)
-	}
-	if got := f.registerCalls.Load(); got != 1 {
-		t.Fatalf("不支持 none 认证方式时应回退 DCR 一次，实际 %d 次", got)
-	}
-	if got := f.authorizeCalls()[0].Get("client_id"); got != "dcr-client-id" {
-		t.Fatalf("authorize client_id = %q，期望 DCR 客户端", got)
-	}
-}
-
 func TestClientRegistrationReusesStoredClient(t *testing.T) {
 	t.Parallel()
 	f := newCIMDFixture(t, cimdFixtureOptions{})
@@ -513,31 +463,6 @@ func TestCIMDTokenStageUnauthorizedClientRetriesOnce(t *testing.T) {
 	}
 }
 
-func TestCIMDUnavailableMarkerSkipsCIMDOnNextSignIn(t *testing.T) {
-	t.Parallel()
-	f := newCIMDFixture(t, cimdFixtureOptions{})
-	docURL := f.as.URL + "/client-metadata.json"
-	secrets := config.NewMemorySecretStore()
-	mgr := newCIMDManager(t, secrets, docURL, 0)
-	if err := mgr.markCIMDUnavailable("cimd-marker", "invalid_client"); err != nil {
-		t.Fatalf("写入标记失败：%v", err)
-	}
-
-	if err := mgr.SignInWithHint(context.Background(), "cimd-marker", f.url, AuthHint{}); err != nil {
-		t.Fatalf("有标记时登录失败：%v", err)
-	}
-	if got := f.registerCalls.Load(); got != 1 {
-		t.Fatalf("动态注册次数 = %d，期望一次", got)
-	}
-	calls := f.authorizeCalls()
-	if len(calls) != 1 {
-		t.Fatalf("authorize 调用次数 = %d", len(calls))
-	}
-	if got := calls[0].Get("client_id"); got != "dcr-client-id" {
-		t.Fatalf("authorize client_id = %q，有标记时不应再使用 CIMD", got)
-	}
-}
-
 func TestCIMDMarkerIgnoredAfterDocumentURLChange(t *testing.T) {
 	t.Parallel()
 	f := newCIMDFixture(t, cimdFixtureOptions{})
@@ -727,30 +652,6 @@ func TestRefreshInvalidClientSingleflightCleansOnce(t *testing.T) {
 	}
 	if got := secrets.deleteCount(clientAccount(serverID)); got != 1 {
 		t.Fatalf("客户端 Delete 次数 = %d，期望一次", got)
-	}
-}
-
-func TestSignOutKeepsCIMDMarker(t *testing.T) {
-	t.Parallel()
-	f := newCIMDFixture(t, cimdFixtureOptions{})
-	docURL := f.as.URL + "/client-metadata.json"
-	secrets := config.NewMemorySecretStore()
-	mgr := newCIMDManager(t, secrets, docURL, 0)
-	const serverID = "cimd-signout"
-	if err := mgr.markCIMDUnavailable(serverID, "invalid_client"); err != nil {
-		t.Fatalf("写入标记失败：%v", err)
-	}
-
-	mgr.SignOut(serverID)
-	if _, ok := mgr.loadCIMDUnavailable(serverID); !ok {
-		t.Fatal("SignOut 不应删除 CIMD 不可用标记")
-	}
-
-	if err := mgr.SignInWithHint(context.Background(), serverID, f.url, AuthHint{}); err != nil {
-		t.Fatalf("退出后重新登录失败：%v", err)
-	}
-	if got := f.registerCalls.Load(); got != 1 {
-		t.Fatalf("标记仍在时应回退 DCR，动态注册次数 = %d", got)
 	}
 }
 

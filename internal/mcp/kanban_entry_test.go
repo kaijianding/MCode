@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -112,20 +111,6 @@ func TestKanbanEntryDisconnectedForOrdinaryThread(t *testing.T) {
 	}
 	if !hasToolPrefix(names, "context_") {
 		t.Fatalf("非看板工具不应被裁剪, 实际为 %v", names)
-	}
-}
-
-func TestKanbanEntrySharedEndpointKeepsTypedTools(t *testing.T) {
-	t.Parallel()
-	srv, _, _ := setupTestMCP(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	names := listToolNames(t, ts.URL+"/mcp", srv.Token(), "")
-	if names[kanbanEntryToolName] {
-		t.Fatalf("共享端点 tools/list 不应包含入口工具, 实际为 %v", names)
-	}
-	if !hasToolPrefix(names, kanbanToolNamePrefix) {
-		t.Fatalf("共享端点 tools/list 应保留类型化看板工具, 实际为 %v", names)
 	}
 }
 

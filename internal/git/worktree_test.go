@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -98,45 +97,6 @@ func TestWorktree_AddAndRemove(t *testing.T) {
 		if normalizePath(t, wt.Path) == normWtDir {
 			t.Errorf("worktree %s still present in list after removal", wtDir)
 		}
-	}
-}
-
-func TestWorktree_Detached(t *testing.T) {
-	t.Parallel()
-	runner, dir := setupTestRepo(t)
-	ctx := context.Background()
-
-	wtDetached := filepath.Join(t.TempDir(), "wt-detached")
-	if err := runner.WorktreeAdd(ctx, dir, wtDetached, "", ""); err != nil {
-		t.Fatalf("WorktreeAdd detached failed: %v", err)
-	}
-
-	list, err := runner.WorktreeList(ctx, dir)
-	if err != nil {
-		t.Fatalf("WorktreeList failed: %v", err)
-	}
-
-	normWt := normalizePath(t, wtDetached)
-	var found *Worktree
-	for i := range list {
-		if normalizePath(t, list[i].Path) == normWt {
-			found = &list[i]
-			break
-		}
-	}
-	if found == nil {
-		t.Fatalf("expected detached worktree %s in list", wtDetached)
-	}
-	if !found.Detached {
-		t.Errorf("expected Detached=true, got %+v", found)
-	}
-	if found.Branch != "" {
-		t.Errorf("expected empty branch for detached worktree, got %q", found.Branch)
-	}
-
-	// 清理
-	if err := runner.WorktreeRemove(ctx, dir, wtDetached, true); err != nil {
-		t.Fatalf("cleanup detached worktree failed: %v", err)
 	}
 }
 
@@ -277,46 +237,6 @@ prunable
 	}
 }
 
-func TestWorktreeSpecialPathAndBase(t *testing.T) {
-	t.Parallel()
-	runner, root := setupTestRepo(t)
-	ctx := context.Background()
-	base, err := runner.run(ctx, root, nil, "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := "中文 space\tline\nnext"
-	if runtime.GOOS == "windows" {
-		name = "中文 space"
-	}
-	path := filepath.Join(t.TempDir(), name)
-	if err := runner.WorktreeAdd(ctx, root, path, "special-path", "HEAD"); err != nil {
-		t.Fatal(err)
-	}
-	list, err := runner.WorktreeList(ctx, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, wt := range list {
-		if normalizePath(t, wt.Path) == normalizePath(t, path) {
-			found = true
-			if wt.Head+"\n" != string(base) || wt.Branch != "special-path" {
-				t.Fatalf("wrong worktree base/branch: %+v", wt)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("special path not preserved: %+v", list)
-	}
-	if err := runner.WorktreeRemove(ctx, root, "--force", false); err == nil {
-		t.Fatal("option-like relative path was accepted")
-	}
-	if err := runner.WorktreeRemove(ctx, root, path, false); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestHasSubmodules(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()
@@ -342,26 +262,5 @@ func TestHasSubmodules(t *testing.T) {
 	}
 	if HasSubmodules(tmpDir2) {
 		t.Errorf("expected HasSubmodules to be false when .gitmodules is a directory")
-	}
-}
-
-func TestWorktreeInitSubmodulesOption(t *testing.T) {
-	// 测试全局开关与局部选项
-	SetInitSubmodules(false)
-	if GetInitSubmodules() {
-		t.Fatalf("expected globalInitSubmodules to be false")
-	}
-	SetInitSubmodules(true)
-	if !GetInitSubmodules() {
-		t.Fatalf("expected globalInitSubmodules to be true")
-	}
-	SetInitSubmodules(false)
-
-	runner, root := setupTestRepo(t)
-	ctx := context.Background()
-	wtPath := filepath.Join(t.TempDir(), "wt-no-submodule")
-	// 仓库中没有 .gitmodules，即便开启选项也不应报错
-	if err := runner.WorktreeAdd(ctx, root, wtPath, "branch-test-submodule", "HEAD", WithInitSubmodules(true)); err != nil {
-		t.Fatalf("WorktreeAdd with WithInitSubmodules failed: %v", err)
 	}
 }

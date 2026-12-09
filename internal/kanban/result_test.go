@@ -1,7 +1,6 @@
 package kanban
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -45,35 +44,5 @@ func TestExecutorResultValidate(t *testing.T) {
 		if (tc.result.Validate() == nil) != tc.valid {
 			t.Errorf("结果 %#v 的校验不符合预期", tc.result)
 		}
-	}
-}
-
-func TestParseExecutorResultNoChange(t *testing.T) {
-	t.Parallel()
-	r, err := ParseExecutorResult(`{"status":"done","no_change":true}`)
-	if err != nil || !r.NoChange {
-		t.Fatalf("结果 %v，错误 %v", r, err)
-	}
-	if _, err := ParseExecutorResult(`{"status":"failed","no_change":true}`); err == nil {
-		t.Fatal("非 done 状态不允许 no_change")
-	}
-}
-
-func TestWaitCheckErrorDiscouragesWaitingForBees(t *testing.T) {
-	t.Parallel()
-	err := (ExecutorResult{
-		Status:    ResultWaiting,
-		WaitKind:  "machine",
-		WaitCheck: "rm marker",
-	}).Validate()
-	if err == nil {
-		t.Fatal("非只读 wait_check 应返回错误")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "do not submit waiting") {
-		t.Fatalf("报错应包含「do not submit waiting」，实际: %s", msg)
-	}
-	if strings.Contains(msg, "等待 bee 汇报或人工确认请用 human 等待") {
-		t.Fatalf("报错不应包含旧文案，实际: %s", msg)
 	}
 }

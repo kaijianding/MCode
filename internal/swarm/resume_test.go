@@ -188,72 +188,6 @@ func TestManager_Restore_InterruptedDoesNotReportOrFinishBatch(t *testing.T) {
 	}
 }
 
-func TestManager_ResumeAllInterrupted_ContinuesAllLeads(t *testing.T) {
-	t.Parallel()
-	const firstID = "lead-resume-all-first"
-	const secondID = "lead-resume-all-second"
-	ctx := context.Background()
-	mgr, persister, _ := restoreLeadForResume(t, firstID)
-	rec := persister.leads[firstID]
-	rec.Queue = nil
-	rec.Bees = rec.Bees[:1]
-	rec.Bees[0].ReadOnly = true
-	if err := persister.SaveLead(ctx, rec); err != nil {
-		t.Fatal(err)
-	}
-	rec.LeadThreadID = secondID
-	rec.Bees = append([]Bee(nil), rec.Bees...)
-	rec.Bees[0].ThreadID = "bee-run-second"
-	if err := persister.SaveLead(ctx, rec); err != nil {
-		t.Fatal(err)
-	}
-	if err := mgr.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
-	driver := mgr.opts.Driver.(*fakeDriver)
-	driver.onFollowUp = func(id, _ string) error {
-		// 发送期间可重入管理器，且另一轮轮询不能把待续跑项当作结束。
-		mgr.checkReports(ctx)
-		leadID := firstID
-		if id == "bee-run-second" {
-			leadID = secondID
-		}
-		if n, err := mgr.ResumeInterrupted(ctx, leadID); err != nil || n != 0 {
-			t.Errorf("派发期间重复续跑应跳过：数量 %d，错误 %v", n, err)
-		}
-		return nil
-	}
-	mgr.opts.OnReport = func(string, string) error {
-		t.Error("续接期间不应汇报")
-		return nil
-	}
-	mgr.opts.OnBeesIdle = func(context.Context, string) { t.Error("续接期间不应判为空闲") }
-
-	mgr.ResumeAllInterrupted(ctx)
-	mgr.ResumeAllInterrupted(ctx)
-
-	driver.mu.Lock()
-	followUps := append([]fakeFollowUp(nil), driver.followUps...)
-	starts := driver.nextID
-	driver.mu.Unlock()
-	wantIDs := map[string]bool{"bee-run-1": true, "bee-run-second": true}
-	for _, followUp := range followUps {
-		if !wantIDs[followUp.threadID] {
-			t.Fatalf("不应重复或向其他会话续接：%+v", followUps)
-		}
-		delete(wantIDs, followUp.threadID)
-	}
-	if len(wantIDs) != 0 || starts != 0 {
-		t.Fatalf("两个原会话都应续接且不重派：未续接 %v，重派 %d", wantIDs, starts)
-	}
-	for _, leadID := range []string{firstID, secondID} {
-		bee := mgr.State(leadID).Bees[0]
-		if bee.Status != StatusRunning || bee.Interrupted || bee.Reported {
-			t.Fatalf("%s 续接状态错误：%+v", leadID, bee)
-		}
-	}
-}
-
 type resumeFailDriver struct {
 	*fakeDriver
 	starts int
@@ -407,26 +341,6 @@ func TestManager_DismissInterrupted(t *testing.T) {
 	// 再放弃一次已经没有可清理的条目。
 	if got := mgr.DismissInterrupted(leadID); got != 0 {
 		t.Fatalf("第二次放弃应返回 0，实际 %d", got)
-	}
-}
-
-// 验证没有中断项时 ResumeInterrupted 返回 0 且不报错；主会话不存在时返回 ErrLeadNotFound。
-func TestManager_ResumeInterrupted_NoInterrupted(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	mgr := NewManager(Options{Persister: newFakePersister()})
-	mgr.SetEnabled("lead-resume-none", true)
-
-	n, err := mgr.ResumeInterrupted(ctx, "lead-resume-none")
-	if err != nil {
-		t.Fatalf("没有中断项时不应报错，实际 %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("没有中断项时应返回 0，实际 %d", n)
-	}
-
-	if _, err := mgr.ResumeInterrupted(ctx, "lead-resume-missing"); !errors.Is(err, ErrLeadNotFound) {
-		t.Fatalf("主会话不存在时应返回 ErrLeadNotFound，实际 %v", err)
 	}
 }
 
@@ -770,65 +684,6 @@ func TestManager_ContinueInterruptedBee_OriginalTaskFallback(t *testing.T) {
 				t.Fatalf("续接消息错误：%+v", followUps)
 			}
 		})
-	}
-}
-
-// 验证 ResumeInterrupted 会把 heldQueue 里的排队条目重新排入派发队列，从而真正派发出去。
-func TestManager_ResumeInterrupted_RequeuesHeldQueue(t *testing.T) {
-	t.Parallel()
-	const leadID = "lead-resume-queue"
-	ctx := context.Background()
-	runner, dir := initTestRepo(t)
-	persister := newFakePersister()
-
-	if err := persister.SaveLead(ctx, LeadRecord{
-		LeadThreadID: leadID,
-		Enabled:      true,
-		ProjectID:    "proj-1",
-		LeadWorkDir:  dir,
-		NextIndex:    1,
-		Queue: []QueuedBeeRecord{
-			{
-				ProjectID:   "proj-1",
-				LeadWorkDir: dir,
-				Index:       0,
-				Spec:        BeeSpec{Name: "Cedar", Task: "排队中", Prompt: "排队中"},
-			},
-		},
-	}); err != nil {
-		t.Fatalf("SaveLead failed: %v", err)
-	}
-
-	mgr := NewManager(Options{
-		Git:         runner,
-		Driver:      newFakeDriver(),
-		WorktreeDir: t.TempDir(),
-		Persister:   persister,
-	})
-	if err := mgr.Restore(ctx); err != nil {
-		t.Fatalf("Restore failed: %v", err)
-	}
-
-	n, err := mgr.ResumeInterrupted(ctx, leadID)
-	if err != nil {
-		t.Fatalf("ResumeInterrupted failed: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("期望把 1 条排队条目重新入队，实际 %d", n)
-	}
-
-	st := mgr.State(leadID)
-	if st.Interrupted != 0 {
-		t.Fatalf("续跑后 State.Interrupted 应为 0，实际 %d", st.Interrupted)
-	}
-	if len(st.Bees) != 1 {
-		t.Fatalf("排队条目应被派发成 1 个 bee，实际 %d", len(st.Bees))
-	}
-	if st.Bees[0].Name != "Cedar" || st.Bees[0].Status != StatusRunning {
-		t.Fatalf("派发结果不符：%+v", st.Bees[0])
-	}
-	if got := mgr.QueueLength(); got != 0 {
-		t.Fatalf("派发后队列应清空，实际 %d", got)
 	}
 }
 

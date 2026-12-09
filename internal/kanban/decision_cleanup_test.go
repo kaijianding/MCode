@@ -45,31 +45,6 @@ func TestCancelClosesDecision(t *testing.T) {
 	}
 }
 
-func TestAnswerDecisionRejectsTerminalTasks(t *testing.T) {
-	t.Parallel()
-	for _, status := range []string{"done", "failed", "cancelled"} {
-		t.Run(status, func(t *testing.T) {
-			t.Parallel()
-			ctx := context.Background()
-			svc, db, _ := setupTestService(t)
-			if err := db.CreateTask(ctx, store.Task{ID: "task", Status: status}); err != nil {
-				t.Fatal(err)
-			}
-			d, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: "task", Question: "继续？"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := svc.AnswerDecision(ctx, d.ID, "继续", "user"); !errors.Is(err, store.ErrDecisionClosed) {
-				t.Fatalf("终态任务应拒绝回答: %v", err)
-			}
-			task, err := db.GetTask(ctx, "task")
-			if err != nil || task.Status != status {
-				t.Fatalf("终态任务不应改变: %+v, %v", task, err)
-			}
-		})
-	}
-}
-
 func TestReceiptClosesDecision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

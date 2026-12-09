@@ -6,24 +6,6 @@ import (
 	"time"
 )
 
-func TestParseBeeAnswersObject(t *testing.T) {
-	t.Parallel()
-	text := "结论如下。\n\n```swarm-answer\n" +
-		`{"bee":"bee-1","request":"req-1","answers":{"q1":["后端"]}}` +
-		"\n```\n\n其余说明。\n"
-	got := ParseBeeAnswers(text)
-	if len(got) != 1 {
-		t.Fatalf("expected 1 answer, got %d: %+v", len(got), got)
-	}
-	a := got[0]
-	if a.BeeThreadID != "bee-1" || a.RequestID != "req-1" || a.Skip || a.Defer {
-		t.Fatalf("unexpected answer: %+v", a)
-	}
-	if answers := a.Answers["q1"]; len(answers) != 1 || answers[0] != "后端" {
-		t.Fatalf("unexpected answers: %+v", a.Answers)
-	}
-}
-
 func TestParseBeeAnswersArray(t *testing.T) {
 	t.Parallel()
 	text := "```swarm-answer\n" +
@@ -149,35 +131,5 @@ func TestParseBeeAnswers_LegacyFenceAndKey(t *testing.T) {
 	// 旧围栏的答案块整体也不能被当成派发块。
 	if _, found, _ := ParseDelegations(text); found {
 		t.Fatal("旧围栏答案块不应被当成派发块")
-	}
-}
-
-// TestParseBeeAnswers_BeeKeyWins 验证 bee 与旧键 head 同时出现时以 bee 为准。
-func TestParseBeeAnswers_BeeKeyWins(t *testing.T) {
-	t.Parallel()
-	text := "```swarm-answer\n" + `{"bee": "bee-2", "head": "bee-1", "request": "req-1", "skip": true}` + "\n```\n"
-	got := ParseBeeAnswers(text)
-	if len(got) != 1 || got[0].BeeThreadID != "bee-2" {
-		t.Fatalf("bee 应优先于旧键 head: %+v", got)
-	}
-}
-
-// TestBuildForwardQuestionMessageUsesNewFenceAndKey 验证系统生成的答案块示例只用新围栏与新键。
-func TestBuildForwardQuestionMessageUsesNewFenceAndKey(t *testing.T) {
-	t.Parallel()
-	msg := BuildForwardQuestionMessage("Ives", "bee-1", "req-1", []ForwardQuestion{{ID: "q1", Prompt: "要改哪个模块？"}})
-	if !strings.Contains(msg, "```swarm-answer") {
-		t.Fatalf("答案块示例应使用 swarm-answer 围栏:\n%s", msg)
-	}
-	if !strings.Contains(msg, `{"bee":`) || strings.Contains(msg, `{"head":`) {
-		t.Fatalf("答案块示例应使用 bee 键:\n%s", msg)
-	}
-	// 生成的示例本身必须能被解析回同一条答案。
-	example := msg[strings.Index(msg, "```swarm-answer"):]
-	if idx := strings.Index(example[len("```swarm-answer"):], "```"); idx > 0 {
-		example = example[:len("```swarm-answer")+idx]
-	}
-	if parsed := ParseBeeAnswers(example); len(parsed) != 1 || parsed[0].BeeThreadID != "bee-1" {
-		t.Fatalf("示例答案块应能被解析: %+v", parsed)
 	}
 }

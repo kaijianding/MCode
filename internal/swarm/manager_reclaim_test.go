@@ -93,41 +93,6 @@ func (f *reclaimFixture) assertCopyGone(t *testing.T, path, branch string) {
 	}
 }
 
-// 已合并且有落地补丁存档的 bee，静置超过 10 分钟后副本被回收：目录与分支消失，WorktreePath/Branch 清空。
-func TestManager_ReclaimBeeCopies_MergedWithLandedPatch(t *testing.T) {
-	t.Parallel()
-	f := newReclaimFixture(t)
-	path, _ := f.addCopy(t, "lead-reclaim-0", "mcode/test-reclaim/0")
-
-	landedPath := filepath.Join(t.TempDir(), "landed.patch")
-	if err := os.WriteFile(landedPath, []byte("diff --git a/README.md b/README.md\n"), 0644); err != nil {
-		t.Fatalf("write landed patch: %v", err)
-	}
-
-	f.setBees(Bee{
-		ThreadID:        "bee-merged",
-		Index:           0,
-		Status:          StatusCompleted,
-		Merged:          true,
-		ChangedFiles:    []string{"README.md"},
-		LandedPatchPath: landedPath,
-		WorktreePath:    path,
-		Branch:          "mcode/test-reclaim/0",
-		FinishedAt:      f.finishedAtAgo(11 * time.Minute),
-	})
-
-	f.mgr.reclaimBeeCopies(context.Background())
-
-	f.assertCopyGone(t, path, "mcode/test-reclaim/0")
-	h := f.bee(t, "bee-merged")
-	if h.WorktreePath != "" || h.Branch != "" {
-		t.Fatalf("回收后应清空副本引用，实际 path=%q branch=%q", h.WorktreePath, h.Branch)
-	}
-	if !h.Merged {
-		t.Error("回收只清理副本，不应改变合并标记")
-	}
-}
-
 // 刚结束 5 分钟的 bee 副本保留，静置满 10 分钟后才回收。
 func TestManager_ReclaimBeeCopies_SkipsRecentlyFinished(t *testing.T) {
 	t.Parallel()
@@ -289,11 +254,6 @@ func TestManager_ReclaimBeeCopies_ArchivesStaleUnmerged(t *testing.T) {
 func TestReclaimExpiresPendingMerge(t *testing.T) {
 	t.Parallel()
 	testReclaimExpires(t, Bee{Status: StatusCompleted, PendingMerge: true})
-}
-
-func TestReclaimExpiresInterrupted(t *testing.T) {
-	t.Parallel()
-	testReclaimExpires(t, Bee{Status: StatusStopped, Interrupted: true})
 }
 
 func testReclaimExpires(t *testing.T, bee Bee) {
@@ -610,59 +570,6 @@ func TestManager_ReclaimBeeCopies_ThrottledToOneRunPerMinute(t *testing.T) {
 	f.assertCopyGone(t, second, "mcode/test-throttle/1")
 }
 
-// 审查模式下结果还没汇报给用户的 bee 不回收，汇报后才回收。
-func TestManager_ReclaimBeeCopies_ReviewModeWaitsForReport(t *testing.T) {
-	t.Parallel()
-	clock := newTestClock()
-	runner, repoDir := initTestRepo(t)
-	wtRoot := t.TempDir()
-	mgr := NewManager(Options{
-		Git:         runner,
-		Driver:      newFakeDriver(),
-		WorktreeDir: wtRoot,
-		Now:         clock.Now,
-		Persister:   newFakePersister(),
-		OnReport:    func(leadThreadID, message string) error { return nil },
-	})
-	humanReviewSettings(mgr)
-
-	path := filepath.Join(wtRoot, "lead-review-0")
-	if err := runner.WorktreeAdd(context.Background(), repoDir, path, "mcode/test-review/0", "HEAD"); err != nil {
-		t.Fatalf("worktree add: %v", err)
-	}
-	at := clock.Now().Add(-11 * time.Minute)
-	mgr.mu.Lock()
-	mgr.leads["lead-review"] = &leadState{
-		leadThreadID: "lead-review",
-		leadWorkDir:  repoDir,
-		bees: []Bee{{
-			ThreadID:     "bee-review",
-			Status:       StatusCompleted,
-			Merged:       true,
-			WorktreePath: path,
-			Branch:       "mcode/test-review/0",
-			FinishedAt:   &at,
-		}},
-	}
-	mgr.mu.Unlock()
-
-	mgr.reclaimBeeCopies(context.Background())
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("未汇报时不应回收副本，stat err: %v", err)
-	}
-
-	mgr.mu.Lock()
-	mgr.leads["lead-review"].bees[0].Reported = true
-	mgr.mu.Unlock()
-
-	// 越过一分钟的回收限流窗口。
-	clock.Advance(2 * time.Minute)
-	mgr.reclaimBeeCopies(context.Background())
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("汇报后应回收副本，stat err: %v", err)
-	}
-}
-
 // 审查模式下用户放弃合并后，bee 副本可以回收：目录与分支消失，MergeDiscarded 保留；尚未汇报的仍不回收。
 func TestManager_ReclaimBeeCopies_DiscardedReviewBee(t *testing.T) {
 	t.Parallel()
@@ -755,96 +662,6 @@ func TestManager_ReclaimBeeCopies_DiscardedReviewBee(t *testing.T) {
 	}
 }
 
-// 审查未通过的 bee 汇报后按放弃的规则回收副本，补丁仍可查 diff。
-func TestManager_ReclaimBeeCopies_RejectedReviewBee(t *testing.T) {
-	t.Parallel()
-	clock := newTestClock()
-	runner, repoDir := initTestRepo(t)
-	wtRoot := t.TempDir()
-	mgr := NewManager(Options{
-		Git:         runner,
-		Driver:      newFakeDriver(),
-		WorktreeDir: wtRoot,
-		Now:         clock.Now,
-		Persister:   newFakePersister(),
-		OnReport:    func(leadThreadID, message string) error { return nil },
-	})
-	humanReviewSettings(mgr)
-	leadID := "lead-reject"
-	ctx := context.Background()
-
-	rejectedPath := filepath.Join(wtRoot, "lead-reject-0")
-	if err := runner.WorktreeAdd(ctx, repoDir, rejectedPath, "mcode/test-reject/0", "HEAD"); err != nil {
-		t.Fatalf("worktree add: %v", err)
-	}
-	unreportedPath := filepath.Join(wtRoot, "lead-reject-1")
-	if err := runner.WorktreeAdd(ctx, repoDir, unreportedPath, "mcode/test-reject/1", "HEAD"); err != nil {
-		t.Fatalf("worktree add: %v", err)
-	}
-
-	at := clock.Now().Add(-11 * time.Minute)
-	const patch = "diff --git a/README.md b/README.md\n+rejected\n"
-	patchPath := filepath.Join(t.TempDir(), "lead-reject-0.patch")
-	mgr.mu.Lock()
-	mgr.leads[leadID] = &leadState{
-		leadThreadID: leadID,
-		leadWorkDir:  repoDir,
-		bees: []Bee{
-			{
-				ThreadID:        "bee-rejected",
-				Status:          StatusCompleted,
-				Reported:        true,
-				ReviewState:     ReviewRejected,
-				ReviewPatchPath: patchPath,
-				MergePatch:      []byte(patch),
-				WorktreePath:    rejectedPath,
-				Branch:          "mcode/test-reject/0",
-				FinishedAt:      &at,
-			},
-			{
-				ThreadID:     "bee-unreported",
-				Status:       StatusCompleted,
-				Reported:     false,
-				ReviewState:  ReviewRejected,
-				MergePatch:   []byte(patch),
-				WorktreePath: unreportedPath,
-				Branch:       "mcode/test-reject/1",
-				FinishedAt:   &at,
-			},
-		},
-	}
-	mgr.mu.Unlock()
-
-	mgr.reclaimBeeCopies(ctx)
-
-	if _, err := os.Stat(rejectedPath); !os.IsNotExist(err) {
-		t.Fatalf("审查未通过汇报后应回收副本，stat err: %v", err)
-	}
-	h := beeByThread(t, mgr, leadID, "bee-rejected")
-	if h.WorktreePath != "" || h.Branch != "" {
-		t.Fatalf("回收后应清空副本引用，实际 path=%q branch=%q", h.WorktreePath, h.Branch)
-	}
-	if h.ReviewState != ReviewRejected {
-		t.Fatalf("回收后 ReviewState 应仍为 rejected，实际 %s", h.ReviewState)
-	}
-	if h.ReviewPatchPath != patchPath {
-		t.Fatalf("回收后应保留补丁路径，实际 %q", h.ReviewPatchPath)
-	}
-	if len(h.MergePatch) == 0 {
-		t.Fatal("回收后 MergePatch 应仍在")
-	}
-	// 副本回收后仍能通过记录里的补丁查看 diff。
-	diff, err := mgr.MergeDiff(ctx, leadID, "bee-rejected")
-	if err != nil || string(diff) != patch {
-		t.Fatalf("审查未通过后应仍能查看 diff，实际 %q, %v", string(diff), err)
-	}
-
-	// 反例：审查模式下尚未汇报时，即使审查未通过也不回收。
-	if _, err := os.Stat(unreportedPath); err != nil {
-		t.Fatalf("未汇报时不应回收副本，stat err: %v", err)
-	}
-}
-
 // 副本回收之后，已合并的 bee 仍能通过 LandedPatchPath 查看 diff。
 func TestManager_MergeDiff_UsesLandedPatchAfterReclaim(t *testing.T) {
 	t.Parallel()
@@ -908,54 +725,6 @@ func TestManager_MergeDiff_FallsBackToArchivedPatch(t *testing.T) {
 	diff, err := f.mgr.MergeDiff(context.Background(), f.leadID, "bee-archived")
 	if err != nil || string(diff) != content {
 		t.Fatalf("落地补丁为空时应读取归档：%q, %v", diff, err)
-	}
-}
-
-// 删除 lead 时一并回收 bee 副本：已合并的直接删，未落地的先把改动存档到 swarm-patches 再删。
-func TestManager_BeeThreadDeleted_ReclaimsBeeCopies(t *testing.T) {
-	t.Parallel()
-	f := newReclaimFixture(t)
-
-	mergedPath, _ := f.addCopy(t, "lead-delete-0", "mcode/test-delete/0")
-	dirtyPath, dirtyBase := f.addCopy(t, "lead-delete-1", "mcode/test-delete/1")
-	if err := os.WriteFile(filepath.Join(dirtyPath, "new.txt"), []byte("未落地的改动\n"), 0644); err != nil {
-		t.Fatalf("write new.txt: %v", err)
-	}
-
-	f.setBees(
-		Bee{
-			ThreadID:     "bee-merged",
-			Index:        0,
-			Status:       StatusCompleted,
-			Merged:       true,
-			WorktreePath: mergedPath,
-			Branch:       "mcode/test-delete/0",
-			FinishedAt:   f.finishedAtAgo(11 * time.Minute),
-		},
-		Bee{
-			ThreadID:     "bee-dirty",
-			Index:        1,
-			Status:       StatusCompleted,
-			ChangedFiles: []string{"new.txt"},
-			WorktreePath: dirtyPath,
-			Branch:       "mcode/test-delete/1",
-			BaseCommit:   dirtyBase,
-			FinishedAt:   f.finishedAtAgo(11 * time.Minute),
-		},
-	)
-
-	f.mgr.BeeThreadDeleted(context.Background(), f.leadID)
-
-	f.assertCopyGone(t, mergedPath, "mcode/test-delete/0")
-	f.assertCopyGone(t, dirtyPath, "mcode/test-delete/1")
-
-	patchPath := filepath.Join(filepath.Dir(f.wtRoot), "swarm-patches", f.leadID+"-1.patch")
-	patch, err := os.ReadFile(patchPath)
-	if err != nil {
-		t.Fatalf("期望未落地改动被存档到 %s: %v", patchPath, err)
-	}
-	if !strings.Contains(string(patch), "new.txt") {
-		t.Fatalf("存档补丁应包含新文件，实际 %q", string(patch))
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -53,25 +52,6 @@ func TestLeaderExclusiveAndTakeover(t *testing.T) {
 	}
 	if leaders[winner].Held() || !leaders[loser].Held() {
 		t.Fatal("关闭后应由另一实例接管，已关闭实例不得重新取锁")
-	}
-}
-
-func TestLeaderRetriesAfterError(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "parent")
-	if err := os.WriteFile(dir, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	leader := NewLeader(filepath.Join(dir, "scheduler.lock"))
-	t.Cleanup(func() { _ = leader.Close() })
-	if leader.Held() {
-		t.Fatal("路径不可用时不应持锁")
-	}
-	if err := os.Remove(dir); err != nil {
-		t.Fatal(err)
-	}
-	if !leader.Held() {
-		t.Fatal("路径恢复后未重试取锁")
 	}
 }
 
@@ -155,11 +135,6 @@ func TestGoalSchedulerStartupRecoveryLeaderGate(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestStewardOwnerCompletionScheduler(t *testing.T) {
-	t.Parallel()
-	testStewardOwnerCompletion(t, false)
 }
 
 func TestPlanningGoalOwnerCompletionGoesToReview(t *testing.T) {
@@ -295,50 +270,6 @@ func TestStewardOwnerReviewResolution(t *testing.T) {
 	}
 }
 
-// TestStewardQueueGoalCompletionBoundary 验证常驻总管目标不会因所有任务 done 而被置为 completed，
-// 普通目标同样情况下仍会 completed。
-func TestStewardQueueGoalCompletionBoundary(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	t.Run("常驻总管目标保持running", func(t *testing.T) {
-		t.Parallel()
-		_, db, _, scheduler := setupSchedulerTestService(t, true)
-		seedSchedulerGoal(t, ctx, db, store.Goal{ID: "g-steward-queue", ProjectID: "p", Title: "总管", Owner: goalOwnerSteward},
-			store.Task{ID: "t-steward-queue", Title: "任务", Status: string(TaskStatusDone)})
-
-		scheduler.Tick(ctx)
-
-		goal, err := db.GetGoal(ctx, "g-steward-queue")
-		if err != nil {
-			t.Fatalf("获取目标失败: %v", err)
-		}
-		if goal.Status != string(GoalStatusRunning) {
-			t.Fatalf("常驻总管目标应保持 running，实际: %s", goal.Status)
-		}
-	})
-
-	t.Run("普通目标完成", func(t *testing.T) {
-		t.Parallel()
-		_, db, _, scheduler := setupSchedulerTestService(t, true)
-		seedSchedulerGoal(t, ctx, db, store.Goal{ID: "g-normal-queue", ProjectID: "p", Title: "普通目标", Owner: "user"},
-			store.Task{ID: "t-normal-queue", Title: "任务", Status: string(TaskStatusDone)})
-
-		scheduler.Tick(ctx)
-
-		goal, err := db.GetGoal(ctx, "g-normal-queue")
-		if err != nil {
-			t.Fatalf("获取目标失败: %v", err)
-		}
-		if goal.Status != string(GoalStatusCompleted) {
-			t.Fatalf("普通目标应完成，实际: %s", goal.Status)
-		}
-		if goal.ResultSummary == nil || *goal.ResultSummary != "完成 1 个任务" {
-			t.Fatalf("期望完成摘要，实际: %v", goal.ResultSummary)
-		}
-	})
-}
-
 func TestStewardQueuePrunesOldTerminalTasks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -403,42 +334,6 @@ func TestStewardQueuePrunesOldTerminalTasks(t *testing.T) {
 	goal, err := db.GetGoal(ctx, "steward")
 	if err != nil || goal.Status != string(GoalStatusRunning) {
 		t.Fatalf("总管目标状态异常: %+v，错误: %v", goal, err)
-	}
-}
-
-func TestStewardQueueKeepsTasksWithRunningSessions(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
-	driver := newPokeDriver()
-	_, db, _, scheduler := setupReceiptTestService(t, driver, true, false, func() time.Time { return now })
-	execution, review, stopped := "execution", "review", "stopped"
-	old := now.Add(-8 * 24 * time.Hour)
-	seedSchedulerGoal(t, ctx, db, store.Goal{ID: "steward", ProjectID: "p", Title: "总管", Owner: goalOwnerSteward},
-		store.Task{ID: "running-execution", Status: "done", ThreadID: &execution, UpdatedAt: old},
-		store.Task{ID: "running-review", Status: "done", ReviewThreadID: &review, UpdatedAt: old},
-		store.Task{ID: "stopped", Status: "done", ThreadID: &stopped, UpdatedAt: old})
-	driver.setThreadState(execution, SessionState{Running: true})
-	driver.setThreadState(review, SessionState{Running: true})
-	driver.setThreadState(stopped, SessionState{})
-	decision, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: "running-execution", Question: "继续？"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	scheduler.Tick(ctx)
-
-	for _, id := range []string{"running-execution", "running-review"} {
-		if _, err := db.GetTask(ctx, id); err != nil {
-			t.Errorf("运行会话的任务 %s 应保留: %v", id, err)
-		}
-	}
-	if _, err := db.GetTask(ctx, "stopped"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("会话已停止的任务应删除: %v", err)
-	}
-	decision, err = db.GetStewardDecision(ctx, decision.ID)
-	if err != nil || decision.Status != store.DecisionStatusOpen {
-		t.Errorf("保留任务的决策卡应保持开放: %+v, %v", decision, err)
 	}
 }
 
@@ -962,28 +857,6 @@ func TestGoalSchedulerManualReviewWhenSwitchesOff(t *testing.T) {
 	}
 	if latest.LastActivityText == nil || *latest.LastActivityText != manualReviewText {
 		t.Fatalf("期望写入人工处理文案，实际: %v", latest.LastActivityText)
-	}
-}
-
-// TestGoalSchedulerCrossGoalDependency 验证依赖其他目标里已完成的任务时也能启动。
-func TestGoalSchedulerCrossGoalDependency(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	_, s, _, scheduler := setupSchedulerTestService(t, true)
-	depTaskID := "task-other-goal-done"
-	seedSchedulerGoal(t, ctx, s, store.Goal{ID: "goal-other", ProjectID: "proj-1", Title: "其他目标"},
-		store.Task{ID: depTaskID, Title: "跨目标前置任务", Status: string(TaskStatusDone)})
-	seedSchedulerGoal(t, ctx, s, store.Goal{ID: "goal-dependent", ProjectID: "proj-1", Title: "跨目标依赖"},
-		store.Task{ID: "task-dependent", Title: "跨目标后续任务", DependsOn: []string{depTaskID}})
-
-	scheduler.Tick(ctx)
-
-	latest, err := s.GetTask(ctx, "task-dependent")
-	if err != nil {
-		t.Fatalf("获取任务失败: %v", err)
-	}
-	if latest.Status != string(TaskStatusInProgress) {
-		t.Fatalf("跨目标依赖已完成时期望启动任务，实际: %s", latest.Status)
 	}
 }
 

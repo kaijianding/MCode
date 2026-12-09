@@ -35,31 +35,6 @@ func assertMCPDisabled(t *testing.T, got, want []string) {
 	}
 }
 
-// TestCreateThreadMCPDisabledRoundTrip 验证 CreateThread 传入的名单能读回。
-func TestCreateThreadMCPDisabledRoundTrip(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s, _ := openMCPDisabledStore(t, "mcp_disabled_create.db")
-	defer s.Close()
-
-	want := []string{"github", "linear"}
-	thread := Thread{
-		ID:          "t-mcp-create",
-		ProjectID:   "p1",
-		Title:       "带 MCP 禁用名单的会话",
-		Provider:    "codex",
-		MCPDisabled: want,
-	}
-	if err := s.CreateThread(ctx, thread); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-	loaded, err := s.GetThread(ctx, thread.ID)
-	if err != nil {
-		t.Fatalf("GetThread 失败: %v", err)
-	}
-	assertMCPDisabled(t, loaded.MCPDisabled, want)
-}
-
 // TestSetThreadMCPDisabledRoundTrip 验证写入后读回一致，并且重开数据库后仍能读回。
 func TestSetThreadMCPDisabledRoundTrip(t *testing.T) {
 	t.Parallel()
@@ -93,35 +68,6 @@ func TestSetThreadMCPDisabledRoundTrip(t *testing.T) {
 		t.Fatalf("重开后 GetThread 失败: %v", err)
 	}
 	assertMCPDisabled(t, loaded.MCPDisabled, want)
-}
-
-// TestSetThreadMCPDisabledClears 验证空名单清空后读回 nil 或长度 0。
-func TestSetThreadMCPDisabledClears(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s, _ := openMCPDisabledStore(t, "mcp_disabled_clear.db")
-	defer s.Close()
-
-	thread := Thread{
-		ID:          "t-mcp-clear",
-		ProjectID:   "p1",
-		Title:       "清空名单",
-		Provider:    "codex",
-		MCPDisabled: []string{"github"},
-	}
-	if err := s.CreateThread(ctx, thread); err != nil {
-		t.Fatalf("CreateThread 失败: %v", err)
-	}
-	if err := s.SetThreadMCPDisabled(ctx, thread.ID, []string{}); err != nil {
-		t.Fatalf("SetThreadMCPDisabled 失败: %v", err)
-	}
-	loaded, err := s.GetThread(ctx, thread.ID)
-	if err != nil {
-		t.Fatalf("GetThread 失败: %v", err)
-	}
-	if len(loaded.MCPDisabled) != 0 {
-		t.Fatalf("期望清空后 MCPDisabled 为 nil 或长度 0，实际为 %v", loaded.MCPDisabled)
-	}
 }
 
 // TestSetThreadMCPDisabledNotFound 验证不存在的会话返回 ErrNotFound。

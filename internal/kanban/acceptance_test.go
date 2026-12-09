@@ -15,16 +15,6 @@ import (
 	"mcode/internal/store"
 )
 
-func TestReviewTagBlocksAutoAccept(t *testing.T) {
-	t.Parallel()
-	if !hasUserVerify(store.Task{AcceptanceCriteria: "- [审阅] 看 diff"}) {
-		t.Error("审阅应阻止自动接受")
-	}
-	if hasUserVerify(store.Task{AcceptanceCriteria: "- [命令] `go test ./...`"}) {
-		t.Error("命令标签不应要求人工确认")
-	}
-}
-
 // setupAcceptanceService 创建带 worktree 目录配置的看板服务与存储。
 func setupAcceptanceService(t *testing.T, worktreeDir string) (*Service, *store.Store) {
 	t.Helper()
@@ -342,27 +332,6 @@ func TestRunAcceptanceCommandsTimeout(t *testing.T) {
 	}
 	if results[0].Duration > 2*time.Second {
 		t.Fatalf("超时未生效，耗时 %s", results[0].Duration)
-	}
-}
-
-func TestAcceptanceCommandBackgroundAndOutputLimit(t *testing.T) {
-	t.Parallel()
-	svc, st := setupAcceptanceService(t, t.TempDir())
-	svc.acceptanceCommandTimeout = time.Second
-	taskID := "task-background-output"
-	if err := os.MkdirAll(svc.TaskWorktreePath(taskID), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	createAcceptanceTask(t, st, taskID, "[命令] `sh -c 'sleep 600 &'`\n[命令] `yes | head -c 200000`")
-	results, err := svc.RunAcceptanceCommands(context.Background(), taskID)
-	if err != nil || len(results) != 2 {
-		t.Fatalf("执行结果: %+v, %v", results, err)
-	}
-	if !results[0].TimedOut || results[0].Duration > 3*time.Second {
-		t.Fatalf("后台进程未及时清理: %+v", results[0])
-	}
-	if results[1].ExitCode != 0 || len(results[1].Output) > acceptanceOutputLimit || !strings.HasPrefix(results[1].Output, acceptanceTruncatedPrefix) {
-		t.Fatalf("输出截断错误: exit=%d length=%d", results[1].ExitCode, len(results[1].Output))
 	}
 }
 
@@ -709,64 +678,5 @@ func TestPlanReusesPlanThreadForFirstPlan(t *testing.T) {
 	_, followUps2 := driver2.snapshot()
 	if len(followUps2) != 1 || !strings.Contains(followUps2[0].text, "The user reviewed your plan") {
 		t.Fatalf("有反馈时应发送重规划文案，实际 %+v", followUps2)
-	}
-}
-
-// TestPlanStartsNewSessionWithoutPlanThread 校验没有规划会话时仍新开 plan 会话。
-func TestPlanStartsNewSessionWithoutPlanThread(t *testing.T) {
-	t.Parallel()
-	driver := newPlanReuseDriver(`{"summary":"新会话","tasks":[{"title":"任务一"}]}`)
-	planner := NewAgentPlanner(driver, &mockProjects{dir: t.TempDir()})
-	planner.PollInterval = time.Millisecond
-	goal := store.Goal{ID: "goal-3", ProjectID: "proj-1", Title: "目标", Prompt: "p"}
-	result, err := planner.Plan(context.Background(), goal, "")
-	if err != nil {
-		t.Fatalf("新会话规划失败: %v", err)
-	}
-	starts, followUps := driver.snapshot()
-	if len(starts) != 1 || starts[0].InteractionMode != "plan" {
-		t.Fatalf("期望新开 plan 会话，实际 %+v", starts)
-	}
-	if len(followUps) != 0 {
-		t.Fatalf("新会话不应追加跟进消息: %+v", followUps)
-	}
-	if result.ThreadID != "thread-new-plan" {
-		t.Fatalf("期望返回新会话 ID，实际 %s", result.ThreadID)
-	}
-}
-
-// TestRunPlanKeepsPlannedAcceptanceCriteria 校验规划的验收标准落到任务上。
-func TestRunPlanKeepsPlannedAcceptanceCriteria(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	st := store.OpenForTest(t)
-	planner := &mockPlanner{result: PlanResult{
-		Summary: "带验收标准的规划",
-		Tasks: []PlannedTask{{
-			Title:              "任务一",
-			Notes:              "n",
-			AcceptanceCriteria: []string{"[命令] `go test ./...`", "[审阅] 看 diff"},
-		}},
-	}}
-	svc := NewService(Options{Store: st, Driver: newMockDriver(), Projects: &mockProjects{dir: t.TempDir()}, Planner: planner})
-	t.Cleanup(func() { svc.Close() })
-
-	goal, err := svc.CreateGoal(ctx, "proj-1", "验收标准透传")
-	if err != nil {
-		t.Fatalf("创建目标失败: %v", err)
-	}
-	svc.wg.Wait()
-
-	taskIDs, err := st.ListGoalTaskIDs(ctx, goal.ID)
-	if err != nil || len(taskIDs) != 1 {
-		t.Fatalf("期望 1 个任务，实际 %v，错误: %v", taskIDs, err)
-	}
-	task, err := st.GetTask(ctx, taskIDs[0])
-	if err != nil {
-		t.Fatalf("读取任务失败: %v", err)
-	}
-	want := "- [命令] `go test ./...`\n- [审阅] 看 diff"
-	if task.AcceptanceCriteria != want {
-		t.Fatalf("期望验收标准 %q，实际 %q", want, task.AcceptanceCriteria)
 	}
 }

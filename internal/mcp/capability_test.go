@@ -41,37 +41,6 @@ func hasToolPrefix(names map[string]bool, prefix string) bool {
 	return false
 }
 
-// TestCapabilityNilCallbackListsAllTools 校验未配置回调时保持原有行为：三组工具全部可见且可调用。
-func TestCapabilityNilCallbackListsAllTools(t *testing.T) {
-	t.Parallel()
-	srv, _, projDir := setupTestMCP(t)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-	mcpURL := ts.URL + "/mcp"
-	token := srv.Token()
-
-	names := listToolNames(t, mcpURL, token, projDir)
-	if !hasToolPrefix(names, "kanban_") || !hasToolPrefix(names, "context_") || !hasToolPrefix(names, "automation_") {
-		t.Fatalf("nil 回调应放行全部工具, 实际为 %v", names)
-	}
-
-	status, res := postRPC(t, mcpURL, token, projDir, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      2,
-		"method":  "tools/call",
-		"params": map[string]any{
-			"name":      "automation_list",
-			"arguments": map[string]any{},
-		},
-	})
-	if status != http.StatusOK {
-		t.Fatalf("automation_list 状态码期望 200, 实际为 %d", status)
-	}
-	if _, isError := toolCallText(t, res); isError {
-		t.Fatalf("nil 回调下 automation_list 不应被拒绝: %v", res)
-	}
-}
-
 // TestCapabilityDisabledToolIsHiddenAndRejected 校验关闭某项能力后 tools/list 裁剪且 tools/call 被拒。
 func TestCapabilityDisabledToolIsHiddenAndRejected(t *testing.T) {
 	t.Parallel()

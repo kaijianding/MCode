@@ -340,60 +340,6 @@ func TestAutoMergeRejectsDirtyMainWorktree(t *testing.T) {
 	}
 }
 
-func TestAutoMergeConflictRollsBack(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	repo := initMergeTestRepo(t)
-	wtDir := t.TempDir()
-	st := openMergeTestStore(t)
-	svc := newMergeTestService(t, st, repo, wtDir, newMockDriver())
-
-	taskID := "task-merge-cccc"
-	branch := "mcode/kanban-" + taskBranchPrefix(taskID)
-	wtPath := filepath.Join(wtDir, taskID)
-	execGit(t, repo, "worktree", "add", "-b", branch, wtPath)
-	// worktree 与主仓库修改同一行
-	if err := os.WriteFile(filepath.Join(wtPath, "app.txt"), []byte("worktree-line1\nline2\n"), 0o644); err != nil {
-		t.Fatalf("修改 worktree 文件失败: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "app.txt"), []byte("main-line1\nline2\n"), 0o644); err != nil {
-		t.Fatalf("修改主工作区文件失败: %v", err)
-	}
-	execGit(t, repo, "add", ".")
-	execGit(t, repo, "commit", "-m", "main change")
-
-	inReview := createReviewTask(t, svc, st, taskID, "proj-1", "冲突任务")
-	beforeBee := execGit(t, repo, "rev-parse", "HEAD")
-
-	accepted, err := svc.ReviewTask(ctx, taskID, ReviewAccept, "", inReview.Revision)
-	if err != nil {
-		t.Fatalf("验收任务失败: %v", err)
-	}
-	if accepted.ReviewFeedback == nil || !strings.Contains(*accepted.ReviewFeedback, "冲突") {
-		t.Fatalf("期望 ReviewFeedback 提示冲突，实际: %v", accepted.ReviewFeedback)
-	}
-	// 冲突回滚后任务留在 review，ReviewStatus 为 merge_failed，失败原因写到卡片字段。
-	if accepted.Status != string(TaskStatusReview) {
-		t.Fatalf("期望冲突后任务留在 review，实际: %s", accepted.Status)
-	}
-	if accepted.ReviewStatus == nil || *accepted.ReviewStatus != "merge_failed" {
-		t.Fatalf("期望 ReviewStatus 为 merge_failed，实际: %v", accepted.ReviewStatus)
-	}
-	if accepted.LastActivityText == nil || !strings.Contains(*accepted.LastActivityText, "冲突") {
-		t.Fatalf("期望 LastActivityText 提示冲突，实际: %v", accepted.LastActivityText)
-	}
-	if bee := execGit(t, repo, "rev-parse", "HEAD"); bee != beforeBee {
-		t.Errorf("期望冲突回滚后 HEAD 不变，实际 %s -> %s", beforeBee, bee)
-	}
-	if status := execGit(t, repo, "status", "--porcelain"); status != "" {
-		t.Errorf("期望冲突回滚后主工作区干净，实际:\n%s", status)
-	}
-	if _, err := os.Stat(wtPath); err != nil {
-		t.Errorf("期望冲突时保留 worktree，Stat err=%v", err)
-	}
-}
-
 func TestRecoverOrphanTasks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

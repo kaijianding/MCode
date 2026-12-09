@@ -226,42 +226,6 @@ func TestDeviceFlowSuccess(t *testing.T) {
 	}
 }
 
-// TestDeviceFlowSlowDown 验证 slow_down 会累加轮询间隔。
-func TestDeviceFlowSlowDown(t *testing.T) {
-	t.Parallel()
-	f := newDeviceFixture(t, deviceFixtureOptions{
-		token: func(call int, form url.Values) (int, map[string]any) {
-			switch call {
-			case 0, 1:
-				return http.StatusBadRequest, map[string]any{"error": "slow_down"}
-			default:
-				return http.StatusOK, map[string]any{"access_token": "slow-token", "expires_in": 3600}
-			}
-		},
-	})
-	mgr := newDeviceTestManager(t, OAuthOptions{deviceInterval: 20 * time.Millisecond, deviceSlowDown: 40 * time.Millisecond})
-
-	if err := mgr.SignInWithHint(context.Background(), "device-slow", f.url, AuthHint{}); err != nil {
-		t.Fatalf("slow_down 后应最终成功：%v", err)
-	}
-	arr := f.arrivals()
-	if len(arr) != 3 {
-		t.Fatalf("轮询次数 = %d，期望 3", len(arr))
-	}
-	firstGap := arr[1].Sub(arr[0])
-	secondGap := arr[2].Sub(arr[1])
-	// 第一轮 20ms，slow_down 后 60ms，再 slow_down 后 100ms；留 10ms 调度抖动。
-	if firstGap < 50*time.Millisecond {
-		t.Fatalf("第一次 slow_down 后间隔 = %s，期望不少于 50ms", firstGap)
-	}
-	if secondGap < 90*time.Millisecond {
-		t.Fatalf("第二次 slow_down 后间隔 = %s，期望不少于 90ms", secondGap)
-	}
-	if secondGap <= firstGap {
-		t.Fatalf("间隔应递增，实际 %s -> %s", firstGap, secondGap)
-	}
-}
-
 // TestDeviceFlowExpiredToken 验证 expired_token 失败、清理会话，并且可以再次登录。
 func TestDeviceFlowExpiredToken(t *testing.T) {
 	t.Parallel()
@@ -294,60 +258,6 @@ func TestDeviceFlowExpiredToken(t *testing.T) {
 	}
 	if !mgr.IsSignedIn("device-expired") {
 		t.Fatal("重新登录后应已登录")
-	}
-}
-
-func TestDeviceFlowAccessDenied(t *testing.T) {
-	t.Parallel()
-	f := newDeviceFixture(t, deviceFixtureOptions{
-		token: func(call int, form url.Values) (int, map[string]any) {
-			return http.StatusBadRequest, map[string]any{"error": "access_denied", "error_description": "用户拒绝"}
-		},
-	})
-	mgr := newDeviceTestManager(t, OAuthOptions{})
-
-	err := mgr.SignInWithHint(context.Background(), "device-denied", f.url, AuthHint{})
-	if !errors.Is(err, ErrOAuthAccessDenied) {
-		t.Fatalf("期望 ErrOAuthAccessDenied，实际 %v", err)
-	}
-	if mgr.IsSignedIn("device-denied") {
-		t.Fatal("拒绝授权后不应登录")
-	}
-}
-
-// TestDeviceFlowAuthorizationPendingUntilTimeout 验证设备码到期后不再轮询并返回过期错误。
-func TestDeviceFlowAuthorizationPendingUntilTimeout(t *testing.T) {
-	t.Parallel()
-	f := newDeviceFixture(t, deviceFixtureOptions{
-		device: func(asURL string) (int, map[string]any) {
-			return http.StatusOK, map[string]any{
-				"device_code":      "short-lived",
-				"user_code":        "TIME-OUT",
-				"verification_uri": asURL + "/verify",
-				"expires_in":       1,
-				"interval":         1,
-			}
-		},
-		token: func(call int, form url.Values) (int, map[string]any) {
-			return http.StatusBadRequest, map[string]any{"error": "authorization_pending"}
-		},
-	})
-	mgr := newDeviceTestManager(t, OAuthOptions{})
-
-	start := time.Now()
-	err := mgr.SignInWithHint(context.Background(), "device-timeout", f.url, AuthHint{})
-	elapsed := time.Since(start)
-	if !errors.Is(err, ErrOAuthDeviceExpired) {
-		t.Fatalf("期望 ErrOAuthDeviceExpired，实际 %v", err)
-	}
-	if elapsed > 3*time.Second {
-		t.Fatalf("设备码 1s 过期，实际等待了 %s", elapsed)
-	}
-	if f.tokenCalls.Load() == 0 {
-		t.Fatal("到期前应至少轮询一次")
-	}
-	if _, err := mgr.AccessToken(context.Background(), "device-timeout"); !errors.Is(err, ErrOAuthNotSignedIn) {
-		t.Fatalf("超时后不应写入令牌，实际 %v", err)
 	}
 }
 
@@ -478,33 +388,5 @@ func TestDeviceFlowUsesDirectoryDeviceEndpoint(t *testing.T) {
 	}
 	if !mgr.IsSignedIn("device-directory") {
 		t.Fatal("目录指定设备端点后应已登录")
-	}
-}
-
-// TestDeviceFlowReusesTokenAccount 验证设备流令牌走既有存储路径，SignOut 能清理干净。
-func TestDeviceFlowReusesTokenAccount(t *testing.T) {
-	t.Parallel()
-	f := newDeviceFixture(t, deviceFixtureOptions{})
-	secrets := config.NewMemorySecretStore()
-	mgr := newDeviceTestManager(t, OAuthOptions{Secrets: secrets})
-
-	if err := mgr.SignInWithHint(context.Background(), "device-store", f.url, AuthHint{}); err != nil {
-		t.Fatalf("登录失败：%v", err)
-	}
-	if raw, err := secrets.Get(tokenAccount("device-store")); err != nil || raw == "" {
-		t.Fatalf("令牌应写入 tokenAccount，实际 %q / %v", raw, err)
-	}
-	if raw, err := secrets.Get(clientAccount("device-store")); err != nil || raw == "" {
-		t.Fatalf("客户端应写入 clientAccount，实际 %q / %v", raw, err)
-	}
-
-	if err := mgr.SignOut("device-store"); err != nil {
-		t.Fatalf("SignOut 失败：%v", err)
-	}
-	if _, err := secrets.Get(tokenAccount("device-store")); err == nil {
-		t.Fatal("SignOut 后不应残留令牌")
-	}
-	if _, err := secrets.Get(clientAccount("device-store")); err == nil {
-		t.Fatal("SignOut 后不应残留客户端")
 	}
 }

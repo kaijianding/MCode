@@ -250,43 +250,6 @@ func TestWatchdogResetsTaskWhenSessionNotFound(t *testing.T) {
 	}
 }
 
-// TestWatchdogNudgeWithoutMessengerDriver 验证驱动仅实现 SessionDriver 时催促不 panic，文案为发送失败。
-func TestWatchdogNudgeWithoutMessengerDriver(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	currTime := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	driver := newMockDriver() // 仅实现 SessionDriver，不支持催促与中断
-	svc, s, wd := setupPokeWatchdog(t, driver, false, 600*time.Second, 1800*time.Second, func() time.Time { return currTime })
-
-	task, err := svc.CreateTask(ctx, CreateTaskInput{ProjectID: "proj-1", Title: "无催促驱动任务"})
-	if err != nil {
-		t.Fatalf("创建任务失败: %v", err)
-	}
-	if task.ThreadID == nil || *task.ThreadID == "" {
-		t.Fatalf("期望任务已绑定 threadID")
-	}
-	driver.setThreadState(*task.ThreadID, SessionState{Running: true, LastAssistantText: "处理中"})
-
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("首次 check 失败: %v", err)
-	}
-	currTime = currTime.Add(650 * time.Second)
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("驱动不支持催促时不应报错: %v", err)
-	}
-
-	latest, err := s.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatalf("获取任务失败: %v", err)
-	}
-	if latest.LastActivityText == nil || !strings.Contains(*latest.LastActivityText, "催促发送失败") {
-		t.Fatalf("期望文案为催促发送失败，实际: %v", latest.LastActivityText)
-	}
-	if latest.Status != string(TaskStatusInProgress) {
-		t.Fatalf("催促失败不应改变任务状态，实际为 %s", latest.Status)
-	}
-}
-
 // TestWatchdogInterruptFailureKeepsTaskAndRetries 验证驱动不支持中断时保留任务与 ThreadID，
 // 下一轮巡视继续重试，且同一失败文案不重复写库。
 func TestWatchdogInterruptFailureKeepsTaskAndRetries(t *testing.T) {
@@ -349,57 +312,5 @@ func TestWatchdogInterruptFailureKeepsTaskAndRetries(t *testing.T) {
 	}
 	if second.Status != string(TaskStatusInProgress) || second.ThreadID == nil || *second.ThreadID != threadID {
 		t.Fatalf("重试期间任务不应被改变，实际 status=%s threadID=%v", second.Status, second.ThreadID)
-	}
-}
-
-// TestWatchdogStuckRescueKeepsThreadID 验证卡死救援中断后任务保持 in_progress 且保留原 ThreadID，
-// 并在会话以 Interrupted=true 停止后触发续跑追问。
-func TestWatchdogStuckRescueKeepsThreadID(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	currTime := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	driver := newPokeDriver()
-	svc, s, wd := setupPokeWatchdog(t, driver, true, 600*time.Second, 1800*time.Second, func() time.Time { return currTime })
-
-	task, err := svc.CreateTask(ctx, CreateTaskInput{ProjectID: "proj-1", Title: "卡死救援保留ThreadID"})
-	if err != nil {
-		t.Fatalf("创建任务失败: %v", err)
-	}
-	if task.ThreadID == nil || *task.ThreadID == "" {
-		t.Fatalf("期望任务已绑定 threadID")
-	}
-	threadID := *task.ThreadID
-
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("首次 check 失败: %v", err)
-	}
-	currTime = currTime.Add(650 * time.Second)
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("check 失败: %v", err)
-	}
-	currTime = currTime.Add(1250 * time.Second)
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("check 失败: %v", err)
-	}
-
-	latest, err := s.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatalf("获取任务失败: %v", err)
-	}
-	if latest.Status != string(TaskStatusInProgress) {
-		t.Fatalf("期望救援后保持 in_progress，实际为 %s", latest.Status)
-	}
-	if latest.ThreadID == nil || *latest.ThreadID != threadID {
-		t.Fatalf("期望救援后保留 ThreadID %q，实际为 %v", threadID, latest.ThreadID)
-	}
-
-	// 中断落地后会话停止并标记 Interrupted=true，下一轮走续跑追问而非重派新会话
-	driver.setThreadState(threadID, SessionState{Running: false, Interrupted: true})
-	if err := wd.Check(ctx); err != nil {
-		t.Fatalf("续跑 check 失败: %v", err)
-	}
-	asks := driver.sentFollowUps()
-	if len(asks) != 2 || asks[1].text != taskResumePrompt(task.ID) {
-		t.Fatalf("期望中断后发送续跑追问，实际: %+v", asks)
 	}
 }

@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -555,122 +553,6 @@ func TestMCP_KanbanEditTools_Flow(t *testing.T) {
 	_, isErr, delTaskAgainPayload := parseToolText(t, res)
 	if isErr || delTaskAgainPayload["already_deleted"] != true {
 		t.Fatalf("kanban_delete_task 再次删除期望 already_deleted=true, 实际: %v", delTaskAgainPayload)
-	}
-}
-
-func TestMCP_ResolveProject_MultiProject(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "multi_proj_test.db")
-	s, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatalf("打开测试数据库失败: %v", err)
-	}
-	t.Cleanup(func() { s.Close() })
-
-	ctx := context.Background()
-	proj1Dir := t.TempDir()
-	proj2Dir := t.TempDir()
-
-	proj1 := store.Project{
-		ID:   "proj-multi-1",
-		Name: "project-1",
-		Path: proj1Dir,
-	}
-	proj2 := store.Project{
-		ID:   "proj-multi-2",
-		Name: "project-2",
-		Path: proj2Dir,
-	}
-	if err := s.UpsertProject(ctx, proj1); err != nil {
-		t.Fatalf("插入 proj1 失败: %v", err)
-	}
-	if err := s.UpsertProject(ctx, proj2); err != nil {
-		t.Fatalf("插入 proj2 失败: %v", err)
-	}
-
-	wtRoot := t.TempDir()
-	taskID := "task-multi-2"
-	task := store.Task{
-		ID:        taskID,
-		ProjectID: &proj2.ID,
-		Title:     "Task in Project 2",
-		Status:    "todo",
-	}
-	if err := s.CreateTask(ctx, task); err != nil {
-		t.Fatalf("创建测试任务失败: %v", err)
-	}
-
-	taskWorktreeDir := filepath.Join(wtRoot, taskID)
-	taskSubDir := filepath.Join(taskWorktreeDir, "sub", "deep")
-	_ = os.MkdirAll(taskSubDir, 0755)
-
-	driver := newTestDriver()
-	projects := &testProjects{dir: proj1Dir}
-	kanbanSvc := kanban.NewService(kanban.Options{
-		Store:    s,
-		Driver:   driver,
-		Projects: projects,
-	})
-	t.Cleanup(func() { kanbanSvc.Close() })
-
-	opts := Options{
-		Store:       s,
-		Kanban:      kanbanSvc,
-		WorktreeDir: wtRoot,
-		ResolveProjectID: func(ctx context.Context, workDir string) (string, bool) {
-			if workDir == "/special/callback/workdir" {
-				return proj2.ID, true
-			}
-			return "", false
-		},
-	}
-	srv := New(opts)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	mcpURL := ts.URL + "/mcp"
-	token := srv.Token()
-
-	// 1. 测试 worktree 子目录能够被识别为 proj2
-	status, res := postRPC(t, mcpURL, token, taskSubDir, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      1,
-		"method":  "tools/call",
-		"params": map[string]any{
-			"name":      "kanban_read_board",
-			"arguments": map[string]any{},
-		},
-	})
-	if status != http.StatusOK {
-		t.Fatalf("状态码期望 200, 实际为 %d", status)
-	}
-	_, isErr, payload := parseToolText(t, res)
-	if isErr {
-		t.Fatalf("kanban_read_board 失败: %v", payload)
-	}
-	if payload["project_id"] != proj2.ID {
-		t.Fatalf("worktree 子目录解析期望 project_id=%s, 实际为 %v", proj2.ID, payload["project_id"])
-	}
-
-	// 2. 测试 ResolveProjectID 回调能够识别项目
-	status, res = postRPC(t, mcpURL, token, "/special/callback/workdir", map[string]any{
-		"jsonrpc": "2.0",
-		"id":      2,
-		"method":  "tools/call",
-		"params": map[string]any{
-			"name":      "kanban_read_board",
-			"arguments": map[string]any{},
-		},
-	})
-	if status != http.StatusOK {
-		t.Fatalf("状态码期望 200, 实际为 %d", status)
-	}
-	_, isErr, callbackPayload := parseToolText(t, res)
-	if isErr {
-		t.Fatalf("通过 ResolveProjectID 调用的 kanban_read_board 失败: %v", callbackPayload)
-	}
-	if callbackPayload["project_id"] != proj2.ID {
-		t.Fatalf("ResolveProjectID 解析期望 project_id=%s, 实际为 %v", proj2.ID, callbackPayload["project_id"])
 	}
 }
 

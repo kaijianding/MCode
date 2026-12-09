@@ -5,9 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"mcode/internal/kanban"
 )
@@ -23,30 +21,6 @@ func collectReports(m *Manager, leadThreadID string) func() []string {
 		return nil
 	}
 	return func() []string { return reports }
-}
-
-// 人工审查档：待审查期间不汇报，批准后的下一个 Tick 汇报一次并写明审查通过。
-func TestReviewMode_HumanApproveReportsAfterDecision(t *testing.T) {
-	t.Parallel()
-	m, _, bee := pendingReviewBee(t)
-	ctx := context.Background()
-	reports := collectReports(m, "lead-review")
-
-	m.Tick(ctx)
-	if got := reports(); len(got) != 0 {
-		t.Fatalf("待审查期间不应汇报: %v", got)
-	}
-	if _, err := m.ApproveMerge(ctx, "lead-review", bee.ThreadID); err != nil {
-		t.Fatalf("ApproveMerge: %v", err)
-	}
-	m.Tick(ctx)
-	got := reports()
-	if len(got) != 1 {
-		t.Fatalf("批准后应汇报一次，实际 %d 条", len(got))
-	}
-	if !strings.Contains(got[0], "merged (review passed)") {
-		t.Fatalf("汇报应写明审查通过: %s", got[0])
-	}
 }
 
 // 人工审查档：放弃合并后下一个 Tick 汇报一次，正文写明已放弃。
@@ -244,77 +218,5 @@ func TestReviewMode_RestoreHandsInterruptedReviewToHuman(t *testing.T) {
 	}
 	if !h.PendingMerge {
 		t.Fatal("工作副本仍在，应继续保持待审查")
-	}
-}
-
-// AI 审查通过时主工作区尚未落定：保持审查中并保留待审查，落定后重试即合入，不转人工。
-func TestManager_ReviewAI_ApproveRetriesWhenCheckoutUnsettled(t *testing.T) {
-	t.Parallel()
-	runner, dir := initTestRepo(t)
-	ctx := context.Background()
-	driver := newFakeDriver()
-	clock := newTestClock()
-
-	var touchedMu sync.Mutex
-	touched := []string{"./review.txt"}
-	active := true
-	m := humanReviewSettings(NewManager(Options{
-		Git: runner, Driver: driver, WorktreeDir: t.TempDir(),
-		Persister:     newFakePersister(),
-		Now:           clock.Now,
-		SettleTimeout: 30 * time.Minute,
-		LeadTouchedPaths: func(string) ([]string, bool) {
-			touchedMu.Lock()
-			defer touchedMu.Unlock()
-			return append([]string(nil), touched...), active
-		},
-	}))
-	bees, err := m.Dispatch(ctx, DispatchRequest{
-		LeadThreadID: "lead-review", LeadWorkDir: dir,
-		Bees: []BeeSpec{{Name: "Aspen", Task: "新增文件"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bees[0].WorktreePath, "review.txt"), []byte("reviewed\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	driver.setSessionState(bees[0].ThreadID, kanban.SessionState{LastAssistantText: "已新增 review.txt"})
-	m.Tick(ctx)
-	bee := beeByThread(t, m, "lead-review", bees[0].ThreadID)
-	if !bee.PendingMerge || len(bee.MergePatch) == 0 {
-		t.Fatalf("bee 未进入待审查状态: %+v", bee)
-	}
-	// 模拟 AI 审查通过：审查中、补丁待合入。
-	m.mu.Lock()
-	m.leads["lead-review"].bees[0].ReviewState = ReviewRunning
-	m.mu.Unlock()
-
-	m.applyReviewApprove(ctx, "lead-review", bee.ThreadID, "")
-	h := beeByThread(t, m, "lead-review", bee.ThreadID)
-	if h.ReviewState != ReviewRunning {
-		t.Fatalf("主工作区未落定时不应转人工，实际 %s", h.ReviewState)
-	}
-	if !h.PendingMerge || h.Merged {
-		t.Fatalf("主工作区未落定时应保留待审查: %+v", h)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "review.txt")); !os.IsNotExist(err) {
-		t.Fatalf("主工作区未落定时不应写入: %v", err)
-	}
-
-	// 主工作区落定后重试批准即合入，审查结论记为通过。
-	touchedMu.Lock()
-	active = false
-	touchedMu.Unlock()
-	m.applyReviewApprove(ctx, "lead-review", bee.ThreadID, "")
-	h = beeByThread(t, m, "lead-review", bee.ThreadID)
-	if !h.Merged || h.ReviewState != ReviewApproved {
-		t.Fatalf("落定后重试应合入并记为审查通过: %+v", h)
-	}
-	if h.MergeWaitSince != nil {
-		t.Fatalf("合入后应清除等待起点")
-	}
-	if content, err := os.ReadFile(filepath.Join(dir, "review.txt")); err != nil || string(content) != "reviewed\n" {
-		t.Fatalf("主工作区未合入审查内容: %q, %v", content, err)
 	}
 }

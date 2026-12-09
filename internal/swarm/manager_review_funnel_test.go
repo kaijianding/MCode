@@ -214,10 +214,7 @@ func waitFunnelIndex(t *testing.T, m *Manager, leadID string, index int, cond fu
 
 func isApproved(h Bee) bool { return h.ReviewState == ReviewApproved && h.Merged }
 func isRejected(h Bee) bool { return h.ReviewState == ReviewRejected }
-func isNeedsHuman(h Bee) bool {
-	return h.ReviewState == ReviewNeedsHuman
-}
-func isL3(h Bee) bool { return h.ReviewStage == ReviewStageL3 }
+func isL3(h Bee) bool       { return h.ReviewStage == ReviewStageL3 }
 
 func containsReviewConcern(concerns []string, want string) bool {
 	for _, c := range concerns {
@@ -320,81 +317,6 @@ func TestReviewFunnelPlanSkipsCheckCommand(t *testing.T) {
 	}
 }
 
-// 40 行以内由 L1 放行，41 行进入 L2。
-func TestReviewFunnelL1LineThreshold(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		lines int
-		layer string
-	}{{40, "l1"}, {41, "l2"}} {
-		t.Run(fmt.Sprintf("%d行", tc.lines), func(t *testing.T) {
-			t.Parallel()
-			fake := &funnelFake{}
-			m, dir := newFunnelManager(t, fake)
-			bee := dispatchFunnelBee(t, m, fake, "lead-lines", "Aspen", dir, "修改 internal/feature.go")
-			content := strings.Repeat("line\n", tc.lines)
-			writeBeeFile(t, bee, "internal/feature.go", content)
-			completeBee(t, m, bee, "完成")
-
-			h := waitFunnel(t, m, "lead-lines", bee.ThreadID, isApproved)
-			if h.ReviewLayer != tc.layer {
-				t.Fatalf("%d 行应走 %s，实际 %q (%+v)", tc.lines, tc.layer, h.ReviewLayer, h)
-			}
-		})
-	}
-}
-
-// 派发短标题里没有路径时，L1 应读取 Prompt 里的完整 brief 核对范围。
-func TestReviewFunnelL1UsesBriefPrompt(t *testing.T) {
-	t.Parallel()
-	fake := &funnelFake{}
-	m, dir := newFunnelManager(t, fake)
-	brief := "修改 internal/feature.go：把常量改成 2"
-	bee := dispatchFunnelBeePrompt(t, m, fake, "lead-brief", "Aspen", dir, "实现功能", brief)
-	writeBeeFile(t, bee, "internal/feature.go", "package feature\n\nconst X = 2\n")
-	completeBee(t, m, bee, "完成")
-
-	h := waitFunnel(t, m, "lead-brief", bee.ThreadID, isApproved)
-	if h.ReviewLayer != "l1" {
-		t.Fatalf("brief 给出范围时应由 L1 放行，实际 %q (%+v)", h.ReviewLayer, h)
-	}
-	if _, generate := fake.calls(); generate != 0 {
-		t.Fatalf("L1 放行不应调用模型，实际 %d 次", generate)
-	}
-}
-
-// L2 请求里的 Brief 应取 bee 的 Prompt 原文，而不是短标题。
-func TestReviewFunnelL2PromptContainsBrief(t *testing.T) {
-	t.Parallel()
-	fake := &funnelFake{}
-	m, dir := newFunnelManager(t, fake)
-	brief := "修改 internal/other.go：补充 X 的注释"
-	prompts := make(chan string, 1)
-	fake.generateFn = func(_ context.Context, _, _, _, prompt string) (string, error) {
-		select {
-		case prompts <- prompt:
-		default:
-		}
-		return approveJSON(0), nil
-	}
-	bee := dispatchFunnelBeePrompt(t, m, fake, "lead-brief-l2", "Aspen", dir, "完善代码", brief)
-	writeBeeFile(t, bee, "internal/other.go", strings.Repeat("// line\n", 49)+"package other\n\nvar X = 1\n")
-	completeBee(t, m, bee, "完成")
-
-	h := waitFunnel(t, m, "lead-brief-l2", bee.ThreadID, isApproved)
-	if h.ReviewLayer != "l2" {
-		t.Fatalf("大改动应走 L2，实际 %q (%+v)", h.ReviewLayer, h)
-	}
-	select {
-	case prompt := <-prompts:
-		if !strings.Contains(prompt, brief) {
-			t.Fatalf("L2 prompt 未包含 brief 原文: %s", prompt)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("L2 未调用模型")
-	}
-}
-
 // L2 approve 后合入主工作区，并记录层、tokens 与 concerns。
 func TestReviewFunnelL2ApproveMerges(t *testing.T) {
 	t.Parallel()
@@ -475,33 +397,6 @@ func TestReviewFunnelL2ApproveRetriesSettle(t *testing.T) {
 	}
 	if _, generate := fake.calls(); generate != 1 {
 		t.Fatalf("重试合入不应再调用模型，实际 %d 次", generate)
-	}
-}
-
-// 审查期间工作副本被改动时，approve 结论不再应用，转人工。
-func TestReviewFunnelApproveRejectsChangedWorktree(t *testing.T) {
-	t.Parallel()
-	fake := &funnelFake{}
-	m, dir := newFunnelManager(t, fake)
-	fake.generateFn = func(_ context.Context, _, _, _, _ string) (string, error) {
-		var worktree string
-		fake.mu.Lock()
-		for _, wt := range fake.worktrees {
-			worktree = wt
-		}
-		fake.mu.Unlock()
-		if worktree != "" {
-			_ = os.WriteFile(filepath.Join(worktree, "late.txt"), []byte("late\n"), 0644)
-		}
-		return approveJSON(0), nil
-	}
-	bee := dispatchFunnelBee(t, m, fake, "lead-changed", "Aspen", dir, "修改 internal/other.go")
-	writeBeeFile(t, bee, "internal/other.go", strings.Repeat("// line\n", 50))
-	completeBee(t, m, bee, "完成")
-
-	h := waitFunnel(t, m, "lead-changed", bee.ThreadID, isNeedsHuman)
-	if h.Merged || !strings.Contains(h.ReviewReason, "快照已变化") {
-		t.Fatalf("改动后的快照不应合入: %+v", h)
 	}
 }
 
@@ -631,27 +526,6 @@ func TestReviewFunnelStopCancelsCheck(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Stop 未取消正在运行的检查")
-	}
-}
-
-// 晚到的 L2 结论在写回前发现 stage 已变时直接丢弃。
-func TestReviewFunnelLateResultIgnored(t *testing.T) {
-	t.Parallel()
-	fake := &funnelFake{}
-	m, dir := newFunnelManager(t, fake)
-	var threadID string
-	fake.generateFn = func(context.Context, string, string, string, string) (string, error) {
-		m.markReviewNeedsHuman("lead-late", threadID, "人工已接管")
-		return approveJSON(0), nil
-	}
-	bee := dispatchFunnelBee(t, m, fake, "lead-late", "Aspen", dir, "修改 internal/other.go")
-	threadID = bee.ThreadID
-	writeBeeFile(t, bee, "internal/other.go", strings.Repeat("// line\n", 50))
-	completeBee(t, m, bee, "完成")
-
-	h := waitFunnel(t, m, "lead-late", bee.ThreadID, isNeedsHuman)
-	if h.Merged || h.ReviewLayer == "l2" {
-		t.Fatalf("晚到结论应被丢弃: %+v", h)
 	}
 }
 

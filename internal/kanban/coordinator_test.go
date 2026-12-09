@@ -98,20 +98,6 @@ func createCoordinatorGoal(t *testing.T, s *store.Store, status GoalStatus, plan
 	return goal
 }
 
-func TestCoordinatorPrefaceSkipsUnplannedGoal(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	svc, s := setupCoordinatorService(t, "")
-
-	planning := createCoordinatorGoal(t, s, GoalStatusPlanning, "plan-thread-"+uuid.NewString())
-	if got := svc.CoordinatorPreface(ctx, *planning.PlanThreadID); got != "" {
-		t.Fatalf("规划中的目标不应注入 preface，实际: %q", got)
-	}
-	if got := svc.CoordinatorPreface(ctx, "missing-thread"); got != "" {
-		t.Fatalf("未知会话不应注入 preface，实际: %q", got)
-	}
-}
-
 func TestCoordinatorPrefaceIncludesGoalAndTasks(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

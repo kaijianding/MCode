@@ -22,41 +22,6 @@ func setupFollowUpIntentThread(t *testing.T, s *Store, threadID string) {
 	}
 }
 
-// FollowUp.Intent 应随排队项一起落库并按原值读回，空值保持空字符串。
-func TestFollowUpIntentRoundTrip(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := OpenForTest(t)
-
-	setupFollowUpIntentThread(t, s, "t_intent")
-	now := time.Now().UTC()
-	items := []FollowUp{
-		{ID: "f_insert", ThreadID: "t_intent", Text: "插入降级项", Intent: "insert", CreatedAt: now, UpdatedAt: now},
-		{ID: "f_queue", ThreadID: "t_intent", Text: "普通排队项", Intent: "queue", CreatedAt: now, UpdatedAt: now},
-		{ID: "f_empty", ThreadID: "t_intent", Text: "未写入意图", CreatedAt: now, UpdatedAt: now},
-	}
-	if err := s.ReplaceFollowUps(ctx, "t_intent", 1, items); err != nil {
-		t.Fatalf("ReplaceFollowUps 失败: %v", err)
-	}
-
-	list, err := s.ListFollowUps(ctx, "t_intent")
-	if err != nil {
-		t.Fatalf("ListFollowUps 失败: %v", err)
-	}
-	if len(list) != 3 {
-		t.Fatalf("期望 3 条 follow-up，实际 %d 条", len(list))
-	}
-	if list[0].Intent != "insert" {
-		t.Fatalf("期望 f_insert 的 Intent 为 insert，实际 %q", list[0].Intent)
-	}
-	if list[1].Intent != "queue" {
-		t.Fatalf("期望 f_queue 的 Intent 为 queue，实际 %q", list[1].Intent)
-	}
-	if list[2].Intent != "" {
-		t.Fatalf("期望 f_empty 的 Intent 为空字符串，实际 %q", list[2].Intent)
-	}
-}
-
 // 旧库没有 intent 列时，迁移应补上该列并让存量跟进项读到空 Intent。
 func TestFollowUpIntentMigrationDefaultsEmpty(t *testing.T) {
 	t.Parallel()

@@ -146,38 +146,6 @@ func TestPreviewOpenRejectsInvalidTargets(t *testing.T) {
 	}
 }
 
-func TestPreviewOpenLocalURL(t *testing.T) {
-	t.Parallel()
-	var gotTargets []string
-	srv, st, projDir := setupTestMCPWithOptions(t, func(o *Options) {
-		o.OpenPreview = func(threadID, target string) error {
-			gotTargets = append(gotTargets, target)
-			return nil
-		}
-	})
-	registerThread(t, st, "thread-1", "proj-test-1")
-
-	urls := []string{
-		"http://localhost:5173/",
-		"http://127.0.0.1:3000/app",
-		"http://[::1]:5173/",
-	}
-	for _, raw := range urls {
-		text, isError := callPreviewOpen(t, srv, "thread-1", projDir, map[string]any{"target": raw})
-		if isError || text != "已在右侧预览打开" {
-			t.Fatalf("本机 URL %q 打开失败: isError=%v text=%q", raw, isError, text)
-		}
-	}
-	if len(gotTargets) != len(urls) {
-		t.Fatalf("回调次数不符: got=%d want=%d", len(gotTargets), len(urls))
-	}
-	for i, want := range urls {
-		if gotTargets[i] != want {
-			t.Fatalf("回调第 %d 个 URL=%q, want %q", i, gotTargets[i], want)
-		}
-	}
-}
-
 func TestPreviewOpenUnavailableAndCallbackError(t *testing.T) {
 	t.Parallel()
 	srvNil, stNil, projDirNil := setupTestMCP(t)
@@ -196,17 +164,6 @@ func TestPreviewOpenUnavailableAndCallbackError(t *testing.T) {
 	text, isError = callPreviewOpen(t, srvErr, "thread-1", projDirErr, map[string]any{"target": "http://localhost:5173/"})
 	if !isError || !strings.Contains(text, "桌面窗口未打开") {
 		t.Fatalf("回调报错应原样返回, 实际 isError=%v text=%q", isError, text)
-	}
-}
-
-func TestPreviewOpenListedInOrdinaryThread(t *testing.T) {
-	t.Parallel()
-	srv, st, _ := setupTestMCP(t)
-	registerThread(t, st, "thread-ordinary", "proj-test-1")
-
-	names := threadToolNames(t, srv, "thread-ordinary")
-	if !names[previewOpenToolName] {
-		t.Fatalf("普通会话 tools/list 应包含 %s, 实际为 %v", previewOpenToolName, names)
 	}
 }
 

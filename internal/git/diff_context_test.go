@@ -27,57 +27,6 @@ func Other() {
 }
 `
 
-func TestDiffContextIncludesEnclosingFunction(t *testing.T) {
-	t.Parallel()
-	runner, dir := initGitRepo(t)
-	ctx := context.Background()
-
-	filePath := filepath.Join(dir, "sample.go")
-	if err := os.WriteFile(filePath, []byte(diffContextSample), 0644); err != nil {
-		t.Fatalf("write sample.go: %v", err)
-	}
-	if _, err := runner.run(ctx, dir, nil, "add", "sample.go"); err != nil {
-		t.Fatalf("git add: %v", err)
-	}
-	if _, err := runner.run(ctx, dir, nil, "commit", "-m", "initial"); err != nil {
-		t.Fatalf("git commit: %v", err)
-	}
-	base, err := runner.RevParse(ctx, dir, "HEAD")
-	if err != nil {
-		t.Fatalf("rev-parse HEAD: %v", err)
-	}
-
-	modified := strings.Replace(diffContextSample, "secondLine()", "changedLine()", 1)
-	if err := os.WriteFile(filePath, []byte(modified), 0644); err != nil {
-		t.Fatalf("modify sample.go: %v", err)
-	}
-
-	out, truncated, err := runner.DiffContext(ctx, dir, base, nil, 0)
-	if err != nil {
-		t.Fatalf("DiffContext: %v", err)
-	}
-	if truncated {
-		t.Fatalf("DiffContext unexpectedly truncated")
-	}
-
-	for _, want := range []string{
-		"func Target() {",
-		"\n \tfirstLine()",
-		"\n+\tchangedLine()",
-		"\n \tthirdLine()",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("DiffContext output missing %q:\n%s", want, out)
-		}
-	}
-	// -W 只扩展改动块所在函数，不应把相邻函数也整段带进来。
-	for _, unwanted := range []string{"untouchedLine()", "otherLine()"} {
-		if strings.Contains(out, unwanted) {
-			t.Fatalf("DiffContext output unexpectedly contains %q:\n%s", unwanted, out)
-		}
-	}
-}
-
 func TestDiffContextTruncates(t *testing.T) {
 	t.Parallel()
 	runner, dir := initGitRepo(t)

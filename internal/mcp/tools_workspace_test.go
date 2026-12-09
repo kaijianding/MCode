@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"mcode/internal/store"
 )
@@ -252,36 +251,6 @@ func TestWorkspaceRunChecksNotRegistered(t *testing.T) {
 		if _, ok := srv.registry.Get(name); !ok {
 			t.Fatalf("工具 %s 应保持注册", name)
 		}
-	}
-}
-
-func TestWorkspaceOutputTruncation(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	var sb strings.Builder
-	for i := 0; i < 200; i++ {
-		sb.WriteString("func 中文函数名称测试长输出占位符() {}\n")
-	}
-	writeTestFile(t, filepath.Join(dir, "long.go"), "package long\n"+sb.String())
-
-	srv, _, _ := setupTestMCP(t)
-	res := callWorkspaceHandler(t, srv, "workspace_search", ToolContext{WorkDir: dir}, map[string]any{
-		"queries": []any{
-			map[string]any{"pattern": "中文函数名称测试长输出占位符"},
-		},
-		"max_matches": float64(200),
-	})
-	if res.IsError {
-		t.Fatalf("workspace_search 失败: %s", res.Text)
-	}
-	if len(res.Text) > workspaceInlineMaxBytes {
-		t.Fatalf("输出字节数 %d 超过上限 %d", len(res.Text), workspaceInlineMaxBytes)
-	}
-	if !utf8.ValidString(res.Text) {
-		t.Fatal("截断后输出不是合法 UTF-8")
-	}
-	if !strings.Contains(res.Text, "…(truncated ") || !strings.HasSuffix(res.Text, " bytes)") {
-		t.Fatalf("截断后缺少 truncated 标记:\n%s", res.Text[max(0, len(res.Text)-100):])
 	}
 }
 

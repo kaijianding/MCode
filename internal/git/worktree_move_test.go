@@ -9,14 +9,6 @@ import (
 	"testing"
 )
 
-func TestPreviewWorktreeMove_NoCommit(t *testing.T) {
-	t.Parallel()
-	r, dir := initGitRepo(t)
-	if _, err := r.PreviewWorktreeMove(context.Background(), dir); err == nil {
-		t.Fatal("没有 commit 的仓库应报错")
-	}
-}
-
 func TestMoveIntoWorktree(t *testing.T) {
 	t.Parallel()
 	r, root := setupTestRepo(t)

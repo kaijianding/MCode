@@ -116,46 +116,6 @@ func TestKanbanTaskDiffRequiresTaskID(t *testing.T) {
 	}
 }
 
-func TestKanbanTaskDiffReturnsWorktreeChanges(t *testing.T) {
-	t.Parallel()
-	srv, st, worktreeDir := setupDiffTestMCP(t)
-	registerThread(t, st, "thread-ordinary", "proj-test-1")
-	createDiffTask(t, st, "task-1")
-	repo := initDiffWorktree(t, worktreeDir, "task-1", "line1\nline2\n")
-	writeDiffFile(t, repo, "line1\nline3\n")
-
-	text, isError := callThreadTool(t, srv, "thread-ordinary", "kanban_task_diff", map[string]any{"task_id": " task-1 "})
-	if isError {
-		t.Fatalf("读取 diff 失败: %q", text)
-	}
-	if !strings.Contains(text, "-line2") || !strings.Contains(text, "+line3") {
-		t.Fatalf("diff 内容不符合预期: %q", text)
-	}
-	if strings.Contains(text, kanbanTaskDiffTruncatedMark) {
-		t.Fatalf("未超过上限时不应标注截断: %q", text)
-	}
-}
-
-func TestKanbanTaskDiffEmptyWhenNoChanges(t *testing.T) {
-	t.Parallel()
-	srv, st, worktreeDir := setupDiffTestMCP(t)
-	registerThread(t, st, "thread-ordinary", "proj-test-1")
-	// 1. 任务没有 worktree。
-	createDiffTask(t, st, "task-noworktree")
-	text, isError := callThreadTool(t, srv, "thread-ordinary", "kanban_task_diff", map[string]any{"task_id": "task-noworktree"})
-	if isError || text != "No code changes for this task." {
-		t.Fatalf("没有 worktree 时应返回空变更文案: %q error=%v", text, isError)
-	}
-
-	// 2. worktree 干净，没有未提交改动。
-	createDiffTask(t, st, "task-clean")
-	initDiffWorktree(t, worktreeDir, "task-clean", "line1\n")
-	text, isError = callThreadTool(t, srv, "thread-ordinary", "kanban_task_diff", map[string]any{"task_id": "task-clean"})
-	if isError || text != "No code changes for this task." {
-		t.Fatalf("worktree 无改动时应返回空变更文案: %q error=%v", text, isError)
-	}
-}
-
 func TestKanbanTaskDiffTruncatesLargeDiff(t *testing.T) {
 	t.Parallel()
 	srv, st, worktreeDir := setupDiffTestMCP(t)

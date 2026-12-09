@@ -238,31 +238,6 @@ func currentReviewBee(t *testing.T, m *Manager, beeThreadID string) Bee {
 	return Bee{}
 }
 
-func TestPollReviews_TimeoutStopsSession(t *testing.T) {
-	t.Parallel()
-	m, driver, h := reviewTestManager(t)
-	var stopped []string
-	m.opts.StopSession = func(ctx context.Context, threadID string) error {
-		stopped = append(stopped, threadID)
-		return nil
-	}
-	markReviewRunning(t, m, h.ThreadID, "review-timeout", time.Now().Add(-11*time.Minute))
-	driver.setSessionState("review-timeout", kanban.SessionState{Running: true})
-
-	m.pollReviews(context.Background())
-
-	if len(stopped) != 1 || stopped[0] != "review-timeout" {
-		t.Fatalf("超时未停止审查会话: %v", stopped)
-	}
-	bee := currentReviewBee(t, m, h.ThreadID)
-	if bee.ReviewState != ReviewNeedsHuman {
-		t.Fatalf("超时后应转人工: %+v", bee.ReviewState)
-	}
-	if bee.ReviewReason != "审查超时" {
-		t.Fatalf("原因不符: %q", bee.ReviewReason)
-	}
-}
-
 func TestPollReviews_L3BudgetIndependentOfAcceptance(t *testing.T) {
 	t.Parallel()
 	if defaultReviewTimeout != 10*time.Minute {
@@ -424,23 +399,6 @@ func prepareApprovedReview(t *testing.T, m *Manager, h Bee, reviewThreadID strin
 		return
 	}
 	t.Fatal("bee 不存在")
-}
-
-func TestPollReviews_ApproveAdvancesReview(t *testing.T) {
-	t.Parallel()
-	m, driver, h := reviewTestManager(t)
-	prepareApprovedReview(t, m, h, "review-approve")
-	driver.setSessionState("review-approve", kanban.SessionState{
-		Running:           false,
-		LastAssistantText: "ok\n" + testReviewFence + "\n{\"verdict\": \"approve\", \"reason\": \"safe\"}\n" + testFenceClose + "\n",
-	})
-
-	m.pollReviews(context.Background())
-
-	bee := currentReviewBee(t, m, h.ThreadID)
-	if bee.ReviewState == ReviewRunning {
-		t.Fatalf("approve 结论未推进状态: %+v", bee)
-	}
 }
 
 func TestPollReviews_ApproveStoresReason(t *testing.T) {

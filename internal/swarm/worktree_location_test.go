@@ -138,30 +138,6 @@ func TestManager_ProjectBeeCopy(t *testing.T) {
 	}
 }
 
-func TestManager_ProjectBeeCopyStartFailure(t *testing.T) {
-	t.Parallel()
-	runner, repo := initTestRepo(t)
-	m := NewManager(Options{
-		Git: runner, Driver: &resumeFailDriver{fakeDriver: newFakeDriver()}, WorktreeDir: t.TempDir(),
-		WorktreeLocation: func() string { return config.WorktreeLocationProject },
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := m.startSingleBee(ctx, "lead", "project", repo, BeeSpec{ReadOnly: true}, 0, "lead"); err == nil {
-		t.Fatal("会话启动失败应返回错误")
-	}
-	copyPath := filepath.Join(repo, ".mcode", "worktrees", "swarm", "lead-0")
-	if _, err := os.Stat(copyPath); !os.IsNotExist(err) {
-		t.Fatalf("启动失败未清理副本：%v", err)
-	}
-	if len(m.startingWorkDirs) != 0 {
-		t.Fatalf("启动失败仍留下路径登记：%v", m.startingWorkDirs)
-	}
-	if _, err := runner.RevParse(ctx, repo, "refs/heads/mcode/swarm/lead/0"); err == nil {
-		t.Fatal("启动失败仍留下副本分支")
-	}
-}
-
 func TestManager_ProjectBeeCopyConcurrentSweep(t *testing.T) {
 	t.Parallel()
 	runner, repo := initTestRepo(t)

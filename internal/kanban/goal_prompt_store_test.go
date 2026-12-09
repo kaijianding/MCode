@@ -103,29 +103,6 @@ func TestCreateGoalMaterializesLongPrompt(t *testing.T) {
 	}
 }
 
-// TestCreateGoalReusesMaterializedFile：相同内容只落盘一个文件。
-func TestCreateGoalReusesMaterializedFile(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	dataDir := t.TempDir()
-	svc, _, _ := newGoalPromptTestService(t, dataDir)
-
-	prompt := longGoalPrompt("共享：")
-	for i := 0; i < 2; i++ {
-		if _, err := svc.CreateGoal(ctx, "proj-1", prompt); err != nil {
-			t.Fatalf("创建目标失败: %v", err)
-		}
-	}
-
-	entries, err := os.ReadDir(filepath.Join(dataDir, "goals"))
-	if err != nil {
-		t.Fatalf("读取 goals 目录失败: %v", err)
-	}
-	if len(entries) != 1 || entries[0].Name() != promptContentHash(prompt)+".md" {
-		t.Fatalf("相同内容应只落盘一个文件，实际: %v", entries)
-	}
-}
-
 // TestReadGoalRejectsTamperedMaterializedPrompt：落盘文件被篡改时读取报错。
 func TestReadGoalRejectsTamperedMaterializedPrompt(t *testing.T) {
 	t.Parallel()

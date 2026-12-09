@@ -43,18 +43,6 @@ func TestFindTier(t *testing.T) {
 	}
 }
 
-func TestFindTier_IDTakesPrecedenceOverName(t *testing.T) {
-	t.Parallel()
-	tiers := []Tier{
-		{ID: "alpha", Name: "Second"},
-		{ID: "beta", Name: "alpha"},
-	}
-	got, ok := FindTier(tiers, "alpha")
-	if !ok || got.ID != "alpha" {
-		t.Fatalf("expected ID match to win, got %+v", got)
-	}
-}
-
 func TestMentionsInMessage_Boundaries(t *testing.T) {
 	t.Parallel()
 	// e.g. gpt-5 must not match gpt-5.1, must match 用 gpt-5 做

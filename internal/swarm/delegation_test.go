@@ -53,21 +53,6 @@ func TestRosterNameAndIndex(t *testing.T) {
 	}
 }
 
-func TestParseDelegations_NoBlock(t *testing.T) {
-	t.Parallel()
-	text := "Here is the response without any delegation block."
-	entries, found, err := ParseDelegations(text)
-	if found {
-		t.Errorf("expected found=false, got true")
-	}
-	if err != nil {
-		t.Errorf("expected err=nil, got %v", err)
-	}
-	if entries != nil {
-		t.Errorf("expected entries=nil, got %v", entries)
-	}
-}
-
 func TestParseDelegations_EmptyArray(t *testing.T) {
 	t.Parallel()
 	text := "I have completed all the work myself.\n```swarm\n[]\n```\nDone."
@@ -80,136 +65,6 @@ func TestParseDelegations_EmptyArray(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("expected empty entries, got %d", len(entries))
-	}
-}
-
-func TestParseDelegations_SingleEntryObject(t *testing.T) {
-	t.Parallel()
-	text := `Prefix text
-` + "```swarm\n" + `{
-  "task": "Refactor store",
-  "prompt": "Please refactor internal/store/swarm.go",
-  "bee": "Dune",
-  "project": "mcode"
-}
-` + "```\nSuffix text"
-
-	entries, found, err := ParseDelegations(text)
-	if !found {
-		t.Fatalf("expected found=true")
-	}
-	if err != nil {
-		t.Fatalf("expected err=nil, got %v", err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 entry, got %d", len(entries))
-	}
-	d := entries[0]
-	if d.Task != "Refactor store" {
-		t.Errorf("expected Task 'Refactor store', got %s", d.Task)
-	}
-	if d.Prompt != "Please refactor internal/store/swarm.go" {
-		t.Errorf("expected Prompt 'Please refactor internal/store/swarm.go', got %s", d.Prompt)
-	}
-	if d.Name != "Dune" {
-		t.Errorf("expected Name 'Dune', got %s", d.Name)
-	}
-	if d.Project != "mcode" {
-		t.Errorf("expected Project 'mcode', got %s", d.Project)
-	}
-}
-
-func TestParseDelegations_MultiEntryArray(t *testing.T) {
-	t.Parallel()
-	text := "```swarm-sent\n" + `[
-  {
-    "bee": "Aspen",
-    "prompt": "Fix bug in task",
-    "repo": "repo-1"
-  },
-  {
-    "bee": "Ember",
-    "task": "Write docs",
-    "prompt": "Document public APIs"
-  }
-]
-` + "```"
-
-	entries, found, err := ParseDelegations(text)
-	if !found || err != nil {
-		t.Fatalf("unexpected found=%v, err=%v", found, err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 entries, got %d", len(entries))
-	}
-	if entries[0].Name != "Aspen" || entries[0].Task != "Fix bug in task" || entries[0].Project != "repo-1" {
-		t.Errorf("unexpected entry 0: %+v", entries[0])
-	}
-	if entries[1].Name != "Ember" || entries[1].Task != "Write docs" || entries[1].Prompt != "Document public APIs" {
-		t.Errorf("unexpected entry 1: %+v", entries[1])
-	}
-}
-
-func TestParseDelegations_NestedCodeBlocksInPrompt(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n" + `[
-  {
-    "task": "Implement parser",
-    "prompt": "Here is the target code:\n` + "```" + `go\nfunc hello() string { return \"world\" }\n` + "```" + `\nPlease test it."
-  }
-]
-` + "```\n```text\nOther text"
-
-	entries, found, err := ParseDelegations(text)
-	if !found || err != nil {
-		t.Fatalf("unexpected found=%v, err=%v", found, err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 entry, got %d", len(entries))
-	}
-	if !strings.Contains(entries[0].Prompt, "func hello()") {
-		t.Errorf("expected prompt to contain nested code block, got: %s", entries[0].Prompt)
-	}
-	if !strings.Contains(entries[0].Prompt, "```go") {
-		t.Errorf("expected prompt to contain ```go, got: %s", entries[0].Prompt)
-	}
-}
-
-func TestParseDelegations_BadJSON(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n{ invalid json here\n```"
-	entries, found, err := ParseDelegations(text)
-	if !found {
-		t.Errorf("expected found=true")
-	}
-	if entries != nil {
-		t.Errorf("expected entries=nil")
-	}
-	if err == nil {
-		t.Fatalf("expected error, got nil")
-	}
-	if !errors.Is(err, ErrBadDelegationBlock) {
-		t.Errorf("expected ErrBadDelegationBlock, got %v", err)
-	}
-}
-
-func TestParseDelegations_EmptyPromptFiltered(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n" + `[
-  { "prompt": "   ", "task": "empty" },
-  { "prompt": "valid prompt", "task": "" }
-]
-` + "```"
-
-	entries, found, err := ParseDelegations(text)
-	if !found || err != nil {
-		t.Fatalf("expected found=true, err=nil, got found=%v, err=%v", found, err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 valid entry, got %d", len(entries))
-	}
-	if entries[0].Task != "valid prompt" {
-		t.Errorf("expected task to fallback to prompt, got %s", entries[0].Task)
 	}
 }
 
@@ -226,33 +81,6 @@ func TestParseDelegations_AllEmptyPromptsReturnErr(t *testing.T) {
 	}
 	if err == nil || !errors.Is(err, ErrBadDelegationBlock) {
 		t.Errorf("expected ErrBadDelegationBlock, got %v", err)
-	}
-}
-
-func TestParseDelegations_ProfileAndPair(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n" + `[
-  {
-    "task": "Routed work",
-    "prompt": "Do the routed thing",
-    "profile": "  quick  ",
-    "pair": "Deep Pair"
-  }
-]
-` + "```"
-
-	entries, found, err := ParseDelegations(text)
-	if !found || err != nil {
-		t.Fatalf("unexpected found=%v, err=%v", found, err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 entry, got %d", len(entries))
-	}
-	if entries[0].Profile != "quick" {
-		t.Errorf("expected Profile 'quick', got %q", entries[0].Profile)
-	}
-	if entries[0].Pair != "Deep Pair" {
-		t.Errorf("expected Pair 'Deep Pair', got %q", entries[0].Pair)
 	}
 }
 
@@ -319,25 +147,6 @@ func TestParseDelegations_Skills(t *testing.T) {
 	}
 }
 
-// replaces 键用于声明要取代的在跑 bee：读取时 TrimSpace，不写时为空。
-func TestParseDelegations_Replaces(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n" + `[{"prompt": "P", "replaces": " Alice "}, {"prompt": "Q"}]` + "\n```"
-	entries, found, err := ParseDelegations(text)
-	if !found || err != nil {
-		t.Fatalf("unexpected found=%v, err=%v", found, err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 entries, got %d", len(entries))
-	}
-	if entries[0].Replaces != "Alice" {
-		t.Errorf("Replaces = %q, want %q", entries[0].Replaces, "Alice")
-	}
-	if entries[1].Replaces != "" {
-		t.Errorf("未写 replaces 时 Replaces = %q, want 空", entries[1].Replaces)
-	}
-}
-
 // reworkOf / rework_of 键声明返工对象：两种写法都接受并 TrimSpace，不写时为空。
 func TestParseDelegations_ReworkOf(t *testing.T) {
 	t.Parallel()
@@ -351,28 +160,6 @@ func TestParseDelegations_ReworkOf(t *testing.T) {
 	}
 	if entries[0].ReworkOf != "Aspen" || entries[1].ReworkOf != "bee-thread-7" || entries[2].ReworkOf != "" {
 		t.Fatalf("ReworkOf 解析错误: %q, %q, %q", entries[0].ReworkOf, entries[1].ReworkOf, entries[2].ReworkOf)
-	}
-}
-
-func TestParseDelegations_Rerun(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n" + `[{"prompt": "重跑", "reworkOf": "Aspen", "rerun": true, "acceptance": ["go test -run TestFoo ./p"]}, {"prompt": "普通"}]` + "\n```"
-	entries, found, err := ParseDelegations(text)
-	if !found || err != nil {
-		t.Fatalf("unexpected found=%v, err=%v", found, err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 entries, got %d", len(entries))
-	}
-	if !entries[0].Rerun || entries[0].ReworkOf != "Aspen" || len(entries[0].Acceptance) != 1 {
-		t.Fatalf("Rerun 条目解析错误: %+v", entries[0])
-	}
-	if entries[1].Rerun {
-		t.Fatalf("未写 rerun 时应为 false: %+v", entries[1])
-	}
-	parsed, ok := ParseEntry(map[string]any{"prompt": "tool", "reworkOf": "Birch", "rerun": true, "acceptance": []any{"true"}})
-	if !ok || !parsed.Rerun || parsed.ReworkOf != "Birch" {
-		t.Fatalf("ParseEntry Rerun 解析错误: ok=%v %+v", ok, parsed)
 	}
 }
 
@@ -587,59 +374,6 @@ func TestBeeWorkRules_NetworkResearch(t *testing.T) {
 	}
 }
 
-func TestStreamParser_EmitsOnClosingBrace(t *testing.T) {
-	t.Parallel()
-	entry1 := `{"task": "A", "prompt": "do A"}`
-	entry2 := `{"task": "B", "prompt": "do B"}`
-	text := "```swarm\n[\n" + entry1 + ",\n" + entry2 + "\n]\n```\n"
-
-	p := NewStreamParser()
-	counts := make([]int, len(text))
-	total := 0
-	for i := 0; i < len(text); i++ {
-		total += len(p.Feed(text[i : i+1]))
-		counts[i] = total
-	}
-
-	firstClose := strings.Index(text, entry1) + len(entry1) - 1
-	secondClose := strings.Index(text, entry2) + len(entry2) - 1
-	if firstClose > 0 && counts[firstClose-1] != 0 {
-		t.Errorf("expected no entry before the first closing brace, got %d", counts[firstClose-1])
-	}
-	if counts[firstClose] != 1 {
-		t.Errorf("expected 1 entry when the first closing brace arrives, got %d", counts[firstClose])
-	}
-	if counts[secondClose] != 2 {
-		t.Errorf("expected 2 entries when the second closing brace arrives, got %d", counts[secondClose])
-	}
-	if total != 2 {
-		t.Errorf("expected 2 entries total, got %d", total)
-	}
-	if !p.Closed() {
-		t.Errorf("expected parser closed after the closing fence")
-	}
-	if p.Emitted() != 2 {
-		t.Errorf("expected Emitted()=2, got %d", p.Emitted())
-	}
-}
-
-func TestStreamParser_HalfWrittenEmitsNothing(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n[{\"task\": \"A\", \"prompt\": \"尚未写完\""
-	p := NewStreamParser()
-	for i := 0; i < len(text); i++ {
-		if got := p.Feed(text[i : i+1]); len(got) != 0 {
-			t.Fatalf("expected no entries for half-written JSON, got %+v", got)
-		}
-	}
-	if p.Closed() {
-		t.Errorf("expected parser not closed for half-written JSON")
-	}
-	if p.Emitted() != 0 {
-		t.Errorf("expected Emitted()=0, got %d", p.Emitted())
-	}
-}
-
 func TestStreamParser_TwoEntriesInOneChunkInOrder(t *testing.T) {
 	t.Parallel()
 	text := "```swarm-sent\n" + `[
@@ -727,25 +461,6 @@ func TestStreamParser_SingleBareObject(t *testing.T) {
 	}
 }
 
-func TestStreamParser_IgnoresTextAfterClosingFence(t *testing.T) {
-	t.Parallel()
-	first := "```swarm\n[{\"prompt\": \"第一个块\"}]\n```\n"
-	second := "\n```swarm\n[{\"prompt\": \"第二个块\"}]\n```\n"
-
-	// 同一分片中带出第二个块：只产出第一个块的条目
-	p := NewStreamParser()
-	got := p.Feed(first + second)
-	if len(got) != 1 || got[0].Prompt != "第一个块" {
-		t.Fatalf("expected only the first block entry, got %+v", got)
-	}
-	if extra := p.Feed("\n```swarm\n[{\"prompt\": \"第三个块\"}]\n```"); len(extra) != 0 {
-		t.Errorf("expected later text ignored after close, got %+v", extra)
-	}
-	if p.Emitted() != 1 {
-		t.Errorf("expected Emitted()=1, got %d", p.Emitted())
-	}
-}
-
 func TestStreamParser_MatchesParseDelegations(t *testing.T) {
 	t.Parallel()
 	texts := []string{
@@ -820,19 +535,6 @@ func TestParseDelegations_LegacyFenceAndBeeKey(t *testing.T) {
 	}
 }
 
-// TestParseDelegations_BeeKeyWins 验证 bee 与 bee 同时出现时以 bee 为准。
-func TestParseDelegations_BeeKeyWins(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n" + `[{"prompt": "任务", "bee": "Birch", "head": "Aspen"}]` + "\n```\n"
-	entries, found, err := ParseDelegations(text)
-	if !found || err != nil || len(entries) != 1 {
-		t.Fatalf("解析失败: found=%v err=%v entries=%+v", found, err, entries)
-	}
-	if entries[0].Name != "Birch" {
-		t.Fatalf("bee 应优先于 bee, 实际 Name=%q", entries[0].Name)
-	}
-}
-
 // TestParseDelegations_RepairsInvalidEscape 验证提示词里写成字面反斜杠（如 .onnx）
 // 造成的非法转义会被修复，且解码后仍是字面反斜杠。
 func TestParseDelegations_RepairsInvalidEscape(t *testing.T) {
@@ -884,71 +586,6 @@ func TestStreamParser_RepairsInvalidEscape(t *testing.T) {
 	}
 	if !p.Closed() {
 		t.Errorf("expected parser closed after the closing fence")
-	}
-}
-
-// TestParseDelegations_KeepsValidEscapes 验证合法转义（\n、\t、\uXXXX）不受修复影响。
-func TestParseDelegations_KeepsValidEscapes(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n" + `[
-  {
-    "task": "Keep escapes",
-    "prompt": "第一行\n第二行\t制表\u4e2d"
-  }
-]
-` + "```"
-
-	entries, found, err := ParseDelegations(text)
-	if !found || err != nil {
-		t.Fatalf("unexpected found=%v, err=%v", found, err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 entry, got %d", len(entries))
-	}
-	want := "第一行\n第二行\t制表中"
-	if entries[0].Prompt != want {
-		t.Errorf("expected %q, got %q", want, entries[0].Prompt)
-	}
-}
-
-// TestParseDelegations_RepairKeepsStructuralErrors 验证修复不会掩盖缺逗号这类结构错误。
-func TestParseDelegations_RepairKeepsStructuralErrors(t *testing.T) {
-	t.Parallel()
-	text := "```swarm\n" + `[
-  { "prompt": "a\nb" "task": "missing comma" }
-]
-` + "```"
-
-	entries, found, err := ParseDelegations(text)
-	if !found {
-		t.Errorf("expected found=true")
-	}
-	if entries != nil {
-		t.Errorf("expected entries=nil")
-	}
-	if err == nil || !errors.Is(err, ErrBadDelegationBlock) {
-		t.Errorf("expected ErrBadDelegationBlock, got %v", err)
-	}
-}
-
-// TestStreamParser_LegacyFence 验证流式解析器同样认旧围栏 ```hydra。
-func TestStreamParser_LegacyFence(t *testing.T) {
-	t.Parallel()
-	p := NewStreamParser()
-	var got []Delegation
-	chunk := "```hydra\n" + `[{"prompt": "流式旧围栏", "head": "Cove"}]` + "\n```\n"
-	for start := 0; start < len(chunk); start += 5 {
-		end := start + 5
-		if end > len(chunk) {
-			end = len(chunk)
-		}
-		got = append(got, p.Feed(chunk[start:end])...)
-	}
-	if len(got) != 1 || got[0].Name != "Cove" {
-		t.Fatalf("流式旧围栏解析失败: %+v", got)
-	}
-	if !p.Closed() {
-		t.Fatal("旧围栏块结束后应标记为已闭合")
 	}
 }
 

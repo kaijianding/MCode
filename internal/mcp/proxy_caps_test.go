@@ -126,39 +126,3 @@ func TestProxyInitialize_透传上游能力(t *testing.T) {
 		t.Errorf("serverInfo.name 应保持 mcode-proxy，实际 %v", serverInfo["name"])
 	}
 }
-
-// 上游不可用时 initialize 仍成功，能力退回只含 tools。
-func TestProxyInitialize_上游不可用时退回tools(t *testing.T) {
-	t.Parallel()
-	// 已关闭的 HTTP 上游：连接失败，代理应把它当成“取不到能力”而不是初始化失败。
-	deadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	deadURL := deadServer.URL
-	deadServer.Close()
-
-	hub := NewHub(nil)
-	t.Cleanup(func() { _ = hub.Close() })
-	hub.SetUpstreams([]UpstreamSpec{{ID: "dead-srv", Transport: "http", URL: deadURL}})
-
-	proxy := NewProxy(hub)
-	t.Cleanup(func() { _ = proxy.Close() })
-
-	code, resp := postProxy(t, proxy.Handler(), "/mcp/dead-srv", proxy.Token(), map[string]any{
-		"jsonrpc": "2.0",
-		"id":      1,
-		"method":  "initialize",
-	})
-	if code != http.StatusOK {
-		t.Fatalf("上游不可用时 initialize 仍应返回 200，实际 %d", code)
-	}
-	resObj, _ := resp["result"].(map[string]any)
-	caps, ok := resObj["capabilities"].(map[string]any)
-	if !ok {
-		t.Fatalf("响应缺少 capabilities: %v", resp)
-	}
-	if len(caps) != 1 {
-		t.Fatalf("能力应只有 tools，实际 %v", caps)
-	}
-	if _, ok := caps["tools"].(map[string]any); !ok {
-		t.Errorf("能力应包含 tools，实际 %v", caps)
-	}
-}

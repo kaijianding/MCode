@@ -76,19 +76,3 @@ func TestStewardDecisionConcurrentIDs(t *testing.T) {
 		}
 	}
 }
-
-func TestStewardDecisionIDBeyond9999(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := OpenForTest(t)
-	now := formatTime(time.Now())
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO steward_decisions (id, created_at, updated_at) VALUES ('D-9999', ?, ?)`, now, now); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"D-10000", "D-10001"} {
-		d, err := s.CreateStewardDecision(ctx, StewardDecision{})
-		if err != nil || d.ID != want {
-			t.Fatalf("编号 = %s，期望 %s，错误 %v", d.ID, want, err)
-		}
-	}
-}

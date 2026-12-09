@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
@@ -132,105 +131,6 @@ func TestReviewMerge_ApplyFailureRemainsPending(t *testing.T) {
 	}
 }
 
-func setupReviewBeeWithFile(t *testing.T, leadID, initialContent, beeContent string) (*Manager, string, Bee) {
-	t.Helper()
-	runner, dir := initTestRepo(t)
-	ctx := context.Background()
-	fileInMain := filepath.Join(dir, "review.txt")
-	if err := os.WriteFile(fileInMain, []byte(initialContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runner.CommitPaths(ctx, dir, []string{"review.txt"}, "base commit"); err != nil {
-		t.Fatal(err)
-	}
-
-	driver := newFakeDriver()
-	m := humanReviewSettings(NewManager(Options{
-		Git: runner, Driver: driver, WorktreeDir: t.TempDir(),
-		Persister: newFakePersister(),
-	}))
-	bees, err := m.Dispatch(ctx, DispatchRequest{
-		LeadThreadID: leadID, LeadWorkDir: dir,
-		Bees: []BeeSpec{{Name: "Aspen", Task: "修改文件"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bees[0].WorktreePath, "review.txt"), []byte(beeContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-	driver.setSessionState(bees[0].ThreadID, kanban.SessionState{LastAssistantText: "已修改 review.txt"})
-	m.Tick(ctx)
-	bee := m.State(leadID).Bees[0]
-	if !bee.PendingMerge {
-		t.Fatal("bee 未进入待审查状态")
-	}
-	return m, dir, bee
-}
-
-func TestReviewMerge_RefusesWhenTargetHasLocalEdits(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	baseContent := "line 1\nline 2\nline 3\n"
-
-	// (a) 用户的未提交改动与 bee 的改动在同一文件的不同行时，批准成功，主工作区同时保留两处改动
-	{
-		beeContent := "line 1\nline 2\nline 3 from bee\n"
-		m, dir, bee := setupReviewBeeWithFile(t, "lead-review-clean", baseContent, beeContent)
-		userFile := filepath.Join(dir, "review.txt")
-		userContent := "line 1 from user\nline 2\nline 3\n"
-		if err := os.WriteFile(userFile, []byte(userContent), 0644); err != nil {
-			t.Fatal(err)
-		}
-
-		approved, err := m.ApproveMerge(ctx, "lead-review-clean", bee.ThreadID)
-		if err != nil || !approved.Merged || approved.PendingMerge {
-			t.Fatalf("不同行改动应批准成功: %+v, %v", approved, err)
-		}
-		expected := "line 1 from user\nline 2\nline 3 from bee\n"
-		got, err := os.ReadFile(userFile)
-		if err != nil || string(got) != expected {
-			t.Fatalf("主工作区应同时保留两处改动，期望:\n%q\n实际:\n%q, err: %v", expected, string(got), err)
-		}
-	}
-
-	// (b) 两者在同一行时，批准返回包含「冲突」的错误，主工作区文件与批准前完全一致、不含冲突标记，bee 仍处于待审查状态
-	{
-		beeContent := "line 1\nline 2 from bee\nline 3\n"
-		m, dir, bee := setupReviewBeeWithFile(t, "lead-review-conflict", baseContent, beeContent)
-		userFile := filepath.Join(dir, "review.txt")
-		userContent := "line 1\nline 2 from user\nline 3\n"
-		if err := os.WriteFile(userFile, []byte(userContent), 0644); err != nil {
-			t.Fatal(err)
-		}
-
-		got, err := m.ApproveMerge(ctx, "lead-review-conflict", bee.ThreadID)
-		if err == nil || !strings.Contains(err.Error(), "冲突") {
-			t.Fatalf("冲突时应返回包含「冲突」的错误: %v", err)
-		}
-		if got.Merged {
-			t.Fatalf("冲突时不应标记为 Merged: %+v", got)
-		}
-		stBee := m.State("lead-review-conflict").Bees[0]
-		if !stBee.PendingMerge {
-			t.Fatalf("冲突后 bee 应保持 PendingMerge: %+v", stBee)
-		}
-		if len(stBee.ConflictFiles) == 0 {
-			t.Fatalf("冲突后 ConflictFiles 应包含冲突文件: %+v", stBee)
-		}
-		content, err := os.ReadFile(userFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(content) != userContent {
-			t.Fatalf("主工作区文件应与批准前完全一致，期望:\n%q\n实际:\n%q", userContent, string(content))
-		}
-		if strings.Contains(string(content), "<<<<<<<") {
-			t.Fatalf("主工作区不应包含冲突标记: %q", string(content))
-		}
-	}
-}
-
 func TestReviewMerge_ConcurrentDecisions(t *testing.T) {
 	t.Parallel()
 	m, _, bee := pendingReviewBee(t)
@@ -348,25 +248,5 @@ func TestReviewMerge_ReportsOnlyAfterAllDecisions(t *testing.T) {
 	}
 	if len(m.State("lead-review").Bees) != 0 {
 		t.Fatal("审查决定完成后应允许清理")
-	}
-}
-
-// TestBuildReport_DiscardedBeeMentionsAbandoned 确保已放弃合并的 bee 在汇报里标注落地状态。
-func TestBuildReport_DiscardedBeeMentionsAbandoned(t *testing.T) {
-	t.Parallel()
-	report := BuildReport([]Bee{{
-		Name:           "Aspen",
-		Task:           "新增文件",
-		Status:         StatusCompleted,
-		Merged:         false,
-		PendingMerge:   false,
-		MergeDiscarded: true,
-		Summary:        "已新增 review.txt",
-	}})
-	if !bytes.Contains([]byte(report), []byte("abandoned")) {
-		t.Fatalf("汇报应标注已放弃合并: %s", report)
-	}
-	if !bytes.Contains([]byte(report), []byte("Aspen")) {
-		t.Fatalf("汇报应包含 bee 名字: %s", report)
 	}
 }

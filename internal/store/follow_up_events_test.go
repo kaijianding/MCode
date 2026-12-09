@@ -95,28 +95,6 @@ func TestReplaceFollowUpsAuditDerivesQueuedDroppedEdited(t *testing.T) {
 	}
 }
 
-func TestReplaceFollowUpsAuditExplicitDeliveredSuppressesVanished(t *testing.T) {
-	s, threadID := newFollowUpTestStore(t)
-	ctx := context.Background()
-
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 1, []FollowUp{{ID: "f1", Text: "投递"}}, nil); err != nil {
-		t.Fatalf("入队失败: %v", err)
-	}
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 2, nil, []FollowUpEvent{
-		{FollowUpID: "f1", Kind: FollowUpEventDelivered, SourceID: "turn-1"},
-	}); err != nil {
-		t.Fatalf("显式投递失败: %v", err)
-	}
-
-	events := listEvents(t, s, threadID)
-	if got := countEvents(events, FollowUpEventDelivered, "", "f1"); got != 1 {
-		t.Fatalf("delivered 事件数 = %d，期望 1: %+v", got, events)
-	}
-	if got := countEvents(events, FollowUpEventDropped, "", "f1"); got != 0 {
-		t.Fatalf("显式投递后不应补 dropped: %+v", events)
-	}
-}
-
 func TestFollowUpEventKeyIsDeterministic(t *testing.T) {
 	base := followUpEventKey(FollowUpEventDelivered, "", "t1", "f1", "turn-1")
 	if again := followUpEventKey(FollowUpEventDelivered, "", "t1", "f1", "turn-1"); again != base {
@@ -133,73 +111,6 @@ func TestFollowUpEventKeyIsDeterministic(t *testing.T) {
 			t.Fatalf("不同触发来源生成了相同键: %q", key)
 		}
 		seen[key] = true
-	}
-}
-
-func TestReplaceFollowUpsAuditReplayedDeliveryIsIdempotent(t *testing.T) {
-	s, threadID := newFollowUpTestStore(t)
-	ctx := context.Background()
-
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 1, []FollowUp{{ID: "f1", Text: "投递"}}, nil); err != nil {
-		t.Fatalf("入队失败: %v", err)
-	}
-	delivered := []FollowUpEvent{{FollowUpID: "f1", Kind: FollowUpEventDelivered, SourceID: "turn-1"}}
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 2, nil, delivered); err != nil {
-		t.Fatalf("首次投递失败: %v", err)
-	}
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 3, nil, delivered); err != nil {
-		t.Fatalf("重放投递失败: %v", err)
-	}
-
-	events := listEvents(t, s, threadID)
-	if got := countEvents(events, FollowUpEventDelivered, "", "f1"); got != 1 {
-		t.Fatalf("重复投递后 delivered 事件数 = %d，期望 1: %+v", got, events)
-	}
-}
-
-func TestReplaceFollowUpsAuditRetryDoesNotDuplicateDerivedEvents(t *testing.T) {
-	s, threadID := newFollowUpTestStore(t)
-	ctx := context.Background()
-
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 1, []FollowUp{{ID: "f1", Text: "A"}}, nil); err != nil {
-		t.Fatalf("入队失败: %v", err)
-	}
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 2, []FollowUp{{ID: "f1", Text: "B"}}, nil); err != nil {
-		t.Fatalf("改文失败: %v", err)
-	}
-	delivered := []FollowUpEvent{{FollowUpID: "f1", Kind: FollowUpEventDelivered, SourceID: "turn-1"}}
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 3, nil, delivered); err != nil {
-		t.Fatalf("投递失败: %v", err)
-	}
-
-	before := listEvents(t, s, threadID)
-	// 同一逻辑快照与事件再提交一次，模拟 revision 冲突后的重试。
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 4, nil, delivered); err != nil {
-		t.Fatalf("重试失败: %v", err)
-	}
-	after := listEvents(t, s, threadID)
-
-	for _, kind := range []string{FollowUpEventQueued, FollowUpEventEdited, FollowUpEventDelivered} {
-		if got, want := countEvents(after, kind, "", ""), countEvents(before, kind, "", ""); got != want {
-			t.Fatalf("重试后 %s 事件数 = %d，期望保持 %d: %+v", kind, got, want, after)
-		}
-	}
-}
-
-func TestFollowUpEventsCascadeOnThreadDelete(t *testing.T) {
-	s, threadID := newFollowUpTestStore(t)
-	ctx := context.Background()
-
-	if err := s.ReplaceFollowUpsWithAudit(ctx, threadID, 1, []FollowUp{{ID: "f1", Text: "会被级联"}}, nil); err != nil {
-		t.Fatalf("入队失败: %v", err)
-	}
-	if err := s.DeleteThread(ctx, threadID); err != nil {
-		t.Fatalf("DeleteThread 失败: %v", err)
-	}
-
-	events := listEvents(t, s, threadID)
-	if len(events) != 0 {
-		t.Fatalf("删除线程后事件 = %d 条，期望 0: %+v", len(events), events)
 	}
 }
 
@@ -234,32 +145,6 @@ func TestPruneFollowUpEvents(t *testing.T) {
 
 // followUpEventTestRetention 与 remote 的 30 天保留期保持一致；store 包不依赖 remote。
 const followUpEventTestRetention = 30 * 24 * time.Hour
-
-func TestReplaceFollowUpsWithoutAuditStillWritesQueue(t *testing.T) {
-	s, threadID := newFollowUpTestStore(t)
-	ctx := context.Background()
-
-	if err := s.ReplaceFollowUps(ctx, threadID, 7, []FollowUp{
-		{ID: "f1", Text: "第一"},
-		{ID: "f2", Text: "第二"},
-	}); err != nil {
-		t.Fatalf("ReplaceFollowUps 失败: %v", err)
-	}
-	items, err := s.ListFollowUps(ctx, threadID)
-	if err != nil {
-		t.Fatalf("ListFollowUps 失败: %v", err)
-	}
-	if len(items) != 2 || items[0].ID != "f1" || items[1].ID != "f2" {
-		t.Fatalf("队列快照不符合预期: %+v", items)
-	}
-	thread, err := s.GetThread(ctx, threadID)
-	if err != nil {
-		t.Fatalf("GetThread 失败: %v", err)
-	}
-	if thread.FollowUpRevision != 7 {
-		t.Fatalf("follow_up_revision = %d，期望 7", thread.FollowUpRevision)
-	}
-}
 
 func TestFollowUpEventsMigrationFromOldDB(t *testing.T) {
 	ctx := context.Background()

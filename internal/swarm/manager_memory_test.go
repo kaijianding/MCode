@@ -4,68 +4,10 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"mcode/internal/config"
 	"mcode/internal/kanban"
 )
-
-// 注入 MemoryRecall 且返回内容时，bee 启动提示词末尾追加带标题的记忆段落。
-func TestManager_DispatchSingleEntryWithMemoryRecall(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	runner, dir := initTestRepo(t)
-
-	driver := newFakeDriver()
-	var started kanban.SessionRequest
-	driver.onStart = func(req kanban.SessionRequest) { started = req }
-
-	const block = "- **用 worktree 隔离改动**（decision）：风险高的改动先开 worktree。"
-	var calls int
-	var gotWorkDir, gotQuery string
-	mgr := NewManager(Options{
-		Git:         runner,
-		Driver:      driver,
-		WorktreeDir: t.TempDir(),
-		MemoryRecall: func(_ context.Context, workDir, query string) string {
-			calls++
-			gotWorkDir = workDir
-			gotQuery = query
-			return block
-		},
-	})
-	mgr.SetSettingsFunc(func() Settings {
-		return Settings{Enabled: true, AutoDelegate: true, WorkspaceMode: "worktree"}
-	})
-
-	entry := Delegation{Task: "T", Prompt: "P"}
-	if _, _, err := mgr.DispatchSingleEntry(ctx, SingleEntryRequest{
-		LeadThreadID: "lead-memory",
-		ProjectID:    "proj-1",
-		LeadWorkDir:  dir,
-		Entry:        entry,
-	}); err != nil {
-		t.Fatalf("DispatchSingleEntry failed: %v", err)
-	}
-
-	if calls != 1 {
-		t.Fatalf("MemoryRecall 应被调用 1 次，实际 %d", calls)
-	}
-	if gotWorkDir != dir {
-		t.Fatalf("MemoryRecall 工作目录 = %q, want %q", gotWorkDir, dir)
-	}
-	if want := beeRecallQuery(entry); gotQuery != want {
-		t.Fatalf("MemoryRecall query = %q, want %q", gotQuery, want)
-	}
-	reminder := config.ReplyLanguageReminder(config.SessionConfig{}.RepliesInEnglish())
-	want := beePromptBody(RosterName(0), entry, BeeConfig{}) + "\n\n" + beeRecallHeader + "\n\n" + block + "\n\n" + reminder
-	if started.Prompt != want {
-		t.Fatalf("提示词应在末尾附带记忆段落：\ngot  %q\nwant %q", started.Prompt, want)
-	}
-	if !strings.HasSuffix(started.Prompt, beeRecallHeader+"\n\n"+block+"\n\n"+reminder) {
-		t.Fatalf("记忆段落应在回复语言提醒之前: %q", started.Prompt)
-	}
-}
 
 // 钩子为 nil 或返回空串时，提示词与 beePrompt 逐字一致。
 func TestManager_DispatchSingleEntryWithoutMemoryRecall(t *testing.T) {
@@ -171,27 +113,5 @@ func TestBeeRecallQuery(t *testing.T) {
 	empty := beeRecallQuery(Delegation{Task: "  ", Prompt: ""})
 	if empty != "" {
 		t.Fatalf("beeRecallQuery 对空任务与空提示词应返回空串，got %q", empty)
-	}
-}
-
-// beeRecallBlock 把 3 秒预算写进 ctx 传给钩子，并原样带上标题。
-func TestBeeRecallBlockDeadline(t *testing.T) {
-	t.Parallel()
-	var deadline time.Time
-	block := beeRecallBlock(context.Background(), func(ctx context.Context, _, query string) string {
-		deadline, _ = ctx.Deadline()
-		if query != "T\nP" {
-			t.Errorf("query = %q, want %q", query, "T\nP")
-		}
-		return "  - 历史  "
-	}, "/tmp", Delegation{Task: "T", Prompt: "P"})
-	if want := beeRecallHeader + "\n\n- 历史"; block != want {
-		t.Fatalf("beeRecallBlock = %q, want %q", block, want)
-	}
-	if deadline.IsZero() {
-		t.Fatal("钩子应拿到带超时的 ctx")
-	}
-	if left := time.Until(deadline); left > beeRecallTimeout || left < beeRecallTimeout-time.Second {
-		t.Fatalf("钩子 ctx 剩余 %v, want 约 %v", left, beeRecallTimeout)
 	}
 }

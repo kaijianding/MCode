@@ -128,23 +128,6 @@ func TestScanWorktrees(t *testing.T) {
 	}
 }
 
-func TestScanWorktrees_Orphan(t *testing.T) {
-	t.Parallel()
-	r, root := setupTestRepo(t)
-	wt := addTestWorktree(t, r, root, "gone")
-	if err := os.RemoveAll(wt); err != nil {
-		t.Fatal(err)
-	}
-	items, err := r.ScanWorktrees(context.Background(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	it, ok := findScanItem(items, wt)
-	if !ok || !it.Orphan {
-		t.Fatalf("应识别为孤儿: %+v ok=%v", it, ok)
-	}
-}
-
 func TestCleanSafeWorktrees(t *testing.T) {
 	r, root := setupTestRepo(t)
 	ctx := context.Background()

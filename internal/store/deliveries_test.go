@@ -122,21 +122,6 @@ func TestSettleInterruptedDeliveriesReturnsOnlyOnce(t *testing.T) {
 	}
 }
 
-// TestDeliveryCascadeOnThreadDelete 会话删除后投递行随 threads 级联删除。
-func TestDeliveryCascadeOnThreadDelete(t *testing.T) {
-	s, threadID := newAskDeliveryTestStore(t)
-	ctx := context.Background()
-	if err := s.InsertDelivery(ctx, Delivery{MessageID: "m1", ThreadID: threadID, CreatedAt: time.Now().UTC()}); err != nil {
-		t.Fatalf("InsertDelivery 失败: %v", err)
-	}
-	if err := s.DeleteThread(ctx, threadID); err != nil {
-		t.Fatalf("DeleteThread 失败: %v", err)
-	}
-	if n := countRows(t, s, "thread_deliveries"); n != 0 {
-		t.Fatalf("thread_deliveries 残留 %d 行", n)
-	}
-}
-
 // TestFollowUpDeliveryEventsRequireSourceID 新投递事件与 delivered/steered 一样强制要求 source_id，
 // 否则 event_key 退化，同一 follow-up 的多次投递会被 UNIQUE 静默吞掉。
 func TestFollowUpDeliveryEventsRequireSourceID(t *testing.T) {

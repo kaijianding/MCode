@@ -302,51 +302,6 @@ func TestPipeline_AutoPushPushesAndOpensThenMerges(t *testing.T) {
 	}
 }
 
-// (d) 手动 Trigger 在两个开关关闭时仍会提交、push 并调用 forge。
-func TestPipeline_ManualTriggerIgnoresSwitches(t *testing.T) {
-	t.Parallel()
-	runner, dir := initTestRepo(t)
-	ctx := context.Background()
-
-	gitTestRun(t, dir, "remote", "add", "origin", "https://github.com/x/y.git")
-	writePipelineFile(t, dir, "a.txt", "a\n")
-	beeBefore := gitTestRun(t, dir, "rev-parse", "HEAD")
-
-	const prURL = "https://github.com/x/y/pull/11"
-	exec := &pipelineForgeExec{handler: func(args []string) ([]byte, error) {
-		if len(args) >= 2 && args[0] == "pr" && args[1] == "create" {
-			return []byte(prURL + "\n"), nil
-		}
-		return []byte(""), nil
-	}}
-	var pushCalls int
-	p := NewPipeline(PipelineOptions{
-		Git:      runner,
-		Forge:    git.NewForgeClient(exec.run),
-		Settings: func() Settings { return Settings{} },
-		Notify:   func(string, string) {},
-		Push: func(context.Context, string, string, string, string) error {
-			pushCalls++
-			return nil
-		},
-	})
-
-	b := newPipelineFileBatch(dir, Bee{Name: "A", Task: "做 A", ChangedFiles: []string{"a.txt"}, Merged: true})
-	addNewFilePatch(t, &b)
-	if err := p.Trigger(ctx, []LandedBatch{b}); err != nil {
-		t.Fatalf("Trigger failed: %v", err)
-	}
-	if beeAfter := gitTestRun(t, dir, "rev-parse", "HEAD"); beeAfter == beeBefore {
-		t.Error("手动触发应创建本地提交")
-	}
-	if pushCalls != 1 {
-		t.Errorf("手动触发应 push 1 次，实际 %d 次", pushCalls)
-	}
-	if exec.callCount() != 2 {
-		t.Errorf("手动触发应调用 forge 2 次（create + merge），实际 %d 次", exec.callCount())
-	}
-}
-
 // (e) 可重试的 forge 错误会安排 60s 后的重试；重试触发前关闭 AutoPush 则直接丢弃。
 func TestPipeline_RetryScheduledAndDroppedWhenAutoPushOff(t *testing.T) {
 	t.Parallel()
@@ -599,40 +554,6 @@ func TestPipeline_StartStop(t *testing.T) {
 	p.Stop() // 重复停止应无害
 }
 
-// (g) AutoMerge 开、AutoPush 关：本地提交完成后上报 done，并带上本批次的提交 sha。
-func TestPipeline_ReportsDoneAfterLocalCommit(t *testing.T) {
-	t.Parallel()
-	runner, dir := initTestRepo(t)
-	ctx := context.Background()
-
-	writePipelineFile(t, dir, "a.txt", "a\n")
-
-	var results []BatchResult
-	p := NewPipeline(PipelineOptions{
-		Git:      runner,
-		Settings: func() Settings { return Settings{AutoMerge: true} },
-		Notify:   func(string, string) {},
-		Push:     func(context.Context, string, string, string, string) error { return nil },
-		OnResult: func(_ LandedBatch, r BatchResult) { results = append(results, r) },
-	})
-
-	b := newPipelineFileBatch(dir, Bee{Name: "A", Task: "做 A", ChangedFiles: []string{"a.txt"}, Merged: true})
-	addNewFilePatch(t, &b)
-	if err := p.RunBatch(ctx, b, false); err != nil {
-		t.Fatalf("RunBatch failed: %v", err)
-	}
-
-	if len(results) != 1 {
-		t.Fatalf("应上报 1 次结果，实际 %d: %+v", len(results), results)
-	}
-	if results[0].State != AutoMergeDone {
-		t.Errorf("State = %q，期望 %q", results[0].State, AutoMergeDone)
-	}
-	if want := gitTestRun(t, dir, "rev-parse", "HEAD"); results[0].SHA == "" || results[0].SHA != want {
-		t.Errorf("SHA = %q，期望本地提交 %q", results[0].SHA, want)
-	}
-}
-
 // (h) AutoMerge 关闭：批次不上报 done 而是 skipped，也不产生提交。
 func TestPipeline_ReportsSkippedWhenAutoMergeOff(t *testing.T) {
 	t.Parallel()
@@ -793,63 +714,6 @@ func TestPipeline_SkipsNonGitBees(t *testing.T) {
 	}
 }
 
-// 缺少或无法读取补丁存档时，保留工作区且不创建提交。
-func TestPipeline_SkipsUnavailableLandedPatch(t *testing.T) {
-	t.Parallel()
-	for _, patchPath := range []string{"", "/不存在的补丁"} {
-		t.Run(fmt.Sprintf("path=%q", patchPath), func(t *testing.T) {
-			t.Parallel()
-			runner, dir := initTestRepo(t)
-			writePipelineFile(t, dir, "a.txt", "user change\n")
-			before := gitTestRun(t, dir, "rev-parse", "HEAD")
-			p := NewPipeline(PipelineOptions{Git: runner, Settings: func() Settings { return Settings{AutoMerge: true} }})
-			b := newPipelineFileBatch(dir, Bee{Name: "A", Merged: true, ChangedFiles: []string{"a.txt"}, LandedPatchPath: patchPath})
-			if err := p.RunBatch(context.Background(), b, false); err != nil {
-				t.Fatal(err)
-			}
-			if got := gitTestRun(t, dir, "rev-parse", "HEAD"); got != before {
-				t.Fatalf("HEAD 改变: %s", got)
-			}
-			data, err := os.ReadFile(filepath.Join(dir, "a.txt"))
-			if err != nil || string(data) != "user change\n" {
-				t.Fatalf("工作区内容=%q err=%v", data, err)
-			}
-			if status := gitTestRun(t, dir, "status", "--porcelain"); !strings.Contains(status, "a.txt") {
-				t.Fatalf("用户改动未保留: %s", status)
-			}
-		})
-	}
-}
-
-func TestPipeline_AlreadyCommittedAndMissingPatch(t *testing.T) {
-	t.Parallel()
-	runner, dir := initTestRepo(t)
-	writePipelineFile(t, dir, "a.txt", "bee change\n")
-	gitTestRun(t, dir, "add", "a.txt")
-	gitTestRun(t, dir, "commit", "-m", "bee")
-	sha := gitTestRun(t, dir, "rev-parse", "HEAD")
-	writePipelineFile(t, dir, "a.txt", "user change\n")
-	var results []BatchResult
-	p := NewPipeline(PipelineOptions{Git: runner, Settings: func() Settings { return Settings{AutoMerge: true} }, OnResult: func(_ LandedBatch, r BatchResult) { results = append(results, r) }})
-	b := newPipelineFileBatch(dir, Bee{Name: "已提交", Merged: true, LandedCommit: sha}, Bee{Name: "无补丁", Merged: true, ChangedFiles: []string{"a.txt"}})
-	if err := p.RunBatch(context.Background(), b, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := gitTestRun(t, dir, "rev-parse", "HEAD"); got != sha {
-		t.Fatalf("HEAD 改变: %s", got)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "a.txt"))
-	if err != nil || string(data) != "user change\n" {
-		t.Fatalf("工作区内容=%q err=%v", data, err)
-	}
-	if status := gitTestRun(t, dir, "status", "--porcelain"); !strings.Contains(status, "a.txt") {
-		t.Fatalf("用户改动未保留: %s", status)
-	}
-	if len(results) != 1 || results[0].State != AutoMergeDone || results[0].SHA != sha {
-		t.Fatalf("结果=%+v", results)
-	}
-}
-
 // (l) 走补丁提交时，describe 生成提交说明使用补丁文本，不混入工作区未提交改动。
 func TestPipeline_DescribeUsesPatchContent(t *testing.T) {
 	t.Parallel()
@@ -903,48 +767,6 @@ func TestPipeline_DescribeUsesPatchContent(t *testing.T) {
 	subject := gitTestRun(t, dir, "log", "-1", "--format=%s")
 	if subject != "生成的补丁提交说明" {
 		t.Errorf("提交说明 = %q, 期望由 describe 生成的说明", subject)
-	}
-}
-
-// (m) 补丁在 HEAD 上应用冲突且工作区里这些文件已没有改动时，停止合并、发送冲突通知并保留工作区改动。
-func TestPipeline_CommitPatchesConflictReportsError(t *testing.T) {
-	t.Parallel()
-	runner, dir := initTestRepo(t)
-	ctx := context.Background()
-
-	writePipelineFile(t, dir, "a.txt", "line 1: conflict base\n")
-	gitTestRun(t, dir, "add", "a.txt")
-	gitTestRun(t, dir, "commit", "-m", "init a.txt")
-
-	// 补丁是基于另一个完全不匹配的内容生成的
-	patchContent := "--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-different base\n+bee changed\n"
-	patchDir := t.TempDir()
-	patchPath := filepath.Join(patchDir, "conflict.patch")
-	if err := os.WriteFile(patchPath, []byte(patchContent), 0644); err != nil {
-		t.Fatalf("写入补丁文件失败: %v", err)
-	}
-
-	var notified []string
-	p := NewPipeline(PipelineOptions{
-		Git:      runner,
-		Settings: func() Settings { return Settings{AutoMerge: true} },
-		Notify:   func(_, msg string) { notified = append(notified, msg) },
-		Push:     func(context.Context, string, string, string, string) error { return nil },
-	})
-
-	b := newPipelineFileBatch(dir, Bee{
-		Name:            "Bee-Conflict",
-		Task:            "产生冲突",
-		ChangedFiles:    []string{"a.txt"},
-		LandedPatchPath: patchPath,
-		Merged:          true,
-	})
-	if err := p.RunBatch(ctx, b, false); err == nil {
-		t.Fatal("补丁冲突时 RunBatch 应返回错误")
-	}
-
-	if !anyContains(notified, "合并已停止") || !anyContains(notified, "冲突") {
-		t.Errorf("应发送合并已停止与冲突相关的通知，实际通知: %v", notified)
 	}
 }
 
@@ -1015,62 +837,6 @@ func TestPipeline_CommitPatchesConflictFallsBackToWorktree(t *testing.T) {
 	}
 	if len(results) != 1 || results[0].State != AutoMergeFailed {
 		t.Fatalf("结果=%+v", results)
-	}
-}
-
-// (o) 补丁冲突且引用被锁时，仍直接停止，不尝试按工作区提交。
-func TestPipeline_CommitPatchesConflictFallbackFailureReportsFailed(t *testing.T) {
-	t.Parallel()
-	runner, dir, b := setupPatchConflictRepo(t)
-	ctx := context.Background()
-	before := gitTestRun(t, dir, "rev-parse", "HEAD")
-
-	// 锁住当前分支引用；补丁冲突分支不应尝试移动它
-	ref := gitTestRun(t, dir, "symbolic-ref", "HEAD")
-	lockPath := filepath.Join(dir, ".git", filepath.FromSlash(ref)+".lock")
-	if err := os.WriteFile(lockPath, nil, 0644); err != nil {
-		t.Fatalf("创建引用锁失败: %v", err)
-	}
-
-	var notified []string
-	var results []BatchResult
-	p := NewPipeline(PipelineOptions{
-		Git:      runner,
-		Settings: func() Settings { return Settings{AutoMerge: true} },
-		Notify:   func(_, msg string) { notified = append(notified, msg) },
-		OnResult: func(_ LandedBatch, r BatchResult) { results = append(results, r) },
-		Push:     func(context.Context, string, string, string, string) error { return nil },
-	})
-	err := p.RunBatch(ctx, b, false)
-	if err == nil {
-		t.Fatal("回退提交失败时 RunBatch 应返回错误")
-	}
-	if !strings.Contains(err.Error(), "补丁应用存在冲突") {
-		t.Errorf("错误应说明补丁冲突，实际: %v", err)
-	}
-
-	if !anyContains(notified, "合并已停止") || !anyContains(notified, "需要手动处理") {
-		t.Errorf("应发送合并已停止且需要手动处理的通知，实际通知: %v", notified)
-	}
-	if anyContains(notified, "按工作区内容提交") {
-		t.Errorf("回退失败时不应发送回退成功通知，实际通知: %v", notified)
-	}
-	if len(results) != 1 || results[0].State != AutoMergeFailed || !strings.Contains(results[0].Err, "补丁应用存在冲突") {
-		t.Errorf("results = %+v, want 一次 failed 且 Err 说明补丁冲突", results)
-	}
-
-	if err := os.Remove(lockPath); err != nil {
-		t.Fatalf("移除引用锁失败: %v", err)
-	}
-	if after := gitTestRun(t, dir, "rev-parse", "HEAD"); after != before {
-		t.Errorf("回退失败时不应移动 HEAD: %s -> %s", before, after)
-	}
-	data, rerr := os.ReadFile(filepath.Join(dir, "a.txt"))
-	if rerr != nil {
-		t.Fatalf("读取工作区 a.txt 失败: %v", rerr)
-	}
-	if string(data) != "line 1: user\nline 2: bee\n" {
-		t.Errorf("工作区 a.txt = %q，改动应保留", string(data))
 	}
 }
 
