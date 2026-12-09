@@ -152,12 +152,9 @@ func TestGitRemotesDialog(t *testing.T) {
 	defer s.close()
 	open := ui.NewSignal(true)
 	tt := ui.NewTester(func() { renderGitRemotesDialog(s, "thread", open) }, 800, 600)
-	st := gitRemotesStateFor(open)
-	gitPaneWait(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return !st.loading })
-	tt.Frame()
-	if !hasText(tt, "origin") || !hasText(tt, "https://example.com/repo") {
-		t.Fatal("未显示远端")
-	}
+	waitFor(t, tt, func() bool {
+		return hasText(tt, "origin") && hasText(tt, "https://example.com/repo")
+	})
 	if err := tt.Click(locale.T("gitRemoteAddButton")); err != nil {
 		t.Fatal(err)
 	}

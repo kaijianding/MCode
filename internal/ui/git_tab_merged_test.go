@@ -189,10 +189,9 @@ func TestGitTabMerged_AllAndTurnScopesRender(t *testing.T) {
 	ps.state = GitState{}
 	ps.mu.Unlock()
 	invalidateGitPane(ps)
-	tt.Frame()
-	if !hasText(tt, "当前目录不是 Git 仓库") {
-		t.Fatalf("非仓库 all 范围缺少空态，texts=%v", tt.Texts())
-	}
+	waitFor(t, tt, func() bool {
+		return !hasText(tt, "刷新中") && hasText(tt, "当前目录不是 Git 仓库")
+	})
 	s.selectReviewScope(dp, "turn")
 	waitFor(t, tt, func() bool { return hasText(tt, "turn.go") })
 }

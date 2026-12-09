@@ -314,21 +314,13 @@ func TestSwarmBeeWindowArchivedThread(t *testing.T) {
 	t.Cleanup(func() { releaseEmbeddedBeeState(child) })
 	syncEmbeddedBeeState(parent, child, bee)
 
-	// 等待 FakeClient History 异步加载完成（如未立即写入则直接兜底校验视图不退回空态）。
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		child.mu.Lock()
-		n := len(child.messages)
-		child.mu.Unlock()
-		if n > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
 	tt := ui.NewTesterWith(func() {
 		renderBeeWindow(parent, archivedID, child)
 	}, 600, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
+	waitFor(t, tt, func() bool {
+		return threadReady(child) && hasText(tt, "历史子代理执行记录")
+	})
+	tt.Advance(time.Second)
 	tt.Frame()
 
 	if hasText(tt, "子代理已结束或不存在") {

@@ -269,11 +269,11 @@ func TestSettingsRemoteTailscale_ResetConfirm(t *testing.T) {
 	}
 
 	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
-	waitFor(t, tt, func() bool { return hasText(tt, "重置节点") })
 	waitFor(t, tt, func() bool {
 		st.mu.Lock()
-		defer st.mu.Unlock()
-		return !st.remote.tailscaleBusy
+		ready := !st.remote.tailscaleBusy && remoteServiceRunning(st.remote.status)
+		st.mu.Unlock()
+		return ready && hasText(tt, "重置节点")
 	})
 
 	clickRemoteSettingsLabel(t, tt, "重置")
@@ -346,10 +346,15 @@ func TestSettingsRemoteTailscale_PairingMagicDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tt, _ := openRemoteSettingsPageState(t, fake, dataDir)
+	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
 
-	// 配对卡默认收起，先点「配对新设备」把配对信息渲染出来；按钮可见即说明卡片已展开。
-	waitFor(t, tt, func() bool { return hasText(tt, "配对新设备") })
+	// 配对卡默认收起，先等服务状态加载完并点「配对新设备」把配对信息渲染出来；按钮可见即说明卡片已展开。
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		ready := !st.remote.busy && remoteServiceRunning(st.remote.status)
+		st.mu.Unlock()
+		return ready && hasText(tt, "配对新设备")
+	})
 	clickRemoteSettingsLabel(t, tt, "配对新设备")
 	waitFor(t, tt, func() bool { return hasText(tt, "复制配对码") })
 	waitFor(t, tt, func() bool { return hasText(tt, "复制 MagicDNS 域名") })
@@ -378,8 +383,13 @@ func TestSettingsRemoteTailscale_PairingMagicDNSHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tt, _ := openRemoteSettingsPageState(t, fake, dataDir)
-	waitFor(t, tt, func() bool { return hasText(tt, "配对新设备") })
+	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		ready := !st.remote.busy && remoteServiceRunning(st.remote.status)
+		st.mu.Unlock()
+		return ready && hasText(tt, "配对新设备")
+	})
 	clickRemoteSettingsLabel(t, tt, "配对新设备")
 	waitFor(t, tt, func() bool { return hasText(tt, "复制配对码") })
 
@@ -877,11 +887,11 @@ func TestSettingsRemoteTailscale_ResetConfirmClearedWhenStopped(t *testing.T) {
 	}
 
 	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
-	waitFor(t, tt, func() bool { return hasText(tt, "重置节点") })
 	waitFor(t, tt, func() bool {
 		st.mu.Lock()
-		defer st.mu.Unlock()
-		return !st.remote.tailscaleBusy
+		ready := !st.remote.tailscaleBusy && remoteServiceRunning(st.remote.status)
+		st.mu.Unlock()
+		return ready && hasText(tt, "重置节点")
 	})
 
 	clickRemoteSettingsLabel(t, tt, "重置")

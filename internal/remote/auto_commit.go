@@ -1113,8 +1113,8 @@ func (b *MemoryBackend) UndoAutoCommit(ctx context.Context, threadID, msgID stri
 
 	nowTime := time.Now().UTC()
 	var (
-		updated wire.ThreadMessage
-		summary wire.ThreadSummary
+		updated   wire.ThreadMessage
+		summary   wire.ThreadSummary
 		persisted bool
 	)
 	b.mu.Lock()

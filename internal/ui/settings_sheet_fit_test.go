@@ -69,6 +69,7 @@ func Test供应商面板_预设供应商显示底栏(t *testing.T) {
 	fake.providerSettings = []ProviderSetting{{ID: "deepseek", Name: "DeepSeek", Kind: "api", BaseURL: "https://api.deepseek.com/v1", DefaultModel: "deepseek-chat"}}
 	tt, st := openProvidersPageTest(t, fake)
 	t.Cleanup(func() { closeSettingsSheet(st) })
+	waitFor(t, tt, func() bool { return hasText(tt, "DeepSeek") })
 	openProviderSheet(st, "preset", "deepseek")
 	waitFor(t, tt, func() bool {
 		_, ok := tt.Find("面板操作栏 供应商")

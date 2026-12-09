@@ -426,6 +426,8 @@ run_sharded_pkg() {
         logs[$i]="$log_file"
         (
             set_lane_timing_trap "${log_prefix} 分片 $((i + 1))" "${log_prefix}-shard-$i"
+            # 多个分片与未分片包并发时限制单分片 GOMAXPROCS，避免过度超卖 CPU 导致定时器/轮询超时。
+            export GOMAXPROCS="${GOMAXPROCS:-2}"
             if [[ $use_binary -eq 1 ]]; then
                 (cd "$pkg_path" && "$bin" -test.run "^(${shards[$i]})$" -test.timeout 300s)
             elif [[ $RACE -eq 1 ]]; then
@@ -459,6 +461,9 @@ test_pkgs_log="$run_tmp/test-pkgs.log"
 if [[ ${#test_pkgs[@]} -gt 0 ]]; then
     (
         set_lane_timing_trap "未分片包" "unsharded"
+        # 限制未分片包并发数与 GOMAXPROCS，避免与分片测试和前端检查争抢 CPU。
+        export GOMAXPROCS="${GOMAXPROCS:-3}"
+        export GOFLAGS="-p=${MCODE_UNSHARDED_P:-4}${GOFLAGS:+ $GOFLAGS}"
         if [[ $RACE -eq 1 ]]; then
             echo "==> go test -race (未分片包)"
             # race 检测需要 cgo，前面已用 CGO_ENABLED=0 校验过无 cgo 依赖，这里直接跑 race 一轮。

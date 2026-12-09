@@ -71,12 +71,21 @@ func settingsRevealInDetail(t *testing.T, tt *ui.Tester, label string) {
 
 func settingsClickModelPickerID(t *testing.T, tt *ui.Tester, id string) {
 	t.Helper()
+	var settled ui.Rect
 	waitFor(t, tt, func() bool {
-		_, ok := tt.Find(id)
-		return ok
+		first, ok := tt.Find(id)
+		if !ok || first.W <= 0 || first.H <= 0 {
+			return false
+		}
+		tt.Frame()
+		second, ok := tt.Find(id)
+		if !ok || second != first {
+			return false
+		}
+		settled = second
+		return true
 	})
-	r, _ := tt.Find(id)
-	tt.ClickAt(ui.Point{X: r.X - Space2 - 1, Y: r.Y + r.H/2})
+	tt.ClickAt(ui.Point{X: settled.X - Space2 - 1, Y: settled.Y + settled.H/2})
 }
 
 func settingsClick(t *testing.T, tt *ui.Tester, label string) error {
