@@ -515,11 +515,11 @@ func TestSidebarStewardDecisionBadgeOpensAttention(t *testing.T) {
 		renderSidebarStewardSection(s)
 	}, 360, 120, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
-	waitFor(t, tt, func() bool { return hasText(tt, "未答决策 2 张") })
-	if err := tt.Click("未答决策 2 张"); err != nil {
-		t.Fatalf("点击未答决策徽标失败: %v", err)
+	waitFor(t, tt, func() bool { return hasText(tt, "2 件事等你处理") })
+	if err := tt.Click("2 件事等你处理"); err != nil {
+		t.Fatalf("点击总管待处理胶囊失败: %v", err)
 	}
 	if targetCalls != 1 || gotTarget.Kind != "attention" {
-		t.Fatalf("点击未答决策徽标回调不匹配: calls=%d target=%+v", targetCalls, gotTarget)
+		t.Fatalf("点击总管待处理胶囊回调不匹配: calls=%d target=%+v", targetCalls, gotTarget)
 	}
 }

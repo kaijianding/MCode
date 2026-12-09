@@ -45,6 +45,7 @@
   "miscArtifactUnavailable": "作品不可用",
   "miscAttachmentUploadFailed": "有附件上传失败",
   "miscAttentionCountLabel": "待你处理 {count, number, ::group-off} 条",
+  "miscAttentionDecisionsRow": "未答决策",
   "miscAttentionEmpty": "没有待处理",
   "miscAttentionItemLabel": "待处理事项 {title}",
   "miscAttentionLimitHint": "仅显示最近 {limit, number, ::group-off} 条",

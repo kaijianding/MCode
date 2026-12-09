@@ -150,6 +150,16 @@ func stewardSelected(s *chatState, threadID string) bool {
 	return s.stewardThreadID() == threadID
 }
 
+// stewardPendingBadgeStyle 是总管行待处理胶囊：强调色实心底、白字。
+// shortcut: 只给总管行用，没有放进通用 Badge；别处也要实心样式时再抽成 Tone。
+var stewardPendingBadgeStyle = style.Of(
+	style.Padding(Space0, Space2),
+	style.Radius(RadiusPill),
+	style.Background(style.Palette.Accent),
+	style.Align(style.Center),
+	style.NoShrink(true),
+)
+
 // renderSidebarStewardRow 渲染合并后的总管行。
 func renderSidebarStewardRow(s *chatState, threadID, nickname, avatar string) {
 	// 待处理数据与「待处理」行同源：同一份数量、同一套订阅与同一张浮层，
@@ -220,40 +230,37 @@ func renderSidebarStewardRow(s *chatState, threadID, nickname, avatar string) {
 			StatusDot("unread-dot-"+threadID, StatusIdle, locale.T("sideStewardUnreadMsg")).
 				Style(style.Background(style.Palette.Accent), style.Margin(0, Space0, 0, Space0))
 		})
-		decisionCountMemo := ui.NewMemo(func() int {
+		// 决策数与待处理数来源不同、互不重叠，合并成一个实心胶囊：悬停与读屏都说「N 件事等你处理」。
+		pendingMemo := ui.NewMemo(func() int {
 			_ = stewardStateSignal(s).Get()
-			dc, supported := s.stewardDecisionCount()
-			if !supported || dc <= 0 {
-				return 0
+			n := 0
+			if dc, supported := s.stewardDecisionCount(); supported && dc > 0 {
+				n += dc
 			}
-			return dc
-		})
-		ui.DynamicOn(decisionCountMemo.Get, func(dc int) {
-			if dc > 0 {
-				renderAttentionCountBadge("sidebar-steward-decisions", locale.T("sideStewardDecisionsBadge", "count", dc), dc).
-					OnClick(func() {
-						s.openTasksWindowTarget(taskCenterTarget{Kind: "attention"})
-					})
+			if st != nil {
+				n += st.viewSignal().Get().count
 			}
+			return n
 		})
-		// 徽标本身就是按钮：只切换待处理浮层，不抢行走的「打开会话」。
-		attnCountMemo := ui.NewMemo(func() int {
-			_ = stewardStateSignal(s).Get()
-			if st == nil {
-				return 0
+		ui.DynamicOn(pendingMemo.Get, func(n int) {
+			if n <= 0 {
+				return
 			}
-			st.mu.Lock()
-			c := st.count
-			st.mu.Unlock()
-			return c
-		})
-		ui.DynamicOn(attnCountMemo.Get, func(cnt int) {
-			if cnt > 0 && st != nil {
-				renderAttentionCountBadge("sidebar-steward-attention", locale.T("sideStewardAttentionBadge", "count", cnt), cnt).
-					OnClick(func() {
+			label := locale.T("sideStewardPendingBadge", "count", n)
+			// 徽标本身就是按钮：切换待处理浮层，不抢整行的「打开会话」；
+			// 没有收件箱（st == nil）时只剩决策数，直接去任务中心。
+			badge := ui.Row().Key("sidebar-steward-pending").Label(label).Tooltip(label).
+				Style(stewardPendingBadgeStyle).
+				OnClick(func() {
+					if st != nil {
 						togglePopoverOpen(attnOpen)
-					})
-			}
+						return
+					}
+					s.openTasksWindowTarget(taskCenterTarget{Kind: "attention"})
+				})
+			badge.Children(func() {
+				ui.Text(strconv.Itoa(n)).Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(ThemeOnAccent), style.SingleLine(true))
+			})
 		})
 	})
 

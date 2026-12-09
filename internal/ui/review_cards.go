@@ -199,8 +199,10 @@ func prepareReviewCards(s *chatState, dp *diffPanelState, host ui.Element, tid s
 		invalidateGitPaneArea(s, "pane")
 	}
 	if host.Valid() && len(files) > 0 {
+		c := ui.Current()
 		host.OnKey(func(k ui.KeyEvent) bool {
-			if k.Mods != 0 {
+			// 祖先吞键会让后端丢掉该键的文字，焦点在文本输入里（含输入法组词）时必须放行。
+			if k.Mods != 0 || c.FocusTakesText() {
 				return false
 			}
 			switch k.Key {

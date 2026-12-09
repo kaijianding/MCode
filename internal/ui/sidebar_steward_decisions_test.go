@@ -39,7 +39,7 @@ func TestSidebarStewardDecisionCountBadgeHiddenWhenEmpty(t *testing.T) {
 	}
 }
 
-func TestSidebarStewardDecisionAndAttentionBadges(t *testing.T) {
+func TestSidebarStewardDecisionAndAttentionMergedBadge(t *testing.T) {
 	base := newAttentionFakeClient(
 		attentionItem("a1", "thread_failed", "thread", "t1", "会话1出错", time.Minute),
 	)
@@ -49,14 +49,9 @@ func TestSidebarStewardDecisionAndAttentionBadges(t *testing.T) {
 	t.Cleanup(state.close)
 	tt := ui.NewTester(view, 1000, 700)
 
-	waitFor(t, tt, func() bool {
-		return hasText(tt, "未答决策 2 张") && hasText(tt, "待你处理 1 条")
-	})
-	if !hasText(tt, "未答决策 2 张") || !hasText(tt, "待你处理 1 条") {
-		t.Fatalf("决策与待处理徽标都应显示，当前文本: %q", tt.Texts())
-	}
-	if err := tt.Click("待你处理 1 条"); err != nil {
-		t.Fatalf("点击待处理徽标失败: %v", err)
+	waitFor(t, tt, func() bool { return hasText(tt, "3 件事等你处理") })
+	if err := tt.Click("3 件事等你处理"); err != nil {
+		t.Fatalf("点击合并胶囊失败: %v", err)
 	}
 	waitFor(t, tt, func() bool { return hasText(tt, "会话1出错") })
 }

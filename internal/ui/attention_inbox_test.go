@@ -505,8 +505,8 @@ func TestAttentionInboxStewardEntry(t *testing.T) {
 	tt := ui.NewTester(view, 1000, 700)
 
 	// 总管会话存在时侧栏只有合并行，浮层要靠行内右侧的未处理数徽标打开。
-	waitFor(t, tt, func() bool { return hasText(tt, "待你处理 1 条") })
-	if err := tt.Click("待你处理 1 条"); err != nil {
+	waitFor(t, tt, func() bool { return hasText(tt, "1 件事等你处理") })
+	if err := tt.Click("1 件事等你处理"); err != nil {
 		t.Fatalf("点击默认段徽标失败: %v", err)
 	}
 	waitFor(t, tt, func() bool { return hasText(tt, "打开与总管的对话") })

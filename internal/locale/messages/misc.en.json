@@ -45,6 +45,7 @@
   "miscArtifactUnavailable": "Artifacts unavailable",
   "miscAttachmentUploadFailed": "Attachment upload failed",
   "miscAttentionCountLabel": "{count, plural, one {# item needing attention} other {# items needing attention}}",
+  "miscAttentionDecisionsRow": "Open decisions",
   "miscAttentionEmpty": "Nothing pending",
   "miscAttentionItemLabel": "Attention item {title}",
   "miscAttentionLimitHint": "Showing latest {limit, number, ::group-off} items",

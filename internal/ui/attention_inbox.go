@@ -708,6 +708,13 @@ func renderAttentionInboxPopover(s *chatState) {
 		return reflect.DeepEqual(a, b)
 	})
 
+	// 未答决策数只读缓存；答决策在任务中心，浮层里只放一行入口。
+	decisions := ui.NewMemo(func() int {
+		_ = stewardStateSignal(s).Get()
+		dc, _ := s.stewardDecisionCount()
+		return max(dc, 0)
+	})
+
 	popoverCard(ui.Column().Key("sidebar-attention-inbox-menu").
 		Style(style.MinWidth(attentionInboxMinWidth), style.MaxWidth(attentionInboxMaxWidth), style.Padding(Space2), style.Gap(Space0))).
 		Children(func() {
@@ -747,6 +754,28 @@ func renderAttentionInboxPopover(s *chatState) {
 				})
 			})
 
+			ui.Show(func() bool { return decisions.Get() > 0 }, func() {
+				title := locale.T("miscAttentionDecisionsRow")
+				row := ui.Row().Key("sidebar-attention-inbox-decisions").Label(title).
+					Style(
+						style.Width(style.Fill), style.Padding(Space1, Space2),
+						style.Radius(RadiusSM), style.Gap(Space2), style.Align(style.Center),
+						style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+					).
+					Focusable()
+				focusRing(row)
+				row.OnClick(func() {
+					st.openSignal().Set(false)
+					s.openTasksWindowTarget(taskCenterTarget{Kind: "attention"})
+				})
+				row.Children(func() {
+					ui.Text(title).
+						Style(style.FontSize(scaledFontBind(TypeBody)), style.TextColor(style.Palette.Text), style.Grow(1), style.SingleLine(true))
+					ui.Text(func() string { return strconv.Itoa(decisions.Get()) + " ›" }).
+						Style(style.FontSize(scaledFontBind(TypeBody)), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				})
+			})
+
 			ui.Show(func() bool { return view.Get().err != "" }, func() {
 				ui.Row().Key("sidebar-attention-inbox-error").
 					Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(Space0, Space2, Space1, Space2)).
@@ -773,7 +802,7 @@ func renderAttentionInboxPopover(s *chatState) {
 			})
 			ui.Show(func() bool {
 				v := view.Get()
-				return v.loaded && len(v.items) == 0
+				return v.loaded && len(v.items) == 0 && decisions.Get() == 0
 			}, func() {
 				ui.Text(locale.T("miscAttentionEmpty")).
 					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted), style.Padding(Space2, Space2))
