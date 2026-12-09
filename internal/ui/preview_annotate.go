@@ -1651,20 +1651,21 @@ func previewFinalizeFeedback(s *chatState, token previewPageToken) {
 
 // renderPreviewFeedbackBar 在本地预览标签底部渲染单行意见输入栏与发送按钮。
 func renderPreviewFeedbackBar(s *chatState, snap previewSnapshot) {
+	tab := snap.token.state
 	readSnap := func() (previewSnapshot, bool) {
 		if s != nil {
 			s.previewSignal().Get()
 			swarmStateSignal(s).Get()
 		}
 		cur := snap
-		if s != nil && snap.token.state != nil {
-			previewMu.Lock()
-			if tab := previewStateForTokenLocked(s, snap.token); tab != nil {
-				cur = previewSnapshotLocked(tab)
-			}
-			previewMu.Unlock()
+		target := tab
+		if target == nil && s != nil {
+			target = getPreviewState(s)
 		}
 		previewMu.Lock()
+		if target != nil {
+			cur = previewSnapshotLocked(target)
+		}
 		finalizing := previewFinalizing[cur.token.state]
 		previewMu.Unlock()
 		return cur, finalizing
@@ -1714,9 +1715,10 @@ func renderPreviewFeedbackBar(s *chatState, snap previewSnapshot) {
 		}
 		lastSyncedDraft = draft
 		cur, _ := readSnap()
+		target := cur.token.state
 		previewMu.Lock()
-		if current := previewStateForTokenLocked(s, cur.token); current != nil && previewFeedbackThreadIDLocked(current, "") == cur.feedbackThreadID {
-			current.feedbackText = draft
+		if target != nil && previewFeedbackThreadIDLocked(target, "") == cur.feedbackThreadID {
+			target.feedbackText = draft
 		}
 		previewMu.Unlock()
 		if s != nil {

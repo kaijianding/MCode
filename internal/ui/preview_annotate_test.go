@@ -2540,3 +2540,152 @@ func TestPreviewAnnotationThumbThroughPollingWrapper(t *testing.T) {
 		t.Fatalf("经 browserPollingPage 轮询新条目后 Thumb 应非空: %+v", tab.annotations)
 	}
 }
+
+func TestPreviewFeedbackBarSurvivesNavigationAndTabSwitch(t *testing.T) {
+	const leadID = "t-nav-lead"
+	const bee1 = "bee-nav-1"
+	const bee2 = "bee-nav-2"
+
+	setAppReduceMotion(t, true)
+	s, client := inspectorContextSetup(t)
+	s.mu.Lock()
+	s.selectedThreadID = leadID
+	s.threads = []Thread{
+		{ID: leadID, ProjectID: "p1", Title: "主会话"},
+		{ID: bee1, ProjectID: "p1", ParentThreadID: leadID, Title: "Design 1"},
+		{ID: bee2, ProjectID: "p1", ParentThreadID: leadID, Title: "Design 2"},
+	}
+	s.mu.Unlock()
+
+	st := SwarmState{
+		LeadThreadID: leadID,
+		Available:    true,
+		Enabled:      true,
+		Bees: []SwarmBee{
+			{ThreadID: bee1, Name: "Design 1", Status: "completed", AwaitingFinalize: true},
+			{ThreadID: bee2, Name: "Design 2", Status: "completed", AwaitingFinalize: true},
+		},
+	}
+	client.SetSwarmState(leadID, st)
+	hp := getSwarmPanelState(s)
+	swarmPanelMu.Lock()
+	hp.loadedFor = leadID
+	hp.setStateLocked(st)
+	swarmPanelMu.Unlock()
+
+	t.Cleanup(func() {
+		if owner := getPreviewState(s); owner != nil && owner.owner != nil {
+			previewMu.Lock()
+			for _, tab := range owner.owner.tabs {
+				delete(previewFinalizing, tab)
+			}
+			previewMu.Unlock()
+		}
+		swarmPanelMu.Lock()
+		delete(swarmPanelStates, s)
+		swarmPanelMu.Unlock()
+	})
+
+	page1 := &designPickTestPage{url: "http://127.0.0.1:9001/design1.html"}
+	tab1 := getPreviewState(s)
+	previewMu.Lock()
+	browserPromoteTabLocked(tab1)
+	previewNextPageID++
+	tab1.visible = true
+	tab1.localPreview = true
+	tab1.owner.threadID = leadID
+	tab1.previewThreadID = bee1
+	tab1.url = page1.url
+	tab1.addr = page1.url
+	tab1.page = page1
+	tab1.pageID = previewNextPageID
+	token1 := previewPageTokenLocked(tab1)
+	previewMu.Unlock()
+	previewBindPageCallbacks(s, token1, page1)
+
+	tester := ui.NewTesterWith(func() {
+		s.bindUIContext(ui.Current())
+		renderPreviewPanel(s)
+	}, 800, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester.Frame()
+	tester.Advance(time.Second)
+
+	// 真实预览页加载时 WKWebView 异步触发 OnDidNavigate，使 tab.generation 自增。
+	page1.navigate("http://127.0.0.1:9001/design1.html")
+	tester.Frame()
+
+	if err := tester.Click("修改意见"); err != nil {
+		t.Fatalf("导航后点击「修改意见」失败: %v", err)
+	}
+	tester.Type("导航后意见")
+	tester.Frame()
+
+	previewMu.Lock()
+	gotText1 := tab1.feedbackText
+	previewMu.Unlock()
+	if gotText1 != "导航后意见" {
+		t.Fatalf("导航后输入应写入当前 tab1.feedbackText, got=%q", gotText1)
+	}
+
+	finalizeBtn, ok := tester.AccessByRole(ui.RoleButton, "定稿")
+	if !ok || finalizeBtn.Disabled {
+		t.Fatalf("导航后应仍显示可用「定稿」按钮: ok=%v disabled=%v", ok, finalizeBtn.Disabled)
+	}
+	tester.ClickAt(finalizeBtn.Bounds.Center())
+	waitFor(t, tester, func() bool {
+		client.mu.Lock()
+		defer client.mu.Unlock()
+		return len(client.FinalizedBees) >= 1
+	})
+	client.mu.Lock()
+	if len(client.FinalizedBees) != 1 || client.FinalizedBees[0] != bee1 {
+		t.Fatalf("导航后点击「定稿」未触发目标 %q: %v", bee1, client.FinalizedBees)
+	}
+	client.mu.Unlock()
+
+	// 切换到第二个同样带 feedbackThreadID 的设计标签页，输入和定稿都应作用于新标签。
+	page2 := &designPickTestPage{url: "http://127.0.0.1:9001/design2.html"}
+	tab2 := browserNewTab(s)
+	previewMu.Lock()
+	previewNextPageID++
+	tab2.visible = true
+	tab2.localPreview = true
+	tab2.previewThreadID = bee2
+	tab2.url = page2.url
+	tab2.addr = page2.url
+	tab2.page = page2
+	tab2.pageID = previewNextPageID
+	token2 := previewPageTokenLocked(tab2)
+	previewMu.Unlock()
+	previewBindPageCallbacks(s, token2, page2)
+	s.previewInvalidate()
+	tester.Frame()
+
+	if err := tester.Click("修改意见"); err != nil {
+		t.Fatalf("切标签后点击「修改意见」失败: %v", err)
+	}
+	tester.Type("第二页意见")
+	tester.Frame()
+
+	previewMu.Lock()
+	gotTab2 := tab2.feedbackText
+	previewMu.Unlock()
+	if gotTab2 != "第二页意见" {
+		t.Fatalf("切标签后输入应写入 tab2.feedbackText, got=%q", gotTab2)
+	}
+	finalizeBtn2, ok := tester.AccessByRole(ui.RoleButton, "定稿")
+	if !ok || finalizeBtn2.Disabled {
+		t.Fatalf("切标签后应显示可用「定稿」按钮: ok=%v disabled=%v", ok, finalizeBtn2.Disabled)
+	}
+	tester.ClickAt(finalizeBtn2.Bounds.Center())
+	waitFor(t, tester, func() bool {
+		client.mu.Lock()
+		defer client.mu.Unlock()
+		return len(client.FinalizedBees) >= 2
+	})
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.FinalizedBees[1] != bee2 {
+		t.Fatalf("切标签后点击「定稿」应触发 %q, got %v", bee2, client.FinalizedBees)
+	}
+}

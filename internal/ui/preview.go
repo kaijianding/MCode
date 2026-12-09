@@ -1446,13 +1446,24 @@ func renderPreviewPanel(s *chatState) {
 			})
 			renderPreviewConsoleDrawer(s, init.cur, init.snap)
 		})
-		ui.Show(func() bool {
-			_, snap, _ := readTab()
-			return snap.feedbackThreadID != ""
-		}, func() {
+		type feedbackBarKey struct {
+			tab      *browserTab
+			threadID string
+		}
+		ui.DynamicOn(func() feedbackBarKey {
+			cur, snap, _ := readTab()
+			if cur == nil || snap.feedbackThreadID == "" {
+				return feedbackBarKey{}
+			}
+			return feedbackBarKey{tab: cur, threadID: snap.feedbackThreadID}
+		}, func(k feedbackBarKey) {
+			if k.tab == nil || k.threadID == "" {
+				return
+			}
 			snap := ui.Untrack(func() previewSnapshot {
-				_, s, _ := readTab()
-				return s
+				previewMu.Lock()
+				defer previewMu.Unlock()
+				return previewSnapshotLocked(k.tab)
 			})
 			renderPreviewFeedbackBar(s, snap)
 		})

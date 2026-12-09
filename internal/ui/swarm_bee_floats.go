@@ -2227,11 +2227,12 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 	s.resetRevealBaseline()
 
 	type beeSnap struct {
-		hasMessages   bool
-		running       bool
-		rowIDs        []string
-		rows          map[string]timelineRowData
-		onlyChangedID string
+		hasMessages     bool
+		running         bool
+		needScrollToEnd bool
+		rowIDs          []string
+		rows            map[string]timelineRowData
+		onlyChangedID   string
 	}
 
 	ui.Effect(func() {
@@ -2333,9 +2334,6 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 			expanded = cloneBoolMap(s.expandedTool)
 		}
 		s.mu.Unlock()
-		if needScrollToEnd {
-			s.chatList.ScrollToEnd()
-		}
 
 		if needRebuild {
 			items, fps := s.rebuildTimelineIncremental(selectedID, messages, expanded, liveToolGroupID(messages, running))
@@ -2387,11 +2385,12 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 			row.lastLiveID = rowLastLiveID
 			cachedRows[onlyChangedID] = row
 			return beeSnap{
-				hasMessages:   true,
-				running:       running,
-				rowIDs:        cachedRowIDs,
-				rows:          cachedRows,
-				onlyChangedID: onlyChangedID,
+				hasMessages:     true,
+				running:         running,
+				needScrollToEnd: needScrollToEnd,
+				rowIDs:          cachedRowIDs,
+				rows:            cachedRows,
+				onlyChangedID:   onlyChangedID,
 			}
 		}
 
@@ -2430,10 +2429,11 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 		cachedRowIDs = rowIDs
 		cachedRows = rows
 		return beeSnap{
-			hasMessages: true,
-			running:     running,
-			rowIDs:      rowIDs,
-			rows:        rows,
+			hasMessages:     true,
+			running:         running,
+			needScrollToEnd: needScrollToEnd,
+			rowIDs:          rowIDs,
+			rows:            rows,
 		}
 	}
 
@@ -2443,6 +2443,16 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 	rowIDsSig := ui.NewSignalFunc(initSnap.rowIDs, slices.Equal[[]string])
 	latestRows := initSnap.rows
 	rowSigs := make(map[string]*ui.Signal[timelineRowData])
+	scrollToEndLoop := ui.OnFrame(func(ui.Frame) bool {
+		if s != nil && s.chatList.consumePendingScrollToEnd() {
+			s.chatList.ScrollToEnd()
+		}
+		return false
+	})
+	scrollToEndLoop.Stop()
+	if initSnap.needScrollToEnd {
+		applyChatScroll(s, chatScrollToEnd, scrollToEndLoop)
+	}
 
 	beeRunning := func() bool {
 		if s == nil {
@@ -2475,6 +2485,9 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 					sig.Set(data)
 				}
 			}
+			if snap.needScrollToEnd {
+				applyChatScroll(s, chatScrollToEnd, scrollToEndLoop)
+			}
 			return
 		}
 		rowIDsSig.Set(snap.rowIDs)
@@ -2482,6 +2495,9 @@ func renderBeeTimelineWithRowCount(s *chatState, bee SwarmBee) func() int {
 			if data, ok := latestRows[id]; ok {
 				sig.Set(data)
 			}
+		}
+		if snap.needScrollToEnd {
+			applyChatScroll(s, chatScrollToEnd, scrollToEndLoop)
 		}
 	})
 
