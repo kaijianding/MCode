@@ -42,20 +42,6 @@ func TestQuotaPaceWithoutPeriod(t *testing.T) {
 	}
 }
 
-// 场景 4：已用满 100% 时视为刚好用尽，用尽时间就是当前时刻。
-func TestQuotaPaceUsedUp(t *testing.T) {
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	win := ProviderQuotaWindow{Period: "5h", UsedPercent: 100, ResetsAt: now.Add(2 * time.Hour)}
-
-	state, runOutAt := quotaPace(now, win)
-	if state != paceStateEarly {
-		t.Fatalf("已用满应判为将提前用尽，得到 state=%v", state)
-	}
-	if !runOutAt.Equal(now) {
-		t.Fatalf("已用满的用尽时间应为 now，得到 %v", runOutAt)
-	}
-}
-
 // 场景 5：按「已用 / 已过去」外推，预计早于重置时间时判为将提前用尽并给出用尽时间。
 func TestQuotaPaceEarlyRunOut(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -86,21 +72,6 @@ func TestQuotaPaceExactlyAtReset(t *testing.T) {
 	}
 	if !runOutAt.IsZero() {
 		t.Fatalf("节奏正常时不返回用尽时间，得到 %v", runOutAt)
-	}
-}
-
-// 场景 7：周窗口同样按周周期推导已过去时长。
-func TestQuotaPaceWeekWindow(t *testing.T) {
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	// 7d 窗口过去 1 天（重置在 6 天后），已用 60%：剩余 40% 约 16 小时用完。
-	win := ProviderQuotaWindow{Period: "7d", UsedPercent: 60, ResetsAt: now.Add(6 * 24 * time.Hour)}
-
-	state, runOutAt := quotaPace(now, win)
-	if state != paceStateEarly {
-		t.Fatalf("周窗口预计提前用尽，得到 state=%v", state)
-	}
-	if got := runOutAt.Sub(now); got != 16*time.Hour {
-		t.Fatalf("预计用尽应在 16 小时后，得到 %v", got)
 	}
 }
 

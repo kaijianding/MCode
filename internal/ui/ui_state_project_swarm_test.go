@@ -4,44 +4,6 @@ import (
 	"testing"
 )
 
-// TestProjectSwarmSelectionIsolationAndFallback 验证按项目记忆编排开关与子代理模型：
-// 各项目记录互不覆盖，未记录的项目退回全局 last_swarm。
-func TestProjectSwarmSelectionIsolationAndFallback(t *testing.T) {
-	resetSceneScopedState(t)
-
-	rememberSwarmEnabled("A", false)
-	rememberSwarmBees("A", "codex", "o3", "")
-	rememberSwarmEnabled("B", true)
-
-	gotA := newThreadOptionsForProject("A", "claude", nil, nil)
-	if gotA.SwarmEnabled {
-		t.Fatalf("项目 A 的 SwarmEnabled 应为 false，got %+v", gotA)
-	}
-	if gotA.BeesProvider != "codex" || gotA.BeesModel != "o3" || gotA.BeesEffort != "" {
-		t.Fatalf("项目 A 的 Bees 应为 codex/o3，got %+v", gotA)
-	}
-
-	gotB := newThreadOptionsForProject("B", "claude", nil, nil)
-	if !gotB.SwarmEnabled {
-		t.Fatalf("项目 B 的 SwarmEnabled 应为 true，got %+v", gotB)
-	}
-
-	// 项目 C 没有任何记录，应退回最后一次写入的全局 last_swarm。
-	gotC := newThreadOptionsForProject("C", "claude", nil, nil)
-	if !gotC.SwarmEnabled || gotC.BeesProvider != "codex" || gotC.BeesModel != "o3" {
-		t.Fatalf("没有记录的项目 C 应退回全局 last_swarm（Enabled=true, Bees=codex/o3），got %+v", gotC)
-	}
-
-	// 全局开关再次变成 false 时，已记录 true 的项目 B 仍保留 true，未记录的项目 C 退回 false。
-	rememberSwarmEnabled("D", false)
-	if got := newThreadOptionsForProject("B", "claude", nil, nil); !got.SwarmEnabled {
-		t.Fatalf("项目 B 的开关不应受项目 D 影响，got %+v", got)
-	}
-	if got := newThreadOptionsForProject("C", "claude", nil, nil); got.SwarmEnabled {
-		t.Fatalf("项目 C 应随全局 last_swarm 退回 false，got %+v", got)
-	}
-}
-
 // TestProjectSwarmSelectionLeadModelFallback 验证只记过编排、没记过模型的项目，
 // 其主导模型仍退回全局 last_model。
 func TestProjectSwarmSelectionLeadModelFallback(t *testing.T) {

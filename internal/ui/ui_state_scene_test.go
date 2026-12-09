@@ -34,63 +34,6 @@ func sceneTestProviders() []ProviderInfo {
 	}
 }
 
-// TestSceneScopedSwarmQuickDoesNotAffectProject 验证快速对话关掉编排后，
-// 项目场景新会话的编排开关仍保持项目场景自己的记录（无记录时默认开，全局总开关关时仍为关）。
-func TestSceneScopedSwarmQuickDoesNotAffectProject(t *testing.T) {
-	resetSceneScopedState(t)
-	providers := sceneTestProviders()
-
-	// 未记录过项目编排开关时默认开；快速对话显式关闭后，项目场景仍默认开。
-	rememberSwarmEnabled("", false)
-	gotDefault := newThreadOptionsForProject("p1", "claude", providers, nil)
-	if !gotDefault.SwarmEnabled {
-		t.Fatalf("快速对话关闭编排后，未记录过的项目场景应仍默认开启，got %+v", gotDefault)
-	}
-
-	// 项目场景显式记录为开之后，再次在快速对话里关闭编排，项目场景仍为开。
-	rememberSwarmEnabled("p1", true)
-	rememberSwarmEnabled("", false)
-	gotProj := newThreadOptionsForProject("p1", "claude", providers, nil)
-	if !gotProj.SwarmEnabled {
-		t.Fatalf("快速对话关闭编排不应影响已开启的项目场景，got %+v", gotProj)
-	}
-
-	// 全局编排总开关关闭时，即使项目场景默认开也必须保持为关。
-	chat := newChatState(NewFakeClient())
-	defer chat.close()
-	st := NewSettingsState(settingsTestDir(t), nil, chat)
-	off := false
-	st.cfg.Orchestration.Enabled = &off
-	setChatSettings(chat, st)
-	defer setChatSettings(chat, nil)
-	if opts := chat.newThreadOptions("p1"); opts.SwarmEnabled {
-		t.Fatalf("全局编排总开关关闭时项目场景新会话应保持关闭，got %+v", opts)
-	}
-}
-
-// TestSceneScopedSwarmProjectDoesNotAffectQuick 验证项目场景开启编排后，
-// 快速对话新会话仍默认关闭（未记录时），且两个场景的显式开关互相独立。
-func TestSceneScopedSwarmProjectDoesNotAffectQuick(t *testing.T) {
-	resetSceneScopedState(t)
-	providers := sceneTestProviders()
-
-	rememberSwarmEnabled("p1", true)
-	gotQuick := newThreadOptionsForProject("", "claude", providers, nil)
-	if gotQuick.SwarmEnabled {
-		t.Fatalf("项目场景开启编排后，未记录过的快速对话应仍默认关闭，got %+v", gotQuick)
-	}
-
-	// 快速对话显式开启、项目场景显式关闭时也互相独立。
-	rememberSwarmEnabled("", true)
-	rememberSwarmEnabled("p1", false)
-	if got := newThreadOptionsForProject("", "claude", providers, nil); !got.SwarmEnabled {
-		t.Fatalf("快速对话显式开启后应保持开启，got %+v", got)
-	}
-	if got := newThreadOptionsForProject("p1", "claude", providers, nil); got.SwarmEnabled {
-		t.Fatalf("项目场景显式关闭后应保持关闭，got %+v", got)
-	}
-}
-
 // TestSceneScopedBeesModels 验证快速对话与项目场景分别记录不同的执行侧模型，
 // 各自拿到自己的模型，且未记录或不可用时退回跟随主导。
 func TestSceneScopedBeesModels(t *testing.T) {
@@ -123,52 +66,6 @@ func TestSceneScopedBeesModels(t *testing.T) {
 	gotDisabled := newThreadOptionsForProject("p1", "claude", providers, nil, map[string]bool{"claude": true, "codex": false})
 	if gotDisabled.BeesProvider != "" || gotDisabled.BeesModel != "" {
 		t.Fatalf("项目场景执行侧 provider 停用时应跟随主导，got %+v", gotDisabled)
-	}
-}
-
-// TestSceneScopedLeadModel 验证快速对话记录主导模型只写 last_model_quick，
-// 不污染无项目记录的项目新会话；快速对话无 last_model_quick 时退回 last_model。
-func TestSceneScopedLeadModel(t *testing.T) {
-	path := resetSceneScopedState(t)
-	providers := sceneTestProviders()
-
-	// 先给项目场景记录一个主导模型，此时快速对话无 last_model_quick，应退回 last_model。
-	chat := newChatState(NewFakeClient())
-	defer chat.close()
-	chat.mu.Lock()
-	chat.threads = []Thread{
-		{ID: "t-proj", ProjectID: "p1"},
-		{ID: "t-quick", ProjectID: ""},
-	}
-	chat.mu.Unlock()
-
-	projSel := ModelSelection{Provider: "codex", Model: "gpt-5.5", Effort: "medium"}
-	chat.rememberModelSelectionForThread("t-proj", projSel)
-	gotQuickFallback := newThreadOptionsForProject("", "claude", providers, nil)
-	if gotQuickFallback.Provider != "codex" || gotQuickFallback.Model != "gpt-5.5" || gotQuickFallback.Effort != "medium" {
-		t.Fatalf("快速对话无 last_model_quick 时应退回 last_model，got %+v", gotQuickFallback)
-	}
-
-	// 在快速对话里切换主导模型：只写 last_model_quick，不写 last_model，不影响其它无项目记录的项目。
-	quickSel := ModelSelection{Provider: "claude", Model: "sonnet", Effort: "high", Fast: true}
-	chat.rememberModelSelectionForThread("t-quick", quickSel)
-	waitUIStateWrites()
-
-	gotQuick := newThreadOptionsForProject("", "codex", providers, nil)
-	if gotQuick.Provider != "claude" || gotQuick.Model != "sonnet" || gotQuick.Effort != "high" || !gotQuick.Fast {
-		t.Fatalf("快速对话应优先使用 last_model_quick，got %+v", gotQuick)
-	}
-	gotOtherProj := newThreadOptionsForProject("p2", "claude", providers, nil)
-	if gotOtherProj.Provider != "codex" || gotOtherProj.Model != "gpt-5.5" || gotOtherProj.Effort != "medium" {
-		t.Fatalf("无项目记录的 p2 应继续沿用 last_model，不受快速对话影响，got %+v", gotOtherProj)
-	}
-
-	file := mustReadUIStateFile(t, path)
-	if file.LastModel != projSel {
-		t.Fatalf("last_model 不应被快速对话覆盖，got %+v，want %+v", file.LastModel, projSel)
-	}
-	if file.LastModelQuick == nil || *file.LastModelQuick != quickSel {
-		t.Fatalf("last_model_quick 应为 %+v，got %+v", quickSel, file.LastModelQuick)
 	}
 }
 

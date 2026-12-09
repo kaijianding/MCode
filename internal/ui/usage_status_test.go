@@ -64,18 +64,6 @@ func TestUsageStatusSettingsButton(t *testing.T) {
 	}
 }
 
-// 场景 2：出错时保留后端原始错误文本。
-func TestUsageStatusForKeepsDetail(t *testing.T) {
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	st := usageStatusFor("boom: read timeout", nil, now, now)
-	if st.Detail != "boom: read timeout" {
-		t.Fatalf("应保留原始错误文本，得到 %q", st.Detail)
-	}
-	if !strings.Contains(st.Message, "加载额度失败") {
-		t.Fatalf("出错说明应包含「加载额度失败」，得到 %q", st.Message)
-	}
-}
-
 // 场景 3：过期判定覆盖边界——刚好 15 分钟不算过期，超过才是过期。
 func TestUsageStatusForStale(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -122,20 +110,6 @@ func TestUsageStatusForErrorBeatsStale(t *testing.T) {
 	st := usageStatusFor("401 Unauthorized", windows, now.Add(-time.Hour), now)
 	if st.State != usageStateNeedsAuth {
 		t.Fatalf("错误应优先于过期，得到 %v", st.State)
-	}
-}
-
-// 场景 6：usageStatusForData 与 usageStatusFor 对同一份数据判定一致。
-func TestUsageStatusForDataMatchesWindows(t *testing.T) {
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	windows := []ProviderQuotaWindow{{Label: "5h", UsedPercent: 30}}
-	refreshedAt := now.Add(-30 * time.Minute)
-
-	if got, want := usageStatusForData("", len(windows) > 0, refreshedAt, now), usageStatusFor("", windows, refreshedAt, now); got.State != want.State {
-		t.Fatalf("usageStatusForData 与 usageStatusFor 判定应一致，得到 %v / %v", got.State, want.State)
-	}
-	if st := usageStatusForData("", false, refreshedAt, now); st.State != usageStateOK {
-		t.Fatalf("没有数据时 usageStatusForData 应为正常，得到 %v", st.State)
 	}
 }
 

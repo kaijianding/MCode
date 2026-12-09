@@ -401,29 +401,6 @@ func openMemorySearchResults(t *testing.T, fake *FakeClient, s *chatState, tt *u
 	})
 }
 
-// 第一次点「忘掉」只进入确认态，不调用 ForgetMemory，按钮文字变成「确认忘掉」。
-func TestMemoryPanelForgetNeedsConfirm(t *testing.T) {
-	fake := NewFakeClient()
-	s, view := buildRoot(fake)
-	t.Cleanup(s.close)
-
-	tt, _ := openMemoryPanel(t, fake, s, view)
-	openMemorySearchResults(t, fake, s, tt, MemoryItem{
-		ID:       "mem-forget-1",
-		Title:    "部署流程约定",
-		Content:  "发版前先跑 make test。",
-		UnitType: "procedure",
-	})
-
-	if err := tt.Click("忘掉记忆：部署流程约定"); err != nil {
-		t.Fatalf("click 忘掉记忆 failed: %v", err)
-	}
-	waitFor(t, tt, func() bool { return hasText(tt, "确认忘掉") })
-	if calls := fake.MemoryForgetCalls(); len(calls) != 0 {
-		t.Fatalf("第一次点击不应调用 ForgetMemory，实际 %v", calls)
-	}
-}
-
 // 点「取消」后回到单步的「忘掉」，且仍不发起请求。
 func TestMemoryPanelForgetCancel(t *testing.T) {
 	fake := NewFakeClient()

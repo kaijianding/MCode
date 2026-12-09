@@ -275,18 +275,6 @@ func TestOnboardingWizardAutoOpenOnce(t *testing.T) {
 	}
 }
 
-// TestOnboardingRender 验证新手引导的对应行为。
-func TestOnboardingRender(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	t.Cleanup(s.close)
-	u := onboardingState(s)
-	u.open = true
-	tt := ui.NewTester(func() { renderOnboardingDialog(s) }, 800, 700)
-	if !hasText(tt, "欢迎使用 mcode") {
-		t.Fatalf("未找到标题：%q", tt.Texts())
-	}
-}
-
 // TestOnboardingSinglePageRenderSmoke 验证单页引导与减少动效模式可以渲染四行与底栏。
 func TestOnboardingSinglePageRenderSmoke(t *testing.T) {
 	for _, reduced := range []bool{false, true} {

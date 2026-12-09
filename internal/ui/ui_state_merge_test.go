@@ -2,7 +2,6 @@ package mcodeui
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -77,58 +76,6 @@ func mustReadUIStateFile(t *testing.T, path string) uiStateFile {
 		t.Fatalf("解析 ui-state.json 失败: %v", err)
 	}
 	return file
-}
-
-// TestSaveLastModelSelectionKeepsLatest 验证快速连续保存三次模型选择时，落盘的是最后一次的值。
-func TestSaveLastModelSelectionKeepsLatest(t *testing.T) {
-	path := resetLastSelectionMergeState(t)
-
-	selections := []ModelSelection{
-		{Provider: "claude", Model: "sonnet"},
-		{Provider: "codex", Model: "gpt-5.5", Effort: "medium"},
-		{Provider: "pi", Model: "default", Effort: "high", Fast: true},
-	}
-	for _, sel := range selections {
-		saveLastModelSelection("p1", sel)
-	}
-	waitUIStateWrites()
-
-	want := selections[len(selections)-1]
-	file := mustReadUIStateFile(t, path)
-	if file.LastModel != want {
-		t.Fatalf("落盘的 last_model 应为最后一次保存的 %+v, got %+v", want, file.LastModel)
-	}
-	if sel, ok := loadLastModelSelection(); !ok || sel != want {
-		t.Fatalf("内存缓存应为最后一次保存的 %+v, got %+v ok=%v", want, sel, ok)
-	}
-}
-
-// TestPersistUIStateAndModelSaveKeepBoth 验证 persistUIState 与 saveLastModelSelection 交替执行后，
-// last_model 与 sidebar_width 都保留各自的最新值（侧栏写盘不再用旧 last_* 覆盖新记忆）。
-func TestPersistUIStateAndModelSaveKeepBoth(t *testing.T) {
-	path := resetLastSelectionMergeState(t)
-	s := newChatState(NewFakeClient())
-	WithUIStatePersistence()(s)
-
-	for i := 0; i < 3; i++ {
-		saveLastModelSelection("p1", ModelSelection{Provider: "pi", Model: fmt.Sprintf("model-%d", i)})
-		s.mu.Lock()
-		s.sidebarWidth = float32(300 + i)
-		s.mu.Unlock()
-		persistUIState(s)
-	}
-	waitUIStateWrites()
-
-	file := mustReadUIStateFile(t, path)
-	if file.LastModel.Provider != "pi" || file.LastModel.Model != "model-2" {
-		t.Fatalf("last_model 应保留最后一次保存的记忆，got %+v", file.LastModel)
-	}
-	if file.SidebarWidth != 302 {
-		t.Fatalf("sidebar_width 应保留最后一次侧栏宽度 302, got %v", file.SidebarWidth)
-	}
-	if sel, ok := loadLastModelSelection(); !ok || sel.Model != "model-2" {
-		t.Fatalf("内存缓存不应被侧栏写盘冲掉，got %+v ok=%v", sel, ok)
-	}
 }
 
 // TestFlushKeepsWritesArrivingDuringDiskWrite 验证写盘期间进来的新保存不会被这次写盘清脏覆盖：

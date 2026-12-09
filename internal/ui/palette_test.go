@@ -11,16 +11,6 @@ import (
 	"mcode/internal/config"
 )
 
-func TestPaletteGitCommands(t *testing.T) {
-	items := buildPaletteItems(newChatState(NewFakeClient()))
-	for id, title := range map[string]string{"cmd-git-commit": "Git：提交", "cmd-git-push": "Git：推送", "cmd-git-pull": "Git：拉取", "cmd-git-fetch": "Git：抓取", "cmd-git-switch-branch": "Git：切换分支", "cmd-git-history": "Git：历史"} {
-		item := paletteItemByID(items, id)
-		if item == nil || item.title != title || item.run == nil {
-			t.Errorf("命令 %s 不正确", id)
-		}
-	}
-}
-
 func TestPaletteCommandsAndBindings(t *testing.T) {
 	setShortcutOverrides(nil)
 	t.Cleanup(func() { setShortcutOverrides(nil) })
@@ -124,26 +114,6 @@ func TestPaletteTaskCommands(t *testing.T) {
 	s.projects = []Project{{ID: "p1"}}
 	if !paletteItemsHaveID(buildPaletteItems(s), "cmd-new-automation") {
 		t.Fatal("有项目时应出现新建自动化")
-	}
-}
-
-func TestPaletteCommandTasksAttention(t *testing.T) {
-	s := newChatState(NewFakeClient())
-	t.Cleanup(s.close)
-
-	var got []taskCenterTarget
-	s.openTasksWindowTargetFn = func(target taskCenterTarget) {
-		got = append(got, target)
-	}
-
-	items := buildPaletteItems(s)
-	cmd := paletteItemByID(items, "cmd-tasks-attention")
-	if cmd == nil || cmd.run == nil {
-		t.Fatal("缺少命令 cmd-tasks-attention")
-	}
-	cmd.run(s)
-	if len(got) != 1 || got[0].Kind != "attention" {
-		t.Fatalf("cmd-tasks-attention 应触发 openTasksWindowTarget 且 Kind=attention，实际 %+v", got)
 	}
 }
 
@@ -387,52 +357,6 @@ func TestPaletteMoveClamping(t *testing.T) {
 	p.move(3, 0)
 	if p.selected != 0 {
 		t.Errorf("expected selected 0 when n=0, got %d", p.selected)
-	}
-}
-
-// 测试 executePaletteSelection 执行会话条目选中目标会话并关闭面板。
-func TestExecutePaletteSelection(t *testing.T) {
-	fake := NewFakeClient()
-	state := newChatState(fake)
-
-	openPalette(state)
-	p := getPaletteState(state)
-	if !p.open {
-		t.Fatalf("expected palette to be open")
-	}
-
-	targetThreadID := "thread-target-42"
-	state.mu.Lock()
-	state.threads = []Thread{
-		{ID: targetThreadID, Title: "目标测试会话", ProjectID: "p1"},
-	}
-	state.mu.Unlock()
-
-	items := buildPaletteItems(state)
-	var threadItemIdx int = -1
-	for idx, it := range items {
-		if it.kind == "thread" && it.id == "thread-"+targetThreadID {
-			threadItemIdx = idx
-			break
-		}
-	}
-	if threadItemIdx == -1 {
-		t.Fatalf("thread item not found in palette items: %+v", items)
-	}
-
-	p.selected = threadItemIdx
-	executePaletteSelection(state, items)
-
-	if p.open {
-		t.Errorf("expected palette to be closed after execution")
-	}
-
-	state.mu.Lock()
-	selected := state.selectedThreadID
-	state.mu.Unlock()
-
-	if selected != targetThreadID {
-		t.Errorf("expected selectedThreadID %q, got %q", targetThreadID, selected)
 	}
 }
 

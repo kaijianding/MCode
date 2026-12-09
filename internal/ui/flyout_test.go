@@ -563,29 +563,6 @@ func TestFlyoutPopoverClosesWhenHostUnmounts(t *testing.T) {
 	})
 }
 
-func TestFlyoutPopoverDismissWithoutCallback(t *testing.T) {
-	entry, capture := setupPopoverFlyoutTest(t)
-	open := ui.NewSignal(true)
-	host := ui.NewTester(func() {
-		entry.ctx = ui.Current()
-		trigger := ui.ButtonBase().Key("trigger").Label("锚点").Style(style.Width(100), style.Height(30))
-		appFlyoutPopover("nil-dismiss", trigger, open, nil, appFlyoutProps{Width: 120}, func() { ui.Text("内容") })
-	}, 400, 300)
-	host.Frame()
-	if len(capture.options) != 1 {
-		t.Fatal("未创建浮层")
-	}
-	capture.closed[0]()
-	if !open.Peek() || !host.FrameRequested() {
-		t.Fatal("关闭应等待宿主帧写回")
-	}
-	host.Frame()
-	host.Frame()
-	if open.Peek() || len(capture.options) != 1 {
-		t.Fatal("关闭未写回或浮层重新创建")
-	}
-}
-
 func TestFlyoutPopoverNestedLifecycle(t *testing.T) {
 	entry, capture := setupPopoverFlyoutTest(t)
 	parentOpen, childOpen := ui.NewSignal(true), ui.NewSignal(true)

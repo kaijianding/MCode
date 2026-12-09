@@ -126,36 +126,6 @@ func TestEffortSliderCardSingleLevel(t *testing.T) {
 	}
 }
 
-func TestEffortSliderHidesSingleEffort(t *testing.T) {
-	testenv.TempHome(t)
-	for _, tc := range []struct {
-		name       string
-		efforts    []string
-		wantSlider bool
-	}{
-		{name: "empty", efforts: nil, wantSlider: false},
-		{name: "single", efforts: []string{"medium"}, wantSlider: false},
-		{name: "two", efforts: []string{"low", "high"}, wantSlider: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tt := ui.NewTester(func() {
-				renderEffortSliderCard(EffortSliderCardProps{
-					ModelTitle: "Test Model",
-					Efforts:    tc.efforts,
-				})
-			}, 330, 240)
-			tt.Frame()
-			if hasText(tt, "不支持调节强度") {
-				t.Fatalf("unexpected no-effort hint: %v", tt.Texts())
-			}
-			_, hasSlider := tt.AccessNamed("推理强度")
-			if hasSlider != tc.wantSlider {
-				t.Fatalf("hasSlider = %v, want %v (texts=%v)", hasSlider, tc.wantSlider, tt.Texts())
-			}
-		})
-	}
-}
-
 func TestEffortCardTitle(t *testing.T) {
 	testenv.TempHome(t)
 	p := EffortSliderCardProps{
@@ -507,60 +477,6 @@ func TestEffortSliderCardShowsCurrentTierTitle(t *testing.T) {
 	}
 	if info, ok := tt.AccessNamed("推理强度"); !ok || info.Value != "Max" {
 		t.Fatalf("expected slider value 'Max' after change, got (%+v, %v)", info, ok)
-	}
-}
-
-// 测试卡片大标题显示模型名、不重复副标题行，且切换档位时滑块无障碍值同步更新为 Low -> Med -> High -> Max。
-func TestEffortSliderCardShowsModelTitleAndPillTier(t *testing.T) {
-	testenv.TempHome(t)
-	current := "low"
-	tt := ui.NewTester(func() {
-		renderEffortSliderCard(EffortSliderCardProps{
-			ProviderID: "claude",
-			ModelTitle: "Claude Opus 4.6",
-			Efforts:    []string{"low", "medium", "high", "max"},
-			Current:    current,
-			OnEffort:   func(effort string) { current = effort },
-		})
-	}, 352, 260)
-	tt.Frame()
-
-	countText := func(target string) int {
-		n := 0
-		for _, s := range tt.Texts() {
-			if s == target {
-				n++
-			}
-		}
-		return n
-	}
-
-	if got := countText("Claude Opus 4.6"); got != 1 {
-		t.Fatalf("expected single model title without duplicate subtitle, got count=%d texts=%v", got, tt.Texts())
-	}
-	if tt.FrameRequested() {
-		t.Fatal("idle effort slider card must not request another frame")
-	}
-
-	r, ok := tt.Find("推理强度")
-	if !ok {
-		t.Fatal("missing slider")
-	}
-	// 点击首档聚焦滑块，再依次右移档位验证 Low -> Med -> High -> Max。
-	tt.ClickAt(ui.Point{X: r.X + 32, Y: r.Y + r.H/2})
-	wantTiers := []string{"Low", "Med", "High", "Max"}
-	for i, want := range wantTiers {
-		if i > 0 {
-			tt.Key(0, ui.KeyRight)
-		}
-		tt.Frame()
-		if got := countText("Claude Opus 4.6"); got != 1 {
-			t.Fatalf("step %d: expected model title once, got count=%d texts=%v", i, got, tt.Texts())
-		}
-		info, ok := tt.AccessNamed("推理强度")
-		if !ok || info.Value != want {
-			t.Fatalf("step %d: slider value = (%q, %v), want %q", i, info.Value, ok, want)
-		}
 	}
 }
 

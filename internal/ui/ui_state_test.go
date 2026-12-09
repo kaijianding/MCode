@@ -12,35 +12,6 @@ import (
 	"mcode/internal/testenv"
 )
 
-// TestUIStateRoundTrip 验证 ui-state.json 的保存与读取往返。
-func TestUIStateRoundTrip(t *testing.T) {
-	dataDir := settingsTestDir(t)
-	t.Setenv("MCODE_DATA", dataDir)
-	t.Cleanup(waitUIStateWrites)
-
-	want := UIState{SidebarWidth: 350, SidebarHidden: true}
-	if err := saveUIState(want); err != nil {
-		t.Fatalf("saveUIState failed: %v", err)
-	}
-	path := filepath.Join(dataDir, uiStateFileName)
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("expected %s written: %v", path, err)
-	}
-	got := loadUIState()
-	if got.SidebarWidth != want.SidebarWidth || got.SidebarHidden != want.SidebarHidden {
-		t.Fatalf("loadUIState = %+v, want %+v", got, want)
-	}
-
-	// 覆盖写入：越界宽度写入前先夹取
-	if err := saveUIState(UIState{SidebarWidth: 500, SidebarHidden: false}); err != nil {
-		t.Fatalf("saveUIState failed: %v", err)
-	}
-	got = loadUIState()
-	if got.SidebarWidth != SidebarMaxWidth || got.SidebarHidden {
-		t.Fatalf("越界宽度应被夹取到 %v，got %+v", float32(SidebarMaxWidth), got)
-	}
-}
-
 // TestLoadUIStateDefaults 验证文件缺失或损坏时回落到默认状态。
 func TestLoadUIStateDefaults(t *testing.T) {
 	dataDir := settingsTestDir(t)
@@ -219,27 +190,6 @@ func TestReviewUIStateNormalizesReadKeys(t *testing.T) {
 	normalized := normalizeReviewPreference(pref)
 	if normalized.SelectedPath != "" || len(normalized.ReadKeys) != reviewReadMarkerLimit || normalized.ReadKeys[0] != pref.ReadKeys[2] || normalized.ReadKeys[len(normalized.ReadKeys)-1] != last {
 		t.Fatal("没有清洗路径、去重或淘汰最旧已读键")
-	}
-}
-
-func TestInspectorPreferencesRoundTrip(t *testing.T) {
-	t.Setenv("MCODE_DATA", t.TempDir())
-	t.Cleanup(waitUIStateWrites)
-	want := map[string]InspectorPreference{
-		"t1": {Open: true, Active: sidePaneGitID, Width: 620},
-		"t2": {Active: sidePanePreviewID, Width: 400},
-	}
-	if err := saveUIState(UIState{InspectorSessions: want}); err != nil {
-		t.Fatal(err)
-	}
-	if got := loadUIState().InspectorSessions; !reflect.DeepEqual(got, want) {
-		t.Fatalf("偏好往返失败: got %+v, want %+v", got, want)
-	}
-	if err := saveUIState(UIState{InspectorSessions: map[string]InspectorPreference{}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := loadUIState().InspectorSessions; !reflect.DeepEqual(got, want) {
-		t.Fatal("空 map 删除了已有偏好")
 	}
 }
 

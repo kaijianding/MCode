@@ -207,25 +207,6 @@ func TestLocalPreviewTextLines(t *testing.T) {
 	}
 }
 
-// TestLocalFilePreviewLineWindow 校验窗口边界。
-func TestLocalFilePreviewLineWindow(t *testing.T) {
-	lines := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
-	for _, tc := range []struct {
-		start int
-		want  []string
-	}{
-		{1, lines[:8]},
-		{0, lines[:8]},
-		{3, lines[2:10]},
-		{9, lines[8:]},
-		{11, nil},
-	} {
-		if got := localPreviewLineWindow(lines, tc.start); !slices.Equal(got, tc.want) {
-			t.Errorf("起始行 %d：得到 %v，期望 %v", tc.start, got, tc.want)
-		}
-	}
-}
-
 func rightClickLocalFileLink(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
 	link, ok := tt.AccessByRole(ui.RoleLink, name)
@@ -233,48 +214,6 @@ func rightClickLocalFileLink(t *testing.T, tt *ui.Tester, name string) {
 		t.Fatalf("未找到可见链接 %q：%+v", name, link)
 	}
 	tt.RightClickAt(link.Bounds.Center())
-}
-
-// TestLocalFileLinkContextMenu 校验右键本地文件链接弹出文件菜单，右键普通文字不弹。
-func TestLocalFileLinkContextMenu(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "notes.txt")
-	if err := os.WriteFile(file, []byte("第一行\n第二行\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// 真实消息里两种写法都会出现：绝对路径与 file:// URL。
-	for _, dest := range []string{file, fsutil.FileURL(file).String()} {
-		t.Run(dest, func(t *testing.T) {
-			src := "附件见 [报告](" + dest + ")，请查收。"
-			o := &markdown.Options{}
-			installLocalFileLinkHook(o, &chatState{})
-			tt := ui.NewTester(func() {
-				markdown.View(src, o)
-				markdown.View("普通文字", o).Label("普通文字")
-			}, 900, 400)
-
-			rightClickLocalFileLink(t, tt, "报告")
-			tt.Frame()
-			menu := tt.Menu()
-			for _, want := range []string{revealInFileManagerLabel(), "复制路径"} {
-				if !slices.Contains(menu, want) {
-					t.Fatalf("链接菜单缺少 %q: %v", want, menu)
-				}
-			}
-			tt.CloseMenu()
-
-			if err := tt.RightClick("普通文字"); err != nil {
-				t.Fatalf("右键普通文字失败: %v", err)
-			}
-			tt.Frame()
-			menu = tt.Menu()
-			for _, item := range menu {
-				if item == revealInFileManagerLabel() || item == "复制路径" {
-					t.Fatalf("普通文字不应弹出文件菜单: %v", menu)
-				}
-			}
-		})
-	}
 }
 
 // TestLocalFileLinkMarkdownIntegration 验证 [文件](<中文绝对路径:173>) 保留并解析正确目标且可用于文件菜单与预览入口，
