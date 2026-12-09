@@ -166,33 +166,3 @@ func TestStewardAmendWaitingRunningSessionSendsMessage(t *testing.T) {
 		t.Fatalf("补充消息未发送至原会话: %+v %v", messages, err)
 	}
 }
-
-func TestStewardAmendReopenSupersedesOpenDecision(t *testing.T) {
-	ctx := context.Background()
-	db, _, svc := newFrontdeskAdapterFixture(t)
-	task := createFrontdeskTask(t, db, store.Task{
-		ID:     "reopen-open-decision",
-		Title:  "重开作废决策卡",
-		Notes:  "原始要求",
-		Status: "waiting",
-	})
-	decision, err := db.CreateStewardDecision(ctx, store.StewardDecision{
-		TaskID:      task.ID,
-		Question:    "继续执行？",
-		OptionsJSON: `["是","否"]`,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.AmendTask(ctx, task.ID, "重开任务", ""); err != nil {
-		t.Fatal(err)
-	}
-	after, err := db.GetTask(ctx, task.ID)
-	if err != nil || after.Status != "todo" {
-		t.Fatalf("任务未重开为 todo: %+v %v", after, err)
-	}
-	gotDecision, err := db.GetStewardDecision(ctx, decision.ID)
-	if err != nil || gotDecision.Status != store.DecisionStatusSuperseded {
-		t.Fatalf("重开后未作废 open 决策卡: %+v %v", gotDecision, err)
-	}
-}

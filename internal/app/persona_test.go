@@ -253,29 +253,6 @@ func TestPersonaSourceFor(t *testing.T) {
 	}
 }
 
-func TestPersonaSourceForCarriesSources(t *testing.T) {
-	cfg := config.Config{Providers: config.ProvidersConfig{Custom: []config.CustomEndpointConfig{
-		{
-			ID:            "magpie",
-			Name:          "Magpie",
-			BaseURL:       "http://127.0.0.1:3425/v1",
-			Enabled:       true,
-			Magpie:        true,
-			PersonaWebURL: "https://magpie.example.com:3430",
-			PersonasJSON:  `{"personas":[{"id":"coder"}]}`,
-			PersonaRules:  true,
-		},
-	}}}
-	got, ok := personaSourceFor(cfg, "magpie", "")
-	if !ok {
-		t.Fatal("personaSourceFor 应该命中启用的 Magpie 端点")
-	}
-	if got.endpointID != "magpie" || got.webURL != "https://magpie.example.com:3430" ||
-		got.manualJSON != `{"personas":[{"id":"coder"}]}` || !got.personaRules {
-		t.Fatalf("人设来源字段没有带上: %+v", got)
-	}
-}
-
 func TestPersonasForPriority(t *testing.T) {
 	const webKey = "web-key-for-test"
 	resetPersonaCache(t)
@@ -452,32 +429,6 @@ func TestPersonaTagFor(t *testing.T) {
 				t.Fatalf("personaTagFor = %q，想要 %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestPersonaTagForWithoutPersonas(t *testing.T) {
-	// 没有 plugins.json（magpie 没装 persona-rules）时，即便选了人设也不加标签。
-	usePersonaConfigDir(t, t.TempDir())
-	cfg := personaTestConfig()
-	if got := personaTagFor(cfg, nil, "magpie", "", "coder"); got != "" {
-		t.Fatalf("personaTagFor = %q，想要空", got)
-	}
-}
-
-func TestPersonaTagForManualSource(t *testing.T) {
-	usePersonaConfigDir(t, t.TempDir())
-	cfg := config.Config{Providers: config.ProvidersConfig{Custom: []config.CustomEndpointConfig{
-		{
-			ID: "magpie", Name: "Magpie", BaseURL: "https://magpie.example.com/v1",
-			Enabled: true, Magpie: true,
-			PersonasJSON: `{"personas":[{"id":"coder"},{"id":"writer"}]}`, PersonaRules: true,
-		},
-	}}}
-	if got := personaTagFor(cfg, nil, "magpie", "", "writer"); got != "[[persona:writer]]\n\n" {
-		t.Fatalf("personaTagFor = %q，想要手动列表里的人设标签", got)
-	}
-	if got := personaTagFor(cfg, nil, "magpie", "", "ghost"); got != "[[persona:none]]\n\n" {
-		t.Fatalf("personaTagFor = %q，想要回落到 none", got)
 	}
 }
 

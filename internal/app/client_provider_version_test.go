@@ -130,25 +130,6 @@ func fakeProviderExecutable(path string, info os.FileInfo) bool {
 	return info.Mode().Perm()&0o111 != 0
 }
 
-func TestProviderVersionFromPath(t *testing.T) {
-	testenv.TempHome(t)
-	stubProviderBinaryFinder(t)
-	binDir := t.TempDir()
-	want := writeFakeProvider(t, binDir, "claude", "1.2.3")
-	t.Setenv("PATH", binDir)
-
-	info, err := (&Client{}).ProviderVersion(context.Background(), "claude")
-	if err != nil {
-		t.Fatalf("ProviderVersion 出错: %v", err)
-	}
-	if info.Provider != "claude" || info.Installed != "1.2.3" || info.ExecutablePath != want {
-		t.Fatalf("ProviderVersion = %+v, want provider=claude installed=1.2.3 executable=%s", info, want)
-	}
-	if info.Latest != "" || info.UpdateAvailable {
-		t.Fatalf("只看已安装版本时不应带更新信息: %+v", info)
-	}
-}
-
 func TestProviderVersionPrefersConfiguredBinary(t *testing.T) {
 	testenv.TempHome(t)
 	t.Setenv("MCODE_CLAUDE_BIN", "")

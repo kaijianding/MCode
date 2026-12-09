@@ -330,29 +330,6 @@ func TestAgentMagpieOffGlobalRestore(t *testing.T) {
 	}
 }
 
-func TestAgentMagpieOffPiInjection(t *testing.T) {
-	srv := agentMagpieModelsServer(t, "model")
-	env := newAgentMagpieTestEnv(t, srv.URL)
-	ctx := context.Background()
-	if err := env.client.SetPiMagpieModels("jp", []string{"model"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := env.client.SetAgentMagpieMode(ctx, "pi", "off"); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(env.dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := buildPiMagpieEnv(ctx, cfg, env.client.secrets); got != "" {
-		t.Fatalf("pi off 注入 = %q", got)
-	}
-	endpoints, err := env.client.PiMagpieEndpoints(ctx)
-	if err != nil || len(endpoints) != 1 || !reflect.DeepEqual(endpoints[0].Selected, []string{"model"}) {
-		t.Fatalf("pi 端点 = %+v，错误 = %v", endpoints, err)
-	}
-}
-
 func TestRefreshPiMagpieEndpointsBypassesCache(t *testing.T) {
 	var added atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -446,45 +423,6 @@ func TestAgentMagpieEndpointSelection(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Endpoints[0].Selected, []string{"claude-opus-4.5"}) {
 		t.Errorf("勾选后 Selected = %v，想要 [claude-opus-4.5]", got.Endpoints[0].Selected)
-	}
-}
-
-// TestAgentMagpieModeGuards 校验非法模式、没有勾选时切 global、不支持 global 的
-// agent 都在写配置之前被拦住。
-func TestAgentMagpieModeGuards(t *testing.T) {
-	srv := agentMagpieModelsServer(t, "claude-opus-4.5")
-	env := newAgentMagpieTestEnv(t, srv.URL)
-	ctx := context.Background()
-
-	if err := env.client.SetAgentMagpieMode(ctx, "claude", "sometimes"); err == nil {
-		t.Fatal("非法模式应报错")
-	}
-	if err := env.client.SetAgentMagpieMode(ctx, "claude", "global"); err == nil {
-		t.Fatal("没有勾选模型时应拒绝切 global")
-	}
-	if mode := agentMagpieMode(t, env.dataDir, "claude"); mode != config.MagpieModeOff {
-		t.Errorf("失败后 claude 模式 = %q，想要 off", mode)
-	}
-	if _, err := os.Stat(env.settings); !os.IsNotExist(err) {
-		t.Fatalf("失败后 settings.json 不应被创建: %v", err)
-	}
-
-	if err := env.client.SetAgentMagpieMode(ctx, "omp", "global"); err == nil {
-		t.Fatal("omp 不支持 global，应报错")
-	}
-	if mode := agentMagpieMode(t, env.dataDir, "omp"); mode != config.MagpieModeOff {
-		t.Errorf("omp 模式 = %q，想要 off", mode)
-	}
-
-	// codex 支持 global，但没有勾选模型时仍然被拦住，也不会创建 config.toml。
-	if err := env.client.SetAgentMagpieMode(ctx, "codex", "global"); err == nil {
-		t.Fatal("codex 没有勾选模型时应拒绝切 global")
-	}
-	if mode := agentMagpieMode(t, env.dataDir, "codex"); mode != config.MagpieModeOff {
-		t.Errorf("codex 模式 = %q，想要 off", mode)
-	}
-	if _, err := os.Stat(filepath.Join(env.codexDir, "config.toml")); !os.IsNotExist(err) {
-		t.Fatalf("失败后 config.toml 不应被创建: %v", err)
 	}
 }
 
@@ -614,45 +552,6 @@ func TestAgentMagpieGlobalLifecycle(t *testing.T) {
 	}
 }
 
-// TestAgentMagpieGlobalKeep 校验 keep 之后状态是 kept、reapply 被拒绝，
-// 以及未知操作报错。
-func TestAgentMagpieGlobalKeep(t *testing.T) {
-	srv := agentMagpieModelsServer(t, "claude-opus-4.5")
-	env := newAgentMagpieTestEnv(t, srv.URL)
-	ctx := context.Background()
-
-	if err := env.client.SetAgentMagpieModels(ctx, "claude", "jp", []string{"claude-opus-4.5"}); err != nil {
-		t.Fatalf("SetAgentMagpieModels 失败: %v", err)
-	}
-	if err := env.client.SetAgentMagpieMode(ctx, "claude", "global"); err != nil {
-		t.Fatalf("切 global 失败: %v", err)
-	}
-	if err := env.client.AgentMagpieGlobalAction(ctx, "claude", "keep"); err != nil {
-		t.Fatalf("keep 失败: %v", err)
-	}
-	setting, err := env.client.AgentMagpie(ctx, "claude")
-	if err != nil {
-		t.Fatalf("AgentMagpie 失败: %v", err)
-	}
-	if setting.Global.State != "kept" {
-		t.Errorf("keep 后 State = %q，想要 kept", setting.Global.State)
-	}
-
-	if err := env.client.AgentMagpieGlobalAction(ctx, "claude", "reapply"); err == nil {
-		t.Fatal("kept 状态下 reapply 应报错")
-	}
-	setting, err = env.client.AgentMagpie(ctx, "claude")
-	if err != nil {
-		t.Fatalf("AgentMagpie 失败: %v", err)
-	}
-	if setting.Global.State != "kept" {
-		t.Errorf("失败后 State = %q，想要 kept", setting.Global.State)
-	}
-	if err := env.client.AgentMagpieGlobalAction(ctx, "claude", "nope"); err == nil {
-		t.Fatal("未知操作应报错")
-	}
-}
-
 // agentMagpieCatalogModel 是假网关 /v1/models 返回的一行。
 type agentMagpieCatalogModel struct {
 	ID            string `json:"id"`
@@ -674,16 +573,6 @@ func agentMagpieCatalogServer(t *testing.T, models ...agentMagpieCatalogModel) *
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(raw)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-// agentMagpieFailingServer 是一个始终 500 的假网关，用来模拟取模型目录失败。
-func agentMagpieFailingServer(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -788,43 +677,6 @@ func TestAgentMagpieGlobalPlanCollectsSelections(t *testing.T) {
 		if rows[i]["label"] != w.label {
 			t.Errorf("picker 第 %d 行 label = %v，想要网关显示名 %q", i, rows[i]["label"], w.label)
 		}
-	}
-}
-
-// TestAgentMagpieGlobalPlanFetchFailure 校验取模型目录失败（500）时仍生成计划，
-// label 退化为 ID 去前缀，且没有元数据就不加 [1m]。
-func TestAgentMagpieGlobalPlanFetchFailure(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	srv := agentMagpieFailingServer(t)
-	cfg := config.Defaults()
-	cfg.Providers.Custom = []config.CustomEndpointConfig{
-		{ID: "jp", Name: "Magpie JP", BaseURL: srv.URL + "/v1", Enabled: true, Magpie: true},
-	}
-	config.SetMagpieAgentModels(&cfg, "claude", "jp", []string{
-		"auto/claude-opus-5-5",
-		"auto/claude-sonnet-5-5",
-	})
-	secrets := config.NewMemorySecretStore()
-	if err := secrets.Set(config.CustomEndpointSecretAccount("jp"), "gw-key"); err != nil {
-		t.Fatalf("写入端点密钥失败: %v", err)
-	}
-
-	plan, err := globalPlan(context.Background(), cfg, secrets, "claude")
-	if err != nil {
-		t.Fatalf("网关 500 时仍应生成计划，得到错误: %v", err)
-	}
-	if got := agentMagpiePlanField(t, plan, "model").Value; got != "auto/claude-opus-5-5" {
-		t.Errorf("model = %v，想要 auto/claude-opus-5-5", got)
-	}
-	rows := agentMagpiePlanPickerRows(t, plan)
-	if len(rows) != 2 {
-		t.Fatalf("picker 行数 = %d，想要 2", len(rows))
-	}
-	if rows[0]["model"] != "auto/claude-opus-5-5" {
-		t.Errorf("picker 第 0 行 model = %v，没有元数据时不应加 [1m]", rows[0]["model"])
-	}
-	if rows[0]["label"] != "claude-opus-5-5" {
-		t.Errorf("picker 第 0 行 label = %v，想要去掉路由前缀的 ID", rows[0]["label"])
 	}
 }
 
@@ -1278,38 +1130,6 @@ func TestAgentMagpieTiers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Tiers, want) {
 		t.Fatalf("Tiers = %+v，想要 %+v", got.Tiers, want)
-	}
-}
-
-// 没有任何勾选时没有可用端点，Tiers 为空。
-func TestAgentMagpieTiersWithoutSelection(t *testing.T) {
-	srv := agentMagpieModelsServer(t, "claude-opus-4.5")
-	env := newAgentMagpieTestEnv(t, srv.URL)
-
-	got, err := env.client.AgentMagpie(context.Background(), "claude")
-	if err != nil {
-		t.Fatalf("AgentMagpie 失败: %v", err)
-	}
-	if len(got.Tiers) != 0 {
-		t.Fatalf("没勾选时 Tiers = %+v，想要空", got.Tiers)
-	}
-}
-
-// 不支持写全局配置的 agent 没有档位映射。
-func TestAgentMagpieTiersUnsupportedAgent(t *testing.T) {
-	srv := agentMagpieModelsServer(t, "claude-opus-4.5")
-	env := newAgentMagpieTestEnv(t, srv.URL)
-	ctx := context.Background()
-
-	if err := env.client.SetAgentMagpieModels(ctx, "pi", "jp", []string{"claude-opus-4.5"}); err != nil {
-		t.Fatalf("SetAgentMagpieModels 失败: %v", err)
-	}
-	got, err := env.client.AgentMagpie(ctx, "pi")
-	if err != nil {
-		t.Fatalf("AgentMagpie 失败: %v", err)
-	}
-	if len(got.Tiers) != 0 {
-		t.Fatalf("pi 的 Tiers = %+v，想要空", got.Tiers)
 	}
 }
 

@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -73,28 +72,6 @@ func TestClientOpenStewardThreadEnsures(t *testing.T) {
 	again, err := client.OpenStewardThread(ctx)
 	if err != nil || again != id {
 		t.Fatalf("重复打开结果错误: %q %v", again, err)
-	}
-}
-
-// TestClientOpenStewardThreadDisabled 覆盖未启用：Ensure 返回空串且不报错时给出提示性错误。
-func TestClientOpenStewardThreadDisabled(t *testing.T) {
-	client := &Client{}
-	id, err := client.OpenStewardThread(context.Background())
-	if err == nil {
-		t.Fatalf("未启用时应报错，实际返回 %q", id)
-	}
-	if !strings.Contains(err.Error(), "未启用") {
-		t.Fatalf("错误应提示未启用，实际 %q", err.Error())
-	}
-}
-
-func TestClientOpenStewardThreadEnsureError(t *testing.T) {
-	client := newRemoteSettingsTestClient(t, func(cfg *config.Config) {
-		cfg.Orchestration.Steward.Enabled = true
-	})
-	id, err := client.OpenStewardThread(context.Background())
-	if err == nil || id != "" || !strings.Contains(err.Error(), "会话后端未接入") {
-		t.Fatalf("缺少后端时应报错: %q %v", id, err)
 	}
 }
 

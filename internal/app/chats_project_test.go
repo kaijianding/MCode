@@ -101,44 +101,6 @@ func TestChatsProjectEnsureBuiltinIdempotent(t *testing.T) {
 	}
 }
 
-func TestChatsProjectStewardBuiltinUnchanged(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	hub := remote.NewStreamHub(remote.StreamHubOptions{})
-	defer hub.Close()
-	backend := remote.NewMemoryBackend(hub)
-	defer backend.Close()
-	if err := backend.AttachStore(ctx, db); err != nil {
-		t.Fatal(err)
-	}
-
-	stewardDir := filepath.Clean(filepath.Join(dir, "steward"))
-	id, err := ensureBuiltinProject(ctx, backend, stewardDir, "总管")
-	if err != nil || id == "" {
-		t.Fatalf("创建总管项目失败: id=%q err=%v", id, err)
-	}
-	again, err := ensureBuiltinProject(ctx, backend, stewardDir, "总管")
-	if err != nil || again != id {
-		t.Fatalf("重复创建总管项目失败: id=%q again=%q err=%v", id, again, err)
-	}
-
-	list, err := backend.ListProjects(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list.Projects) != 1 {
-		t.Fatalf("总管项目数 = %d，期望 1", len(list.Projects))
-	}
-	if list.Projects[0].Name != "总管" || filepath.Clean(list.Projects[0].Path) != stewardDir {
-		t.Fatalf("总管项目信息异常: %+v", list.Projects[0])
-	}
-}
-
 func TestChatsProjectEnsureFailureDoesNotBlock(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

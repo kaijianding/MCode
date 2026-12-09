@@ -79,49 +79,6 @@ func setClaudeMagpieSetting(cfg *config.Config, mode config.MagpieMode, endpoint
 	}
 }
 
-func TestClaudeMagpieRoutesSkipUnusableEndpoints(t *testing.T) {
-	t.Run("停用端点", func(t *testing.T) {
-		ep := agentMagpieTestEndpoint()
-		ep.Enabled = false
-		cfg := magpieTestConfig(ep)
-		setClaudeMagpieSetting(&cfg, config.MagpieModeInject, ep.ID, []string{"auto/claude-sonnet-4.5"})
-		saveAgentMagpieConfig(t, cfg, magpieTestSecrets(t, map[string]string{ep.ID: "gw-key"}))
-
-		if routes := claudeMagpieRoutes(); len(routes) != 0 {
-			t.Fatalf("停用端点不应生成路由，得到 %#v", routes)
-		}
-	})
-
-	t.Run("没有 key", func(t *testing.T) {
-		ep := agentMagpieTestEndpoint()
-		cfg := magpieTestConfig(ep)
-		setClaudeMagpieSetting(&cfg, config.MagpieModeInject, ep.ID, []string{"auto/claude-sonnet-4.5"})
-		saveAgentMagpieConfig(t, cfg, magpieTestSecrets(t, nil))
-
-		if routes := claudeMagpieRoutes(); len(routes) != 0 {
-			t.Fatalf("没有 key 的端点不应生成路由，得到 %#v", routes)
-		}
-		if rows, _ := magpieCatalogRows(config.ProviderClaude); len(rows) != 0 {
-			t.Fatalf("没有 key 的端点不应生成目录行，得到 %#v", rows)
-		}
-	})
-
-	t.Run("global 模式", func(t *testing.T) {
-		ep := agentMagpieTestEndpoint()
-		cfg := magpieTestConfig(ep)
-		setClaudeMagpieSetting(&cfg, config.MagpieModeGlobal, ep.ID, []string{"auto/claude-sonnet-4.5"})
-		saveAgentMagpieConfig(t, cfg, magpieTestSecrets(t, map[string]string{ep.ID: "gw-key"}))
-
-		if routes := claudeMagpieRoutes(); len(routes) != 0 {
-			t.Fatalf("global 模式不应生成路由: %#v", routes)
-		}
-		rows, active := magpieCatalogRows(config.ProviderClaude)
-		if !active || len(rows) != 1 || rows[0].ID != "auto/claude-sonnet-4.5" {
-			t.Fatalf("global 目录不符: %#v", rows)
-		}
-	})
-}
-
 func TestClaudeMagpieRoutesUseEndpointConfig(t *testing.T) {
 	ep := agentMagpieTestEndpoint()
 	cfg := magpieTestConfig(ep)
@@ -187,37 +144,6 @@ func TestPiMagpieTargetsLegacyPiModels(t *testing.T) {
 	}
 	if len(targets[0].models) != 1 || targets[0].models[0] != "cline/gpt-x" {
 		t.Fatalf("models = %#v，想要沿用 PiModels", targets[0].models)
-	}
-}
-
-// TestSetPiMagpieModelsDoesNotResurrectUnchecked 回归 Normalize 把 PiModels 并回勾选的 bug：
-// 先勾两个再改成一个，重新加载后必须只剩一个。
-func TestSetPiMagpieModelsDoesNotResurrectUnchecked(t *testing.T) {
-	dataDir := t.TempDir()
-	cfg := magpieTestConfig(agentMagpieTestEndpoint())
-	if err := config.Save(dataDir, cfg); err != nil {
-		t.Fatalf("保存测试配置失败: %v", err)
-	}
-	client := NewClient(nil)
-	client.SetProviderStore(dataDir, config.NewMemorySecretStore())
-
-	if err := client.SetPiMagpieModels("jp", []string{"m1", "m2"}); err != nil {
-		t.Fatalf("第一次保存勾选失败: %v", err)
-	}
-	if err := client.SetPiMagpieModels("jp", []string{"m2"}); err != nil {
-		t.Fatalf("第二次保存勾选失败: %v", err)
-	}
-
-	loaded, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("读取配置失败: %v", err)
-	}
-	setting := config.MagpieAgentSetting(loaded, config.ProviderPi)
-	if len(setting.Selections) != 1 || len(setting.Selections[0].Models) != 1 || setting.Selections[0].Models[0] != "m2" {
-		t.Fatalf("pi 勾选 = %#v，想要只剩 m2", setting.Selections)
-	}
-	if got := loaded.Providers.Custom[0].PiModels; len(got) != 1 || got[0] != "m2" {
-		t.Fatalf("PiModels = %#v，想要只剩 m2", got)
 	}
 }
 

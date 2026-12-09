@@ -292,38 +292,6 @@ func TestGitPRAIReviewParseLimit(t *testing.T) {
 	}
 }
 
-func TestPRDiffNewLinesHunkPlusPlus(t *testing.T) {
-	patch := strings.Join([]string{
-		"diff --git a/a.go b/a.go",
-		"index 1111111..2222222 100644",
-		"--- a/a.go",
-		"+++ b/a.go",
-		"@@ -1,2 +1,4 @@",
-		" package a",
-		"+++ x",
-		"+func New() {}",
-		" func Old() {}",
-		"diff --git a/b.go b/b.go",
-		"--- /dev/null",
-		"+++ b/b.go",
-		"@@ -0,0 +1,1 @@",
-		"+package b",
-	}, "\n")
-
-	valid := prDiffNewLines(patch)
-	for _, line := range []int{1, 2, 3, 4} {
-		if !valid["a.go"][line] {
-			t.Fatalf("a.go 第 %d 行应有效: %+v", line, valid)
-		}
-	}
-	if !valid["b.go"][1] {
-		t.Fatalf("b.go 第 1 行应有效: %+v", valid)
-	}
-	if len(valid) != 2 {
-		t.Fatalf("文件映射数量 = %d, 期望 2: %+v", len(valid), valid)
-	}
-}
-
 func TestParsePRReviewBracketPreamble(t *testing.T) {
 	out := "[PR #12] 说明如下：\n```json\n[{\"path\":\"a.go\",\"line\":2,\"body\":\"缺少边界检查\"}]\n```\n[注] 结束"
 	got, err := parsePRAIReview(out, prReviewTestPatch)

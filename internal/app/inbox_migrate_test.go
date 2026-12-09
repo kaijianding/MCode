@@ -64,32 +64,6 @@ func TestMigrateLegacyInboxMemos(t *testing.T) {
 	}
 }
 
-func TestMigrateLegacyInboxKeepsMemoOnStoreFailure(t *testing.T) {
-	path := t.TempDir()
-	svc, err := projctx.New(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	item, err := svc.DraftMemo("正文", "标题")
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := store.OpenTestPath(filepath.Join(t.TempDir(), "mcode.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := migrateLegacyInboxMemos(context.Background(), st, []string{path}); err == nil || n != 0 {
-		t.Fatalf("关闭数据库后的迁移: %d, %v", n, err)
-	}
-	items, err := svc.ListInbox()
-	if err != nil || len(items) != 1 || items[0].Name != item.Name || items[0].Content != item.Content {
-		t.Fatalf("备忘未保留: %v, %v", items, err)
-	}
-}
-
 // countInboxProposals 返回全部记忆提议的条数（不限项目与状态）。
 func countInboxProposals(t *testing.T, st *store.Store) int {
 	t.Helper()

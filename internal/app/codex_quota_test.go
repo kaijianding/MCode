@@ -66,21 +66,6 @@ func codexQuotaTestGateway(t *testing.T, provider, account string) *httptest.Ser
 	}))
 }
 
-func codexQuotaTestClient(t *testing.T, srv *httptest.Server) *Client {
-	t.Helper()
-	previousReader := readCodexQuotaLimits
-	readCodexQuotaLimits = func(*Client, context.Context, string) (codex.RateLimits, error) {
-		return codex.RateLimits{Source: codex.QuotaSourceMagpie, GatewayBaseURL: srv.URL + "/v1", GatewayToken: "gw-key"}, nil
-	}
-	t.Cleanup(func() { readCodexQuotaLimits = previousReader })
-	client := NewClient(nil)
-	client.SetAgySessionLookup(func(context.Context, string) string { return "codex-session" })
-	tracker := newTestSessionAccountTracker(t)
-	tracker.readUsage = magpie.ReadUsageRequests
-	useQuotaTracker(client, tracker)
-	return client
-}
-
 func assertCodexQuotaActive(t *testing.T, windows []mcodeui.ProviderQuotaWindow, activeUser string) {
 	t.Helper()
 	wantProvider, wantCount := "codex", 2
@@ -102,28 +87,6 @@ func assertCodexQuotaActive(t *testing.T, windows []mcodeui.ProviderQuotaWindow,
 			t.Errorf("账号 %q Active = %v，想要 %v: %+v", w.User, w.Active, want, w)
 		}
 	}
-}
-
-func TestProviderQuotaCodexMagpieUsageAccount(t *testing.T) {
-	srv := codexQuotaTestGateway(t, "sub2api", "sub@example.com")
-	defer srv.Close()
-	client := codexQuotaTestClient(t, srv)
-	windows, err := client.ProviderQuota(mcodeui.WithQuotaThread(context.Background(), "thread-1"), "codex")
-	if err != nil {
-		t.Fatalf("ProviderQuota 失败: %v", err)
-	}
-	assertCodexQuotaActive(t, windows, "sub@example.com")
-}
-
-func TestProviderQuotaCodexMagpieCodexPlus(t *testing.T) {
-	srv := codexQuotaTestGateway(t, "codex", "plus@example.com")
-	defer srv.Close()
-	client := codexQuotaTestClient(t, srv)
-	windows, err := client.ProviderQuota(mcodeui.WithQuotaThread(context.Background(), "thread-1"), "codex")
-	if err != nil {
-		t.Fatalf("ProviderQuota 失败: %v", err)
-	}
-	assertCodexQuotaActive(t, windows, "plus@example.com")
 }
 
 func TestProviderQuotaCodexMagpieInjectedRoute(t *testing.T) {

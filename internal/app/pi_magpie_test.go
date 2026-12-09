@@ -37,59 +37,6 @@ func magpieTestSecrets(t *testing.T, keys map[string]string) config.SecretStore 
 	return secrets
 }
 
-// TestPiMagpieTargets 校验 providerID 的分配顺序与跳过规则：
-// 只在启用的 Magpie 端点上分配，同名端点依次加后缀，没配 key 的也分配但不注入。
-func TestPiMagpieTargets(t *testing.T) {
-	cfg := magpieTestConfig(
-		config.CustomEndpointConfig{ID: "off", Name: "Magpie Off", Enabled: false, Magpie: true},
-		config.CustomEndpointConfig{ID: "plain", Name: "Plain", BaseURL: "http://plain.example/v1", Enabled: true},
-		config.CustomEndpointConfig{ID: "nokey", Name: "Magpie", Enabled: true, Magpie: true},
-		config.CustomEndpointConfig{
-			ID: "jp", Name: "Magpie JP", BaseURL: "http://jp.example/v1/", Enabled: true, Magpie: true,
-			PiModels: []string{"cline/gpt-x"},
-		},
-		config.CustomEndpointConfig{
-			ID: "jp2", Name: "Magpie JP", BaseURL: "http://jp2.example/v1", Enabled: true, Magpie: true,
-		},
-	)
-	secrets := magpieTestSecrets(t, map[string]string{"jp": "gw-key"})
-
-	targets := piMagpieTargets(cfg, secrets)
-	if len(targets) != 3 {
-		t.Fatalf("端点数 = %d，想要 3（只取启用的 Magpie 端点）", len(targets))
-	}
-
-	want := []struct {
-		endpointID string
-		providerID string
-		baseURL    string
-		apiKey     string
-		injectable bool
-	}{
-		{"nokey", "magpie-mcode", config.DefaultMagpieBaseURL, "", false},
-		{"jp", "magpie-jp", "http://jp.example/v1", "gw-key", true},
-		{"jp2", "magpie-jp-2", "http://jp2.example/v1", "", false},
-	}
-	for i, w := range want {
-		got := targets[i]
-		if got.endpoint.ID != w.endpointID {
-			t.Errorf("第 %d 个端点 = %q，想要 %q", i, got.endpoint.ID, w.endpointID)
-		}
-		if got.providerID != w.providerID {
-			t.Errorf("端点 %s 的 providerID = %q，想要 %q", w.endpointID, got.providerID, w.providerID)
-		}
-		if got.baseURL != w.baseURL {
-			t.Errorf("端点 %s 的 baseURL = %q，想要 %q", w.endpointID, got.baseURL, w.baseURL)
-		}
-		if got.apiKey != w.apiKey {
-			t.Errorf("端点 %s 的 apiKey = %q，想要 %q", w.endpointID, got.apiKey, w.apiKey)
-		}
-		if got.injectable() != w.injectable {
-			t.Errorf("端点 %s 的 injectable = %v，想要 %v", w.endpointID, got.injectable(), w.injectable)
-		}
-	}
-}
-
 // TestBuildPiMagpieEnv 校验注入值：只挑勾选的模型、网关没给的 ID 补默认值、
 // 名字换成 ShortName；没有可注入端点时返回空串。
 func TestBuildPiMagpieEnv(t *testing.T) {

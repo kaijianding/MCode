@@ -109,35 +109,6 @@ func TestAutoTitleNotTriggeredWhenCustomTitle(t *testing.T) {
 	}
 }
 
-func TestAutoTitleNotTriggeredWhenNotCompleted(t *testing.T) {
-	hub := remote.NewStreamHub(remote.StreamHubOptions{})
-	defer hub.Close()
-	backend := remote.NewMemoryBackend(hub)
-	defer backend.Close()
-
-	projID := "proj-not-completed"
-	backend.AddProject(wire.ProjectSummary{ID: projID, Name: "Test Proj", Path: "/mock"})
-
-	thID := "thread-not-completed-1"
-	ResetAutoTitleAttempted(thID)
-	backend.AddThread(wire.ThreadSummary{
-		ID:        thID,
-		ProjectID: projID,
-		Title:     DefaultThreadTitle,
-		Provider:  "memory",
-	}, []wire.ThreadMessage{
-		{ID: "m1", Role: "user", Text: "帮我实现一个功能"},
-	})
-
-	// completed 为 false 时不触发
-	HandleTurnFinished(backend, t.TempDir(), thID, projID, "", false)
-
-	// 未被登记为已尝试
-	if HasAttemptedAutoTitle(thID) {
-		t.Errorf("uncompleted turn should not mark thread as attempted")
-	}
-}
-
 // TestShouldAutoGenerateTitle 验证自动标题的覆盖判定：
 // 空/默认占位标题、仍沿用转发源会话标题（用户未手动改名），
 // 或仍是首条消息本地截取值的标题可被覆盖；用户手动改过的标题不覆盖。

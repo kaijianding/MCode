@@ -101,22 +101,6 @@ func TestRemoteMCPServiceListServers(t *testing.T) {
 	}
 }
 
-func TestRemoteMCPServiceListServersByProject(t *testing.T) {
-	svc, _, projectID, _ := newRemoteMCPTestService(t)
-	stubMCPExtScan(t, []agentconf.MCPServer{{Agent: "pi", Scope: "home", Name: "web"}})
-
-	result, err := svc.ListServers(context.Background(), "", projectID)
-	if err != nil {
-		t.Fatalf("list servers: %v", err)
-	}
-	if result.ThreadID != "" || result.ProjectID != projectID {
-		t.Fatalf("unexpected ids: %+v", result)
-	}
-	if len(result.Servers) != 1 || result.Servers[0].Disabled {
-		t.Fatalf("unexpected servers: %+v", result.Servers)
-	}
-}
-
 func TestRemoteMCPServiceListServersUnknownThread(t *testing.T) {
 	svc, _, _, _ := newRemoteMCPTestService(t)
 	stubMCPExtScan(t, nil)

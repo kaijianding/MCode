@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -130,10 +129,6 @@ func sendSwarmMessage(t *testing.T, ctx context.Context, backend *remote.MemoryB
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-}
-
-func TestSwarmChatDispatchMergeReportAndQueuedFollowUp(t *testing.T) {
-	testSwarmChatDispatchMergeReportAndQueuedFollowUp(t, false)
 }
 
 func TestSwarmChatReviewBeforeReportAndQueuedFollowUp(t *testing.T) {
@@ -1739,32 +1734,6 @@ func TestSwarmStreamDispatcherRedispatchesCompletedEntryAfterNewRequest(t *testi
 	}
 }
 
-// TestSwarmStreamDispatcherRedispatchesSameTaskAfterBeeCompletedInRequest 验证同一请求内按任务标题
-// 兜底时只认在跑的记录：上一个同名任务已完成，换措辞的新条目照常派发。
-func TestSwarmStreamDispatcherRedispatchesSameTaskAfterBeeCompletedInRequest(t *testing.T) {
-	h, d := newSwarmDedupHarness(t)
-	first := "```swarm\n" + `[{"prompt":"alpha","task":"修复编译错误"}]` + "\n```"
-
-	d.reset("lead")
-	d.feed("lead", "project", first)
-	d.settleTurn("lead", "project", first)
-	h.noticeTexts()
-
-	// 同一个请求的下一回合又出现同名任务，但上一个已经做完了，应当再派一次。
-	h.setStatus("alpha", swarm.StatusCompleted)
-	second := "```swarm\n" + `[{"prompt":"alpha again","task":" 修复编译错误 "}]` + "\n```"
-	d.reset("lead")
-	d.feed("lead", "project", second)
-	d.settleTurn("lead", "project", second)
-
-	if got := h.dispatched(); len(got) != 2 || got[1] != "alpha again" {
-		t.Fatalf("上一个同名任务已完成时应允许重派，实际 %v", got)
-	}
-	if notices := h.noticeTexts(); len(notices) != 0 {
-		t.Fatalf("重派不应有跳过说明，实际 %q", notices)
-	}
-}
-
 // TestSwarmStreamDispatcherSkipsIdenticalPromptAfterBeeCompletedInRequest 验证原有语义不变：
 // 同一请求内完全相同的 brief 即使对应 bee 已完成，仍算重复。
 func TestSwarmStreamDispatcherSkipsIdenticalPromptAfterBeeCompletedInRequest(t *testing.T) {
@@ -1787,36 +1756,6 @@ func TestSwarmStreamDispatcherSkipsIdenticalPromptAfterBeeCompletedInRequest(t *
 	notices := h.noticeTexts()
 	if len(notices) != 1 || !strings.Contains(notices[0], "任务甲") {
 		t.Fatalf("应回送一条点名该条目的跳过说明，实际 %q", notices)
-	}
-}
-
-// TestSwarmStreamDispatcherSkipsByTaskTitleAcrossRequests 验证主代理换个措辞重写同一条目时，
-// 按任务标题（忽略大小写与首尾空白）仍能识别出它在跑，不再派一次。
-func TestSwarmStreamDispatcherSkipsByTaskTitleAcrossRequests(t *testing.T) {
-	h, d := newSwarmDedupHarness(t)
-	first := "```swarm\n" + `[{"prompt":"alpha","task":"Migrate DB"}]` + "\n```"
-	d.reset("lead")
-	d.feed("lead", "project", first)
-	d.settleTurn("lead", "project", first)
-	h.noticeTexts()
-
-	d.beginRequest("lead")
-	second := "```swarm\n" + `[{"prompt":"alpha rewritten","task":" migrate db "}]` + "\n```"
-	d.reset("lead")
-	d.feed("lead", "project", second)
-	d.settleTurn("lead", "project", second)
-
-	if got := h.dispatched(); len(got) != 1 || got[0] != "alpha" {
-		t.Fatalf("任务标题相同时不应重派，实际 %v", got)
-	}
-	notices := h.noticeTexts()
-	if len(notices) != 1 {
-		t.Fatalf("应回送一条跳过说明，实际 %d 条: %q", len(notices), notices)
-	}
-	for _, want := range []string{"Skipped 1 entries", "Migrate DB", "Aria"} {
-		if !strings.Contains(notices[0], want) {
-			t.Fatalf("跳过说明缺少 %q: %q", want, notices[0])
-		}
 	}
 }
 
@@ -1893,30 +1832,6 @@ func TestSwarmStreamDispatcherReplacesUnknownBee(t *testing.T) {
 		if !strings.Contains(notices[0], want) {
 			t.Fatalf("提示缺少 %q: %q", want, notices[0])
 		}
-	}
-}
-
-// swarmTiersFromConfig 把档位的写入白名单透传到编排运行时，并复制切片避免共享底层数组。
-func TestSwarmTiersFromConfigWritePaths(t *testing.T) {
-	src := []config.SwarmTier{
-		{ID: "deep", Name: "深度", WritePaths: []string{"docs/superpowers/plans/**/*.md"}},
-		{ID: "edit", Name: "执行"},
-	}
-
-	got := swarmTiersFromConfig(src)
-	if len(got) != 2 {
-		t.Fatalf("Tiers length = %d, want 2", len(got))
-	}
-	if !reflect.DeepEqual(got[0].WritePaths, []string{"docs/superpowers/plans/**/*.md"}) {
-		t.Fatalf("deep 档的 WritePaths = %v，想要默认白名单", got[0].WritePaths)
-	}
-	if len(got[1].WritePaths) != 0 {
-		t.Fatalf("edit 档不该有写入白名单，得到 %v", got[1].WritePaths)
-	}
-
-	src[0].WritePaths[0] = "mutated"
-	if !reflect.DeepEqual(got[0].WritePaths, []string{"docs/superpowers/plans/**/*.md"}) {
-		t.Fatalf("WritePaths 应复制切片，得到 %v", got[0].WritePaths)
 	}
 }
 

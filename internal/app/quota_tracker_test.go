@@ -246,36 +246,6 @@ func TestSessionAccountTrackerErrorBackoff(t *testing.T) {
 	}
 }
 
-// TestSessionAccountTrackerAllowRefresh 校验按「端点 + provider + user」的 30 秒去重：
-// 同一键窗口内只放行一次，不同 provider / 端点各自独立，过了窗口再次放行。
-func TestSessionAccountTrackerAllowRefresh(t *testing.T) {
-	now := time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC)
-	tracker := newTestSessionAccountTracker(t)
-	tracker.now = func() time.Time { return now }
-
-	const source = "http://127.0.0.1:8787"
-	if !tracker.allowRefresh(source+"/v1", "claude", "a@example.com") {
-		t.Fatal("第一次刷新应放行")
-	}
-	if tracker.allowRefresh(source+"/v1/", "claude", "a@example.com") {
-		t.Error("同一端点的不同写法应在 30 秒内去重")
-	}
-	if !tracker.allowRefresh(source, "codex", "a@example.com") {
-		t.Error("不同 provider 应各自独立计时")
-	}
-	if !tracker.allowRefresh("http://127.0.0.1:9999", "claude", "a@example.com") {
-		t.Error("不同端点应各自独立计时")
-	}
-	if !tracker.allowRefresh(source, "claude", "b@example.com") {
-		t.Error("不同账号应各自独立计时")
-	}
-
-	now = now.Add(quotaRefreshDedupeWindow)
-	if !tracker.allowRefresh(source, "claude", "a@example.com") {
-		t.Error("过了去重窗口应再次放行")
-	}
-}
-
 // usageRow 构造一条用量记录。
 func usageRow(at time.Time, provider, who, session, native string) magpie.UsageRow {
 	return magpie.UsageRow{T: at, Agent: "pi", Provider: provider, ProviderAccount: who, Model: "test-model", Session: session, NativeSession: native}

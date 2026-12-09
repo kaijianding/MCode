@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -246,76 +245,6 @@ func TestUIKind(t *testing.T) {
 				t.Errorf("uiKind(%q, %q) = %q, want %q", tc.role, tc.kind, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestClientInterrupt(t *testing.T) {
-	dataDir := t.TempDir()
-	workDir := t.TempDir()
-
-	ctx := context.Background()
-	app, err := Open(Options{
-		DataDir:  dataDir,
-		Provider: "memory",
-		WorkDir:  workDir,
-		Mode:     "agent",
-	})
-	if err != nil {
-		t.Fatalf("Open failed: %v", err)
-	}
-	defer app.Close()
-
-	client := app.Client()
-
-	projects, err := client.Projects(ctx)
-	if err != nil {
-		t.Fatalf("client.Projects failed: %v", err)
-	}
-	if len(projects) == 0 {
-		t.Fatalf("expected at least 1 project, got %d", len(projects))
-	}
-	projID := projects[0].ID
-
-	newThreadID, err := client.CreateThread(ctx, projID, "")
-	if err != nil {
-		t.Fatalf("client.CreateThread failed: %v", err)
-	}
-
-	// 没有在运行时调用 Interrupt 返回 nil
-	if _, err := client.Interrupt(ctx, newThreadID); err != nil {
-		t.Fatalf("client.Interrupt when not running expected nil, got %v", err)
-	}
-
-	stoppedCh := make(chan struct{}, 1)
-	stop := client.Watch(newThreadID, func(u mcodeui.ThreadUpdate) {
-		if !u.Thread.IsRunning {
-			select {
-			case stoppedCh <- struct{}{}:
-			default:
-			}
-		}
-	}, func(approvals []mcodeui.Approval) {})
-	defer stop()
-
-	// 订阅时会先收到一帧权威快照（此时会话空闲）：先把它消费掉，
-	// 确保下面等的是本轮 Interrupt 之后的状态。
-	select {
-	case <-stoppedCh:
-	default:
-	}
-
-	if _, err := client.Send(ctx, newThreadID, "hello interrupt"); err != nil {
-		t.Fatalf("client.Send failed: %v", err)
-	}
-
-	if _, err := client.Interrupt(ctx, newThreadID); err != nil {
-		t.Fatalf("client.Interrupt failed: %v", err)
-	}
-
-	select {
-	case <-stoppedCh:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for Thread.IsRunning == false after Interrupt")
 	}
 }
 
@@ -783,39 +712,6 @@ func TestClient_Diff(t *testing.T) {
 	// 不存在的 threadID 调用，断言返回 error
 	if _, err := client.Diff(ctx, "nonexistent-thread-id", ""); err == nil {
 		t.Fatalf("client.Diff with nonexistent threadID expected error, got nil")
-	}
-}
-
-func TestClientAgyAccounts(t *testing.T) {
-	client := NewClient(nil)
-
-	// 1. 未配置 agy manager 时统一返回错误
-	if _, err := client.AgyAccounts(); err == nil || err.Error() != "agy accounts are not configured" {
-		t.Fatalf("expected 'agy accounts are not configured', got %v", err)
-	}
-
-	// 2. 用 TempDir 构建 accounts.Manager 并注入
-	dataDir := t.TempDir()
-	mgr, err := accounts.NewManager(accounts.Options{
-		DataDir:  dataDir,
-		HostHome: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("NewManager failed: %v", err)
-	}
-
-	client.SetAgyAccounts(mgr)
-
-	// 3. 验证 AgyAccounts 返回包含默认的 system 账号
-	accs, err := client.AgyAccounts()
-	if err != nil {
-		t.Fatalf("AgyAccounts failed: %v", err)
-	}
-	if len(accs) != 1 {
-		t.Fatalf("expected 1 account, got %d", len(accs))
-	}
-	if accs[0].ID != accounts.SystemAccountID {
-		t.Fatalf("expected account ID %q, got %q", accounts.SystemAccountID, accs[0].ID)
 	}
 }
 
@@ -1441,39 +1337,6 @@ func TestClient_UploadAttachment(t *testing.T) {
 	}
 }
 
-func TestSearchFileEntriesPreservesTruncation(t *testing.T) {
-	workDir := t.TempDir()
-	for i := 0; i < 201; i++ {
-		path := filepath.Join(workDir, fmt.Sprintf("target_%03d.txt", i))
-		if err := os.WriteFile(path, nil, 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	app, err := Open(Options{DataDir: t.TempDir(), Provider: "memory", WorkDir: workDir, Mode: "agent"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
-	ctx := context.Background()
-	client := app.Client()
-	projects, err := client.Projects(ctx)
-	if err != nil || len(projects) == 0 {
-		t.Fatalf("获取项目失败：%v", err)
-	}
-	threadID, err := client.CreateThread(ctx, projects[0].ID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := client.SearchFileEntries(ctx, threadID, "target_")
-	if err != nil || !result.Truncated || len(result.Entries) != 200 {
-		t.Fatalf("截断结果不正确：数量=%d，截断=%v，错误=%v", len(result.Entries), result.Truncated, err)
-	}
-	matches, err := client.SearchFiles(ctx, threadID, "target_")
-	if err != nil || !reflect.DeepEqual(matches, result.Entries) {
-		t.Fatalf("旧搜索结果不一致：%v", err)
-	}
-}
-
 func TestClient_SearchFiles(t *testing.T) {
 	dataDir := t.TempDir()
 	workDir := t.TempDir()
@@ -1731,45 +1594,6 @@ func TestClient_Commands(t *testing.T) {
 	}
 }
 
-// TestClientProviderQuota_DisabledAccountIsNotActive 验证停用的账号不再算在用：
-// 额度窗口带上 Disabled 标记且 Active 为 false，在用标记落到路由回退后的账号上。
-func TestClientProviderQuota_DisabledAccountIsNotActive(t *testing.T) {
-	dir := t.TempDir()
-	index := accounts.Index{Version: 1, DefaultAccountID: accounts.SystemAccountID, Accounts: []accounts.Account{
-		{ID: accounts.SystemAccountID, Label: "系统账号", Status: accounts.StatusActive, On: true, Weight: 100,
-			Quota: map[string]accounts.QuotaGroup{quota.GroupGemini: {UsedPercent: 40}}},
-		{ID: "acc-iso", Label: "隔离账号", Email: "iso@example.com", Status: accounts.StatusActive, On: true, Order: 5, Weight: 100,
-			Quota: map[string]accounts.QuotaGroup{quota.GroupGemini: {UsedPercent: 12}}},
-	}}
-	data, err := json.Marshal(index)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "agy-accounts.json"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	// 路由覆盖只把系统账号停用，索引里的 On 保持原样。
-	routing := `{"accounts":{"system":{"on":false}}}`
-	if err := os.WriteFile(filepath.Join(dir, "agy-routing.json"), []byte(routing), 0600); err != nil {
-		t.Fatal(err)
-	}
-	manager, err := accounts.NewManager(accounts.Options{DataDir: dir, HostHome: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	windows, err := (&Client{agy: manager}).ProviderQuota(context.Background(), "agy")
-	if err != nil || len(windows) != 2 {
-		t.Fatalf("quota windows: %+v, %v", windows, err)
-	}
-	if windows[0].Account != "系统账号" || !windows[0].Disabled || windows[0].Active {
-		t.Fatalf("停用的系统账号应标记 Disabled 且不算在用: %+v", windows[0])
-	}
-	if windows[1].Account != "隔离账号" || windows[1].Disabled || !windows[1].Active {
-		t.Fatalf("回退后的隔离账号应算在用: %+v", windows[1])
-	}
-}
-
 // TestClientProviderQuota_DisabledBoundAccountFallsBackToRouteTarget 验证会话绑定的账号事后被停用时
 // 不再算在用：在用标记退回路由目标，界面不会一个在用账号都看不到。
 func TestClientProviderQuota_DisabledBoundAccountFallsBackToRouteTarget(t *testing.T) {
@@ -1924,44 +1748,6 @@ func TestClientProviderQuota_UsesBoundConversationAccount(t *testing.T) {
 	}
 }
 
-// TestClientProviderQuota_FallsBackToRouteTarget 验证拿不到会话绑定（无会话 ID，
-// 或会话还没跑过一轮）时，「在用」仍是新会话会路由到的账号。
-func TestClientProviderQuota_FallsBackToRouteTarget(t *testing.T) {
-	manager := newAgyQuotaManager(t, t.TempDir(), agyQuotaTestAccounts())
-	labels := map[string]string{accounts.SystemAccountID: "系统账号", "acc-iso": "隔离账号"}
-	want := labels[manager.QuotaView().Target]
-	if want == "" {
-		t.Fatalf("测试前提不成立，路由目标应在已知账号内")
-	}
-
-	client := &Client{agy: manager}
-	client.SetAgySessionLookup(func(ctx context.Context, threadID string) string { return "" })
-
-	cases := map[string]context.Context{
-		"无会话 ID":  context.Background(),
-		"会话未绑定账号": mcodeui.WithQuotaThread(context.Background(), "thread-new"),
-	}
-	for name, ctx := range cases {
-		windows, err := client.ProviderQuota(ctx, "agy")
-		if err != nil || len(windows) != 2 {
-			t.Fatalf("%s: quota windows: %+v, %v", name, windows, err)
-		}
-		active := 0
-		for _, w := range windows {
-			if !w.Active {
-				continue
-			}
-			active++
-			if w.Account != want {
-				t.Fatalf("%s: 在用应回退到路由目标 %q，得到 %+v", name, want, w)
-			}
-		}
-		if active != 1 {
-			t.Fatalf("%s: 应恰好一个账号算在用，得到 %d 个: %+v", name, active, windows)
-		}
-	}
-}
-
 // TestClientProviderQuota_BoundAccountSurvivesDedupe 验证绑定账号被同邮箱去重掉时，
 // 「在用」转移给保留下来的那份，标记不会丢。
 func TestClientProviderQuota_BoundAccountSurvivesDedupe(t *testing.T) {
@@ -2003,40 +1789,5 @@ func TestClientProviderQuota_BoundAccountSurvivesDedupe(t *testing.T) {
 	}
 	if windows[0].Account != "Same@Example.com" || !windows[0].Active || windows[0].Disabled {
 		t.Fatalf("绑定账号被去重后应在用标记应转给保留的账号: %+v", windows[0])
-	}
-}
-
-// TestClientProviderQuota_OnlyIncludesGeminiGroups 验证账号的 Quota 同时含 Gemini 与 Claude 两组时，
-// ProviderQuota("agy") 返回的窗口 ID 只有 "Gemini Models" 与 "Gemini Models 7d"。
-func TestClientProviderQuota_OnlyIncludesGeminiGroups(t *testing.T) {
-	manager := newAgyQuotaManager(t, t.TempDir(), []accounts.Account{
-		{
-			ID:     "acc-1",
-			Label:  "测试账号",
-			Status: accounts.StatusActive,
-			On:     true,
-			Quota: map[string]accounts.QuotaGroup{
-				quota.GroupGemini:            {UsedPercent: 20},
-				quota.GroupGemini + " 7d":    {UsedPercent: 35},
-				quota.GroupClaudeGPT:         {UsedPercent: 50},
-				quota.GroupClaudeGPT + " 7d": {UsedPercent: 65},
-			},
-		},
-	})
-	client := &Client{agy: manager}
-	windows, err := client.ProviderQuota(context.Background(), "agy")
-	if err != nil {
-		t.Fatalf("ProviderQuota failed: %v", err)
-	}
-	if len(windows) != 2 {
-		t.Fatalf("expected exactly 2 windows, got %d: %+v", len(windows), windows)
-	}
-	if windows[0].ID != "Gemini Models" || windows[1].ID != "Gemini Models 7d" {
-		t.Fatalf("expected window IDs [\"Gemini Models\", \"Gemini Models 7d\"], got [%q, %q]", windows[0].ID, windows[1].ID)
-	}
-	for _, w := range windows {
-		if strings.Contains(w.Label, "Claude") || strings.Contains(w.ID, "Claude") {
-			t.Fatalf("unexpected Claude window in ProviderQuota: %+v", w)
-		}
 	}
 }

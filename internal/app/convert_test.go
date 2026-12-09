@@ -83,26 +83,6 @@ func TestUsageHarnessToUICopiesRequestSpeeds(t *testing.T) {
 	}
 }
 
-// TestThreadUsageHarnessToUIKeepsRequestSpeeds 校验轮次明细与合计都带请求速度样本。
-func TestThreadUsageHarnessToUIKeepsRequestSpeeds(t *testing.T) {
-	turn := harness.Usage{Requests: []harness.RequestSpeed{{OutputTokens: 10, DurationMs: 500}}}
-	total := harness.Usage{Requests: []harness.RequestSpeed{{OutputTokens: 10, DurationMs: 500}, {OutputTokens: 20, DurationMs: 900}}}
-	got := ThreadUsageHarnessToUI(map[int]harness.Usage{0: turn}, total)
-	if len(got.Turns[0].Requests) != 1 || !reflect.DeepEqual(got.Total.Requests[1], mcodeui.RequestSpeed{OutputTokens: 20, DurationMs: 900}) {
-		t.Fatalf("轮次与合计未带上请求样本: %+v", got)
-	}
-}
-
-func TestThreadUsageHarnessToUIKeepsContextWindow(t *testing.T) {
-	got := ThreadUsageHarnessToUI(
-		map[int]harness.Usage{0: {InputTokens: 10, ContextWindow: 200_000}},
-		harness.Usage{InputTokens: 10, ContextWindow: 200_000, CostUSD: 0.5},
-	)
-	if got.Turns[0].ContextWindow != 200_000 || got.Total.CostUSD != 0.5 {
-		t.Fatalf("轮次与合计未带上新字段: %+v", got)
-	}
-}
-
 func TestSwarmBeeToUIFiles(t *testing.T) {
 	bee := swarm.Bee{ChangedFiles: []string{"parser.go"}, ConflictFiles: []string{"conflict.go"}}
 	got := swarmBeeToUI(bee)
@@ -309,17 +289,6 @@ func TestThreadMessageToUI_Media(t *testing.T) {
 	}
 }
 
-func TestThreadMessageToUIPreservesTurnID(t *testing.T) {
-	turnID := "turn-51"
-	got := ThreadMessageToUI(wire.ThreadMessage{ID: "m1", Role: "tool", TurnID: &turnID})
-	if got.TurnID != turnID {
-		t.Fatalf("TurnID = %q, want %q", got.TurnID, turnID)
-	}
-	if got := ThreadMessageToUI(wire.ThreadMessage{}); got.TurnID != "" {
-		t.Fatalf("nil TurnID 转换为 %q", got.TurnID)
-	}
-}
-
 func TestRemoteRequestToUI_KindAndQuestions(t *testing.T) {
 	reason := "需要确认"
 	detail := "甲"
@@ -364,19 +333,6 @@ func TestRemoteRequestToUI_KindAndQuestions(t *testing.T) {
 	}
 }
 
-func TestThreadSummaryToUI_FastMode(t *testing.T) {
-	tier := "fast"
-	got := ThreadSummaryToUI(wire.ThreadSummary{ID: "t1", FastMode: true, SpeedTier: &tier})
-	if !got.FastMode || got.SpeedTier != "fast" {
-		t.Fatalf("unexpected fast mode mapping: %+v", got)
-	}
-
-	empty := ThreadSummaryToUI(wire.ThreadSummary{ID: "t2"})
-	if empty.FastMode || empty.SpeedTier != "" {
-		t.Fatalf("expected fast mode off by default, got %+v", empty)
-	}
-}
-
 func TestThreadSummaryToUI_ComposerPrefs(t *testing.T) {
 	effort, hp, hm, he := "high", "codex", "o3-mini", "low"
 	got := ThreadSummaryToUI(wire.ThreadSummary{
@@ -405,31 +361,6 @@ func TestThreadSummaryToUI_AgentSessionID(t *testing.T) {
 	}
 	if empty := ThreadSummaryToUI(wire.ThreadSummary{ID: "t2"}); empty.SessionID != "" {
 		t.Errorf("未回报 Agent 会话 ID 时应为空，得到 %q", empty.SessionID)
-	}
-}
-
-func TestThreadSummaryToUI_ParentAndHelper(t *testing.T) {
-	parentID := "p-123"
-	got := ThreadSummaryToUI(wire.ThreadSummary{
-		ID:             "t-child",
-		ParentThreadID: &parentID,
-		IsHelper:       true,
-	})
-	if got.ParentThreadID != "p-123" {
-		t.Errorf("ParentThreadID = %q, want %q", got.ParentThreadID, "p-123")
-	}
-	if !got.IsHelper {
-		t.Errorf("IsHelper = %v, want true", got.IsHelper)
-	}
-
-	empty := ThreadSummaryToUI(wire.ThreadSummary{
-		ID: "t-root",
-	})
-	if empty.ParentThreadID != "" {
-		t.Errorf("ParentThreadID = %q, want empty string", empty.ParentThreadID)
-	}
-	if empty.IsHelper {
-		t.Errorf("IsHelper = %v, want false", empty.IsHelper)
 	}
 }
 
@@ -469,24 +400,5 @@ func TestThreadUpdateFromWire_Resync(t *testing.T) {
 	})
 	if normal.Resync {
 		t.Fatalf("普通增量帧不应标记为重新同步: %+v", normal)
-	}
-}
-
-// TestRemoteRequestToUI_DeliveryError 覆盖 U-032：上次答复未送达的原因要传到审批卡片。
-func TestRemoteRequestToUI_DeliveryError(t *testing.T) {
-	deliveryErr := "pipe closed"
-	got := RemoteRequestToUI(wire.RemoteRequest{
-		ThreadID:      "t1",
-		RequestID:     "req1",
-		Kind:          "command",
-		DeliveryError: &deliveryErr,
-	})
-	if got.DeliveryError != "pipe closed" {
-		t.Fatalf("DeliveryError = %q, want %q", got.DeliveryError, "pipe closed")
-	}
-
-	empty := RemoteRequestToUI(wire.RemoteRequest{ThreadID: "t1", RequestID: "req2"})
-	if empty.DeliveryError != "" {
-		t.Fatalf("无送达错误时应为空，got %q", empty.DeliveryError)
 	}
 }

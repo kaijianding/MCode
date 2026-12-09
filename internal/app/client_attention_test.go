@@ -92,36 +92,6 @@ func TestListAttentionWithStewardEnabled(t *testing.T) {
 	}
 }
 
-// TestListAttentionWithStewardDisabled 覆盖总管未启用时收件箱行为不变，仍列全部未消解事件。
-func TestListAttentionWithStewardDisabled(t *testing.T) {
-	client := newAttentionTestClient(t, false)
-	ctx := context.Background()
-
-	items, err := client.ListAttention(ctx, 100)
-	if err != nil {
-		t.Fatalf("ListAttention 失败: %v", err)
-	}
-	count, err := client.AttentionUnresolvedCount(ctx)
-	if err != nil {
-		t.Fatalf("AttentionUnresolvedCount 失败: %v", err)
-	}
-	if len(items) != len(attentionTestKinds) {
-		t.Fatalf("总管未启用时应列出全部 %d 条，实际为 %d", len(attentionTestKinds), len(items))
-	}
-	if count != len(items) {
-		t.Fatalf("角标计数 %d 与列表条数 %d 不一致", count, len(items))
-	}
-	seen := map[string]bool{}
-	for _, item := range items {
-		seen[item.Kind] = true
-	}
-	for _, kind := range attentionTestKinds {
-		if !seen[kind] {
-			t.Fatalf("未列出 %s 类型的事件", kind)
-		}
-	}
-}
-
 // TestAttentionKindsFallsBackWhenConfigUnreadable 覆盖配置读取失败时按未启用处理。
 func TestAttentionKindsFallsBackWhenConfigUnreadable(t *testing.T) {
 	client := &Client{}

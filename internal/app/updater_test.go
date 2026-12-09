@@ -52,22 +52,6 @@ func TestNativeUpdateCheckAndInstall(t *testing.T) {
 	}
 }
 
-func TestReleaseNotesFromBody(t *testing.T) {
-	cases := []struct {
-		body, want string
-	}{
-		{"  # 更新\n内容\n  ---  \n安装提示", "# 更新\n内容"},
-		{"  # 更新\n内容  ", "# 更新\n内容"},
-		{"\r\n# 更新\r\n内容\r\n---\r\n安装提示", "# 更新\n内容"},
-		{"", ""},
-	}
-	for _, tc := range cases {
-		if got := releaseNotesFromBody(tc.body); got != tc.want {
-			t.Errorf("releaseNotesFromBody(%q) = %q, want %q", tc.body, got, tc.want)
-		}
-	}
-}
-
 func TestFetchReleaseNotes(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

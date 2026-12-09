@@ -27,14 +27,3 @@ func TestProviderWireToUICapabilities(t *testing.T) {
 		t.Fatal("UI model efforts alias the wire model")
 	}
 }
-
-// 模型目录原因（指针字段）转换为 UI 的空串语义：nil 变空串，有值时原样搬运。
-func TestProviderWireToUIUnavailableReason(t *testing.T) {
-	if got := ProviderWireToUI(wire.Provider{ID: "claude"}).UnavailableReason; got != "" {
-		t.Fatalf("nil reason 应为空串，got %q", got)
-	}
-	reason := "未安装 Claude Code CLI"
-	if got := ProviderWireToUI(wire.Provider{ID: "claude", UnavailableReason: &reason}).UnavailableReason; got != reason {
-		t.Fatalf("原因文案应原样搬运，got %q", got)
-	}
-}

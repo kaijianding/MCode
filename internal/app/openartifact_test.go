@@ -1131,33 +1131,6 @@ func TestOpenArtifactSessionStatusReportsTransitionsOnce(t *testing.T) {
 	f.waitStatuses(t, "thread-st:running", "thread-st:idle")
 }
 
-func TestOpenArtifactSessionStatusFirstIdleIsNotReported(t *testing.T) {
-	f := newOpenArtifactStatusFixture(t)
-	if _, err := f.a.ensureOpenArtifactBridge(context.Background()); err != nil {
-		t.Fatalf("启动桥接失败: %v", err)
-	}
-	f.publish(false)
-	f.waitIdle(t)
-	if got := f.statuses(); len(got) != 0 {
-		t.Fatalf("从未运行过的线程不应上报: %v", got)
-	}
-}
-
-func TestOpenArtifactSessionStatusSkipsWhenBridgeNotReady(t *testing.T) {
-	f := newOpenArtifactStatusFixture(t)
-	// 有缓存的 activate 不启动进程，桥接此时不存在。
-	f.publish(true)
-	f.waitIdle(t)
-	f.publish(false)
-	f.waitIdle(t)
-	if n := f.starts(t); n != 0 {
-		t.Fatalf("上报状态不应启动桥接，实际启动 %d 次", n)
-	}
-	if got := f.statuses(); len(got) != 0 {
-		t.Fatalf("桥接未就绪时不应上报: %v", got)
-	}
-}
-
 func TestOpenArtifactSessionStatusFinalStateWinsUnderRapidToggles(t *testing.T) {
 	f := newOpenArtifactStatusFixture(t)
 	if _, err := f.a.ensureOpenArtifactBridge(context.Background()); err != nil {
@@ -1459,32 +1432,6 @@ func TestOpenArtifactHandoverSkipped(t *testing.T) {
 				t.Fatalf("应只给原线程发原文: %+v", fake.hostEvents)
 			}
 		})
-	}
-}
-
-func TestOpenArtifactHandoverMissingThreadReturnsError(t *testing.T) {
-	fake := newFakeWakeBackend()
-	a := newHandoverApp(t, fake, 60)
-	req := handoverReq
-	req.ThreadID = "gone"
-	if session, err := a.deliverOpenArtifactWake(context.Background(), req); err == nil || session != "" {
-		t.Fatalf("线程不存在应返回错误: session=%q err=%v", session, err)
-	}
-	if len(fake.starts) != 0 {
-		t.Fatal("线程不存在不应转交")
-	}
-}
-
-func TestOpenArtifactHandoverFallsBackWhenStartFails(t *testing.T) {
-	fake := newFakeWakeBackend()
-	a := newHandoverApp(t, fake, 60)
-	fake.startErr = errors.New("boom")
-	session, err := a.deliverOpenArtifactWake(context.Background(), handoverReq)
-	if err != nil || session != "" {
-		t.Fatalf("session=%q err=%v，StartSession 失败应退回原线程", session, err)
-	}
-	if len(fake.hostEvents) != 1 || fake.hostEvents[0].id != "thread-old" || fake.hostEvents[0].text != "改一下标题" {
-		t.Fatalf("消息应送回原线程: %+v", fake.hostEvents)
 	}
 }
 

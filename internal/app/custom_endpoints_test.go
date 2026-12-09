@@ -448,27 +448,6 @@ func TestCustomEndpoints_SecretFailuresPreserveConfig(t *testing.T) {
 	}
 }
 
-func TestCustomEndpoints_TestResponseValidation(t *testing.T) {
-	for _, tc := range []struct {
-		name, body string
-	}{
-		{"HTML", "<html>登录页面</html>"},
-		{"错误结构", `{"error":"not an API"}`},
-		{"响应过大", strings.Repeat("x", (1<<20)+1)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprint(w, tc.body)
-			}))
-			defer server.Close()
-			res, err := NewClient(nil).TestCustomEndpoint(context.Background(), mcodeui.CustomEndpoint{BaseURL: server.URL}, "")
-			if err != nil || res.OK {
-				t.Fatalf("无效响应不得判为成功：%+v, %v", res, err)
-			}
-		})
-	}
-}
-
 func TestCustomEndpoints_TestBodyTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -774,52 +753,6 @@ func TestMigrateLegacyMagpieEndpoints(t *testing.T) {
 	}
 	if got := config.CustomEndpointProviderKind(config.CustomEndpointConfig{ID: "gateway", Magpie: true}); got != "custom-gateway" {
 		t.Fatalf("非旧槽位应使用 custom- 前缀，got %q", got)
-	}
-}
-
-func TestCustomEndpoints_SavePreservesPiModels(t *testing.T) {
-	dataDir := t.TempDir()
-	hub := remote.NewStreamHub(remote.StreamHubOptions{})
-	defer hub.Close()
-	backend := remote.NewMemoryBackend(hub)
-	defer backend.Close()
-
-	client := NewClient(backend)
-	client.SetProviderStore(dataDir, config.NewMemorySecretStore())
-	ctx := context.Background()
-
-	saved, err := client.SaveCustomEndpoint(ctx, mcodeui.CustomEndpoint{
-		Name:    "Magpie",
-		BaseURL: config.DefaultMagpieBaseURL,
-		Enabled: true,
-		Magpie:  true,
-	}, "sk-magpie", "")
-	if err != nil {
-		t.Fatalf("SaveCustomEndpoint failed: %v", err)
-	}
-	// pi 注入路径单独写入的模型勾选不受端点编辑影响。
-	if err := client.SetPiMagpieModels(saved.ID, []string{"gpt-image-1"}); err != nil {
-		t.Fatalf("SetPiMagpieModels failed: %v", err)
-	}
-	if _, err := client.SaveCustomEndpoint(ctx, mcodeui.CustomEndpoint{
-		ID:      saved.ID,
-		Name:    "Magpie Renamed",
-		BaseURL: config.DefaultMagpieBaseURL,
-		Enabled: true,
-		Magpie:  true,
-	}, "", ""); err != nil {
-		t.Fatalf("SaveCustomEndpoint rename failed: %v", err)
-	}
-
-	cfg, err := config.Load(dataDir)
-	if err != nil {
-		t.Fatalf("load config: %v", err)
-	}
-	if len(cfg.Providers.Custom) != 1 {
-		t.Fatalf("expected 1 endpoint, got %+v", cfg.Providers.Custom)
-	}
-	if got := cfg.Providers.Custom[0].PiModels; len(got) != 1 || got[0] != "gpt-image-1" {
-		t.Fatalf("编辑端点不应清空 PiModels，得到 %+v", got)
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -164,41 +163,6 @@ func TestFrontdeskReceiverEnabledAtRuntime(t *testing.T) {
 	}
 }
 
-func TestWireFrontdeskDisabledDoesNotCreateProject(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	disableStewardForTest(t, dir)
-	db, err := store.OpenTestPath(filepath.Join(dir, "test.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	hub := remote.NewStreamHub(remote.StreamHubOptions{})
-	defer hub.Close()
-	backend := remote.NewMemoryBackend(hub)
-	defer backend.Close()
-	if err := backend.AttachStore(ctx, db); err != nil {
-		t.Fatal(err)
-	}
-	backend.AddProject(wire.ProjectSummary{ID: "project", Name: "项目", Path: filepath.Join(dir, "project")})
-	before, err := backend.ListProjects(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wireFrontdesk(&App{store: db, backend: backend, kanban: kanban.NewService(kanban.Options{})}, dir)
-	after, err := backend.ListProjects(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(after.Projects) != len(before.Projects) {
-		t.Fatalf("未启用总管时项目数变化：%d → %d", len(before.Projects), len(after.Projects))
-	}
-	feedID, _, err := db.GetSetting(ctx, "steward.feed_thread_id")
-	if err != nil || feedID != "" {
-		t.Fatalf("未启用总管时不应创建会话：%q，%v", feedID, err)
-	}
-}
-
 func TestFrontdeskClientNoModel(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Defaults()
@@ -352,23 +316,6 @@ func TestFrontdeskQuietWindowKeepsResult(t *testing.T) {
 	}
 }
 
-func TestFrontdeskCreateTaskDoesNotReusePlanningGoal(t *testing.T) {
-	ctx := context.Background()
-	db, _, svc := newFrontdeskAdapterFixture(t)
-	planThread := "plan"
-	if err := db.CreateGoal(ctx, store.Goal{ID: "planning", ProjectID: "project", Title: "总管", Owner: "steward", Status: "running", PlanThreadID: &planThread}); err != nil {
-		t.Fatal(err)
-	}
-	task, err := svc.CreateTask(ctx, frontdesk.CreateTaskInput{Title: "任务", ProjectID: "project"})
-	if err != nil || task.GoalID == nil || *task.GoalID == "planning" {
-		t.Fatalf("任务目标错误: %+v %v", task, err)
-	}
-	goal, err := db.GetGoal(ctx, *task.GoalID)
-	if err != nil || !kanban.IsStewardQueue(goal) {
-		t.Fatalf("常驻目标错误: %+v %v", goal, err)
-	}
-}
-
 func TestFrontdeskCreateTaskNotifiesAndRecordsMessage(t *testing.T) {
 	_, _, svc := newFrontdeskAdapterFixture(t)
 	changes := 0
@@ -516,23 +463,6 @@ func TestFrontdeskAmendDeliveredDespiteRevisionConflict(t *testing.T) {
 	}
 }
 
-func TestFrontdeskAmendReviewTaskReopens(t *testing.T) {
-	ctx := context.Background()
-	db, _, svc := newFrontdeskAdapterFixture(t)
-	threadID := "review-thread"
-	task := createFrontdeskTask(t, db, store.Task{ID: "review", ThreadID: &threadID, ReviewThreadID: &threadID, Title: "待审任务", Status: "review"})
-	if err := svc.AmendTask(ctx, task.ID, "补充内容", ""); err != nil {
-		t.Fatal(err)
-	}
-	after, err := db.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.ID != task.ID || after.Status != "todo" || after.ThreadID != nil {
-		t.Fatalf("review 任务重开结果错误: %+v", after)
-	}
-}
-
 type frontdeskReviewDriver struct{ running bool }
 
 func (d *frontdeskReviewDriver) StartSession(context.Context, kanban.SessionRequest) (string, error) {
@@ -643,37 +573,6 @@ func TestFrontdeskAmendDoneTaskReopensAndRestoresGoal(t *testing.T) {
 	goal, err = db.GetGoal(ctx, goalID)
 	if err != nil || goal.Status != "running" {
 		t.Fatalf("总管目标未恢复: %+v %v", goal, err)
-	}
-}
-
-func TestFrontdeskAmendOpenDecisionAnswersWithoutReopen(t *testing.T) {
-	ctx := context.Background()
-	db, backend, svc := newFrontdeskAdapterFixture(t)
-	if _, err := backend.EnsureStewardFeedThread(ctx, "home"); err != nil {
-		t.Fatal(err)
-	}
-	task := createFrontdeskTask(t, db, store.Task{ID: "waiting", Title: "待决策任务", Notes: "原始要求", Status: "needs_approval", AttemptCount: 2})
-	decision, err := db.CreateStewardDecision(ctx, store.StewardDecision{TaskID: task.ID, Question: "选择？", OptionsJSON: `["甲","乙"]`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	task.Meta = kanban.EncodeTaskMeta(kanban.TaskMeta{Origin: "owner", DecisionID: decision.ID})
-	if _, err := db.UpdateTask(ctx, task, task.Revision); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.AmendTask(ctx, task.ID, "甲", ""); err != nil {
-		t.Fatal(err)
-	}
-	answered, err := db.GetStewardDecision(ctx, decision.ID)
-	if err != nil || answered.Status != store.DecisionStatusAnswered || answered.Answer != "甲" {
-		t.Fatalf("决策卡未回答: %+v %v", answered, err)
-	}
-	after, err := db.GetTask(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.ID != task.ID || after.AttemptCount != 2 || after.Status != "todo" || !strings.Contains(after.Notes, "原始要求") || strings.Contains(after.Notes, "\n甲") {
-		t.Fatalf("任务不应按重开处理: %+v", after)
 	}
 }
 

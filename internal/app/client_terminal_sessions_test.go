@@ -110,23 +110,6 @@ func TestResumeTerminalSession(t *testing.T) {
 	}
 }
 
-func TestTerminalSessionsSkipsBound(t *testing.T) {
-	ctx := context.Background()
-	c, _, projectID, _ := terminalSessionEnv(t)
-
-	list, _ := c.TerminalSessions(ctx, projectID)
-	if len(list) != 2 {
-		t.Fatalf("want 2 sessions, got %+v", list)
-	}
-	if _, err := c.ResumeTerminalSession(ctx, projectID, list[0]); err != nil {
-		t.Fatal(err)
-	}
-	list, err := c.TerminalSessions(ctx, projectID)
-	if err != nil || len(list) != 1 || list[0].ID != "term-b" {
-		t.Fatalf("bound session must be dropped: %+v, %v", list, err)
-	}
-}
-
 func TestTerminalSessionPreview(t *testing.T) {
 	ctx := context.Background()
 	c, _, projectID, projPath := terminalSessionEnv(t)

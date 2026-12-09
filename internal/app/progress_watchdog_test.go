@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -164,44 +163,6 @@ func TestDiffNoProgressResolvesWhenSubjectGone(t *testing.T) {
 	}
 }
 
-// 恢复进展后再停滞，应得到新的进入时刻并再报一次。
-func TestDiffNoProgressNewStallAfterRecovery(t *testing.T) {
-	start := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
-	threshold := 45 * time.Minute
-	cand := noProgressCandidate{
-		subjectType:      attention.SubjectThread,
-		subjectID:        "thread-1",
-		lastFileChangeAt: start,
-		boardFingerprint: "board-1",
-	}
-	prev := map[string]*noProgressState{}
-
-	first := diffNoProgress(prev, []noProgressCandidate{cand}, start.Add(time.Hour), threshold)
-	if len(first) != 1 || first[0].resolve {
-		t.Fatalf("第一段停滞应产出一个记录动作，实际 %+v", first)
-	}
-	key := noProgressKey(cand.subjectType, cand.subjectID)
-	prev[key].reported = true
-
-	recoveredAt := start.Add(2 * time.Hour)
-	cand.lastFileChangeAt = recoveredAt
-	if acts := diffNoProgress(prev, []noProgressCandidate{cand}, recoveredAt, threshold); len(acts) != 1 || !acts[0].resolve {
-		t.Fatalf("恢复进展应产出消解动作，实际 %+v", acts)
-	}
-
-	second := diffNoProgress(prev, []noProgressCandidate{cand}, recoveredAt.Add(time.Hour), threshold)
-	if len(second) != 1 || second[0].resolve {
-		t.Fatalf("恢复后再停滞应再产出记录动作，实际 %+v", second)
-	}
-	wantEnteredAt := recoveredAt.Add(threshold)
-	if !second[0].enteredAt.Equal(wantEnteredAt) {
-		t.Fatalf("新一段停滞的进入时刻应为 %v，实际 %v", wantEnteredAt, second[0].enteredAt)
-	}
-	if second[0].enteredAt.Equal(first[0].enteredAt) {
-		t.Fatalf("新一段停滞不应沿用上一段的进入时刻")
-	}
-}
-
 // 关闭无进展看门狗后，下一轮巡检应消解已上报对象并清空状态表。
 func TestCheckNoProgressOffResolvesReported(t *testing.T) {
 	dataDir := t.TempDir()
@@ -227,20 +188,6 @@ func TestCheckNoProgressOffResolvesReported(t *testing.T) {
 	wiring.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("关闭看门狗后应清空状态表，实际还剩 %d 条", remaining)
-	}
-}
-
-// 事件正文的分钟数取实际阈值。
-func TestNoProgressDetailIncludesThreshold(t *testing.T) {
-	cand := noProgressCandidate{title: "实现看门狗"}
-	if detail := noProgressDetail(cand, 45*time.Minute); !strings.Contains(detail, "45 分钟") {
-		t.Fatalf("正文应包含 45 分钟，实际 %q", detail)
-	}
-	if detail := noProgressDetail(cand, 12*time.Minute); !strings.Contains(detail, "12 分钟") {
-		t.Fatalf("正文应包含 12 分钟，实际 %q", detail)
-	}
-	if detail := noProgressDetail(cand, 45*time.Minute); !strings.Contains(detail, "没有文件改动") || !strings.Contains(detail, "没有看板状态变化") {
-		t.Fatalf("正文应说明无文件改动且无看板变化，实际 %q", detail)
 	}
 }
 

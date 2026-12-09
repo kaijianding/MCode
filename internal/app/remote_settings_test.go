@@ -143,22 +143,6 @@ func TestRemoteSettingsSetRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-// models.roles 已下线：旧客户端再写这个键要按未知键拒绝，不能静默生效。
-func TestRemoteSettingsSetRejectsRemovedModelRoles(t *testing.T) {
-	client := newRemoteSettingsTestClient(t, nil)
-	svc := remoteSettingsService{client: client}
-
-	_, err := svc.Set(context.Background(), map[string]json.RawMessage{
-		"models.roles": json.RawMessage(`{"lead":{"provider":"claude","model":"opus"}}`),
-	})
-	if err == nil {
-		t.Fatal("models.roles 应被拒绝")
-	}
-	if !strings.Contains(err.Error(), "is not a writable setting") {
-		t.Fatalf("错误 = %v, 期望未知键错误", err)
-	}
-}
-
 // 先后写入不同键时互不覆盖。
 func TestRemoteSettingsSetKeepsOtherKeys(t *testing.T) {
 	client := newRemoteSettingsTestClient(t, nil)

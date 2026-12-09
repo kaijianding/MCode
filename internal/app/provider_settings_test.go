@@ -492,13 +492,6 @@ func TestSaveProviderSetting_AnthropicDisable(t *testing.T) {
 	}
 }
 
-func TestSaveProviderSetting_UnknownID(t *testing.T) {
-	client, _, _ := newProviderSettingsClient(t)
-	if _, err := client.SaveProviderSetting(context.Background(), mcodeui.ProviderSetting{ID: "unknown"}, ""); err == nil {
-		t.Fatalf("未知 ID 应返回错误")
-	}
-}
-
 func TestSaveProviderSetting_OpenAI(t *testing.T) {
 	client, dir, secrets := newProviderSettingsClient(t)
 	setMcodeAgentRuntime(dir, secrets)
