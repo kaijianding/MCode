@@ -239,18 +239,21 @@ func parseAcceptance(raw any) []string {
 
 var scopeLineSuffixRegex = regexp.MustCompile(`:\d+(?:-\d+)?$`)
 
-// normalizeScopePath 将用户/模型传入的路径归一为仓库相对文件路径；
-// 拒绝空串、绝对路径、URL、目录路径、以及 `.` / `..` / 越界路径，并剥离末尾行号后缀。
+// normalizeScopePath 将用户/模型传入的路径归一为仓库相对路径；结尾 `/` 的目录项保留并以 `/` 结尾。
+// 拒绝空串、绝对路径、URL、以及 `.` / `..` / 越界路径，并剥离末尾行号后缀。
 func normalizeScopePath(raw string) string {
 	s := strings.TrimSpace(raw)
 	s = strings.Trim(s, "`'\"")
 	s = strings.TrimSpace(s)
 	s = strings.ReplaceAll(s, "\\", "/")
-	if s == "" || strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~") || strings.Contains(s, "://") || strings.HasSuffix(s, "/") {
+	if s == "" || strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~") || strings.Contains(s, "://") {
 		return ""
 	}
-	s = scopeLineSuffixRegex.ReplaceAllString(s, "")
-	if s == "" || strings.HasSuffix(s, "/") {
+	isDir := strings.HasSuffix(s, "/")
+	if !isDir {
+		s = scopeLineSuffixRegex.ReplaceAllString(s, "")
+	}
+	if s == "" {
 		return ""
 	}
 	for strings.HasPrefix(s, "./") {
@@ -262,6 +265,9 @@ func normalizeScopePath(raw string) string {
 	s = path.Clean(s)
 	if s == "" || s == "." || s == ".." || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "/") {
 		return ""
+	}
+	if isDir {
+		s += "/"
 	}
 	return s
 }

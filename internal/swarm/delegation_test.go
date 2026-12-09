@@ -966,8 +966,11 @@ func TestParseEntryFiles(t *testing.T) {
 				`.\internal\swarm\b.go:10-20`,
 				"internal/swarm/a.go",
 				"dir/",
+				".\\res\\ui/",
+				"./",
 				"/abs/a.go",
 				"../a.go",
+				"../dir/",
 				"~/a.go",
 				"https://example.com/a.go",
 				".",
@@ -975,7 +978,7 @@ func TestParseEntryFiles(t *testing.T) {
 				"",
 				123,
 			},
-			want: []string{"internal/swarm/a.go", "internal/swarm/b.go"},
+			want: []string{"internal/swarm/a.go", "internal/swarm/b.go", "dir/", "res/ui/"},
 		},
 		{
 			name: "string_slice",
@@ -989,7 +992,7 @@ func TestParseEntryFiles(t *testing.T) {
 		},
 		{
 			name: "all_invalid",
-			raw:  []any{"dir/", "/abs/a.go", "../a.go"},
+			raw:  []any{"/abs/a.go", "../a.go", "../dir/"},
 			want: nil,
 		},
 	}

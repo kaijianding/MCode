@@ -712,6 +712,64 @@ func TestPlanEntryLinksReworkOf(t *testing.T) {
 	if plan.spec.ReworkOf != "" || plan.spec.ReworkPatchPath != "" || plan.spec.ReworkReason != "" {
 		t.Fatalf("找不到返工对象时应留空: %+v", plan.spec)
 	}
+
+	// 合入失败等人工的待审查 bee 也能被返工关联。
+	m.mu.Lock()
+	target = &m.leads["lead-rework-entry"].bees[0]
+	target.ReviewState = ReviewNeedsHuman
+	target.PendingMerge = true
+	target.MergeError = "git apply --3way failed"
+	m.mu.Unlock()
+	plan = m.planEntry(ctx, "lead-rework-entry", Delegation{Prompt: "返工", ReworkOf: old.Name}, nil, "", dir, map[int]BeeStatus{}, 0)
+	if plan.spec.ReworkOf != old.ThreadID {
+		t.Fatalf("needs_human 合入失败的 bee 未被 reworkOf 关联: %+v", plan.spec)
+	}
+}
+
+func TestReworkMergeDiscardsSupersededBee(t *testing.T) {
+	t.Parallel()
+	setup := func() *Manager {
+		m := NewManager(Options{})
+		m.leads["lead"] = &leadState{bees: []Bee{
+			{ThreadID: "old", Name: "Aria", Status: StatusCompleted, PendingMerge: true, ReviewState: ReviewNeedsHuman,
+				MergeError: "git apply --3way failed", ConflictFiles: []string{"a.go"}},
+			{ThreadID: "new", Name: "Bryn", Status: StatusRunning, ReworkOf: "old"},
+		}}
+		return m
+	}
+	assertDiscarded := func(t *testing.T, old Bee) {
+		t.Helper()
+		if old.PendingMerge || !old.MergeDiscarded || old.MergeError != "" || len(old.ConflictFiles) != 0 || old.ReviewState != ReviewNone {
+			t.Fatalf("旧 bee 应被放弃: %+v", old)
+		}
+	}
+	for name, write := range map[string]func(m *Manager, h Bee){
+		"replace": func(m *Manager, h Bee) { m.replaceBeeLocked("lead", h) },
+		"update":  func(m *Manager, h Bee) { m.updateBeeLocked("lead", h) },
+	} {
+		t.Run(name+"/合并成功", func(t *testing.T) {
+			t.Parallel()
+			m := setup()
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			h := m.leads["lead"].bees[1]
+			h.Merged = true
+			write(m, h)
+			assertDiscarded(t, m.leads["lead"].bees[0])
+		})
+		t.Run(name+"/未合并旧bee不变", func(t *testing.T) {
+			t.Parallel()
+			m := setup()
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			h := m.leads["lead"].bees[1]
+			h.MergeError = "failed"
+			write(m, h)
+			if old := m.leads["lead"].bees[0]; !old.PendingMerge || old.MergeDiscarded || old.ReviewState != ReviewNeedsHuman {
+				t.Fatalf("返工未合并时旧 bee 应不变: %+v", old)
+			}
+		})
+	}
 }
 
 // 回退到其他 provider 时不能沿用显式 provider 的模型与 effort。

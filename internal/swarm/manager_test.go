@@ -3254,8 +3254,10 @@ func TestDispatchScopeBoundaries(t *testing.T) {
 		{name: "仅Brief文本提同路径或目录不冲突", active: Bee{Status: StatusRunning, Brief: "修改 a.go 与 docs/"}, spec: BeeSpec{Brief: "修改 a.go 与 docs/"}},
 		{name: "仅Brief文本提路径与显式Files不冲突", active: Bee{Status: StatusRunning, Brief: "修改 a.go"}, spec: BeeSpec{Files: []string{"a.go"}}},
 		{name: "不同lead", active: Bee{Status: StatusRunning, Files: []string{"a.go"}}, spec: BeeSpec{Files: []string{"a.go"}}, otherLead: true},
-		{name: "目录项被忽略不冲突", active: Bee{Status: StatusRunning, Files: []string{"internal/swarm/"}}, spec: BeeSpec{Files: []string{"internal/swarm/"}}},
-		{name: "目录项被忽略不与文件冲突", active: Bee{Status: StatusRunning, Files: []string{"internal/swarm/"}}, spec: BeeSpec{Files: []string{"internal/swarm/a.go"}}},
+		{name: "同一目录项冲突", active: Bee{Status: StatusRunning, Files: []string{"internal/swarm/"}}, spec: BeeSpec{Files: []string{"internal/swarm/"}}, want: true},
+		{name: "目录项与其下文件冲突", active: Bee{Status: StatusRunning, Files: []string{"internal/swarm/"}}, spec: BeeSpec{Files: []string{"internal/swarm/a.go"}}, want: true},
+		{name: "文件与其上目录项冲突", active: Bee{Status: StatusRunning, Files: []string{"internal/swarm/a.go"}}, spec: BeeSpec{Files: []string{"internal/swarm/"}}, want: true},
+		{name: "相似前缀不冲突", active: Bee{Status: StatusRunning, Files: []string{"internal/sw/"}}, spec: BeeSpec{Files: []string{"internal/swarm/a.go"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

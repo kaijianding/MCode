@@ -647,18 +647,29 @@ func writeScopePaths(declared, changed []string) []string {
 	return out
 }
 
+// scopeCovers 判断 outer 是否覆盖 inner：相等，或 outer 是目录（以 / 结尾）且 inner 在其下（按路径段前缀）。
+func scopeCovers(outer, inner string) bool {
+	return outer == inner || (strings.HasSuffix(outer, "/") && strings.HasPrefix(inner, outer))
+}
+
+// overlappingScope 返回 b 中与 a 重叠的路径；目录与其下的文件/子目录重叠时记较具体的那个。
 func overlappingScope(a, b []string) []string {
-	if len(a) == 0 || len(b) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(a))
-	for _, p := range a {
-		seen[p] = struct{}{}
-	}
 	var out []string
-	for _, p := range b {
-		if _, ok := seen[p]; ok {
+	seen := map[string]struct{}{}
+	add := func(p string) {
+		if _, ok := seen[p]; !ok {
+			seen[p] = struct{}{}
 			out = append(out, p)
+		}
+	}
+	for _, x := range b {
+		for _, y := range a {
+			switch {
+			case scopeCovers(y, x):
+				add(x)
+			case scopeCovers(x, y):
+				add(y)
+			}
 		}
 	}
 	sort.Strings(out)
@@ -2227,7 +2238,7 @@ func (m *Manager) planEntry(ctx context.Context, leadThreadID string, d Delegati
 
 // reworkTarget 找出本条派发要返工的被驳回 bee：显式 reworkOf 按 ThreadID 或名字匹配；
 // 为空时看 brief 是否包含某个已驳回 bee 的补丁路径，多个命中取最新的那个。
-// 只匹配 ReviewState==ReviewRejected 的 bee；找不到返回 false，不报错。
+// 只匹配被驳回（ReviewRejected）或合入失败等人工（待合并、未合入、ReviewNeedsHuman）的 bee；找不到返回 false，不报错。
 func (m *Manager) reworkTarget(leadThreadID, reworkOf, prompt string) (Bee, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -2241,7 +2252,7 @@ func (m *Manager) reworkTarget(leadThreadID, reworkOf, prompt string) (Bee, bool
 	found := false
 	for i := range lead.bees {
 		b := &lead.bees[i]
-		if b.ReviewState != ReviewRejected {
+		if b.ReviewState != ReviewRejected && !(b.PendingMerge && !b.Merged && b.ReviewState == ReviewNeedsHuman) {
 			continue
 		}
 		matched := false
@@ -6197,6 +6208,7 @@ func (m *Manager) updateBeeLocked(leadThreadID string, h Bee) {
 				cp.AwaitingFinalize = false
 			}
 			lead.bees[i] = cp
+			m.supersedeReworkSourceLocked(lead, cp)
 			return
 		}
 	}
@@ -6210,6 +6222,7 @@ func (m *Manager) replaceBeeLocked(leadThreadID string, h Bee) bool {
 	for i := range lead.bees {
 		if lead.bees[i].ThreadID == h.ThreadID {
 			lead.bees[i] = h.clone()
+			m.supersedeReworkSourceLocked(lead, h)
 			return true
 		}
 	}
@@ -6846,6 +6859,33 @@ func (m *Manager) approveMerge(ctx context.Context, leadThreadID, beeThreadID st
 	}
 }
 
+// discardPendingMerge 把待审查合并标记为已放弃并清掉合入错误与审查状态：
+// 再留着审查结论会让汇报与忙态判断误以为还有审查在跑。
+func discardPendingMerge(h *Bee) {
+	h.PendingMerge = false
+	h.MergeDiscarded = true
+	h.MergeError = ""
+	h.Merged = false
+	h.ConflictFiles = []string{}
+	h.MergeWaitSince = nil
+	h.ReviewState = ReviewNone
+	h.ReviewReason = ""
+}
+
+// supersedeReworkSourceLocked 在返工 bee 合入成功后，放弃被它取代的旧 bee 仍待审查的补丁；
+// 旧 bee 已不在待合并时什么都不做。调用方负责随后 notifyChange 落盘。
+func (m *Manager) supersedeReworkSourceLocked(lead *leadState, h Bee) {
+	if h.ReworkOf == "" || !h.Merged || h.PendingMerge {
+		return
+	}
+	for i := range lead.bees {
+		if old := &lead.bees[i]; old.ThreadID == h.ReworkOf && old.PendingMerge {
+			discardPendingMerge(old)
+			return
+		}
+	}
+}
+
 // DiscardMerge 放弃指定子会话的待审查合并。
 func (m *Manager) DiscardMerge(ctx context.Context, leadThreadID, beeThreadID string) error {
 	mergeMu := m.getLeadMergeMutex(leadThreadID)
@@ -6877,15 +6917,7 @@ func (m *Manager) DiscardMerge(ctx context.Context, leadThreadID, beeThreadID st
 		return ErrNoPendingMerge
 	}
 	h := target.clone()
-	h.PendingMerge = false
-	h.MergeDiscarded = true
-	h.MergeError = ""
-	h.Merged = false
-	h.ConflictFiles = []string{}
-	h.MergeWaitSince = nil
-	// 放弃后不再保留审查状态：再留着审查结论会让汇报与忙态判断误以为还有审查在跑。
-	h.ReviewState = ReviewNone
-	h.ReviewReason = ""
+	discardPendingMerge(&h)
 	m.replaceBeeLocked(leadThreadID, h)
 	m.mu.Unlock()
 
