@@ -32,7 +32,7 @@ type Options struct {
 	DataDir    string
 	HostHome   string
 	QuotaProbe func(ctx context.Context, accountID string, env, args []string, spawn bool) (quota.Result, error)
-	// UsageProbe 用官方 `agy usage` 刷新额度；旧版 agy 不支持时返回 ErrUsageUnsupported。为空则刷新只走 QuotaProbe。
+	// UsageProbe 用官方 `agy usage` 刷新额度，只在 ACP 探针失败时兜底；旧版 agy 不支持时返回 ErrUsageUnsupported。为空则刷新只走 QuotaProbe。
 	UsageProbe func(ctx context.Context, env, args []string) (quota.Result, error)
 	// LoginStatus 运行 `agy login --status`：已登录返回邮箱（可为空），未登录返回 ErrNotLoggedIn，旧版 agy 不支持返回 ErrLoginStatusUnsupported。
 	LoginStatus       func(ctx context.Context, env, args []string) (string, error)

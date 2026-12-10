@@ -389,21 +389,20 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (er
 	return nil, false
 }
 
-// probeQuota 刷新场景：先复用存活 ACP 进程（spawn=false），没有可用进程时改跑 `agy usage`，
-// 旧版 agy 不支持 usage 才回退到拉起 acp。登录不走这里，保持 QuotaProbe(spawn=true)。
+// probeQuota 刷新场景：ACP 优先（QuotaProbe 内部先复用存活进程，再拉起 acp），
+// ACP 失败且不是认证/权限/取消类错误时才兜底 `agy usage`；usage 也失败则返回原 ACP 错误。登录不走这里。
 func (m *Manager) probeQuota(ctx context.Context, id string, env, args []string, spawn bool) (quota.Result, error) {
 	if !spawn || m.opts.UsageProbe == nil {
 		return m.opts.QuotaProbe(ctx, id, env, args, spawn)
 	}
-	res, err := m.opts.QuotaProbe(ctx, id, env, args, false)
-	if err == nil || errors.Is(err, quota.ErrForbidden) {
-		return res, err
+	res, acpErr := m.opts.QuotaProbe(ctx, id, env, args, true)
+	if acpErr == nil || errors.Is(acpErr, quota.ErrForbidden) || errors.Is(acpErr, ErrQuotaAuth) || ctx.Err() != nil {
+		return res, acpErr
 	}
-	res, err = m.opts.UsageProbe(ctx, env, args)
-	if errors.Is(err, ErrUsageUnsupported) {
-		return m.opts.QuotaProbe(ctx, id, env, args, true)
+	if usageRes, err := m.opts.UsageProbe(ctx, env, args); err == nil {
+		return usageRes, nil
 	}
-	return res, err
+	return res, acpErr
 }
 
 func (m *Manager) findAccountIndexLocked(id string) int {

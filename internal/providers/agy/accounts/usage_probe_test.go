@@ -9,16 +9,22 @@ import (
 	"mcode/internal/providers/agy/quota"
 )
 
-func TestRefreshQuotaPrefersUsageOverSpawn(t *testing.T) {
+func TestRefreshQuotaFallsBackToUsage(t *testing.T) {
 	stubIsolatedLoginAvailable(t, true)
+	acpFail := errors.New("acp boom")
+	usageRes := mockQuotaResult()
+	usageRes.Email = "usage@example.com"
 	for _, tc := range []struct {
-		name         string
-		usageErr     error
-		wantSpawn    bool
-		wantUsageHit bool
+		name      string
+		acpErr    error
+		usageErr  error
+		wantUsage bool
+		wantErr   error
 	}{
-		{"usage 可用", nil, false, true},
-		{"旧版 agy 回退拉起", ErrUsageUnsupported, true, true},
+		{"ACP 成功不调 usage", nil, nil, false, nil},
+		{"ACP 普通错误 usage 成功", acpFail, nil, true, nil},
+		{"usage 不支持返回 ACP 错误", acpFail, ErrUsageUnsupported, true, acpFail},
+		{"ACP 认证失败不调 usage", ErrQuotaAuth, nil, false, ErrQuotaAuth},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var spawnCalls []bool
@@ -28,8 +34,8 @@ func TestRefreshQuotaPrefersUsageOverSpawn(t *testing.T) {
 				HostHome: t.TempDir(),
 				QuotaProbe: func(_ context.Context, _ string, _, _ []string, spawn bool) (quota.Result, error) {
 					spawnCalls = append(spawnCalls, spawn)
-					if !spawn {
-						return quota.Result{}, ErrNoQuotaProcess
+					if tc.acpErr != nil {
+						return quota.Result{}, tc.acpErr
 					}
 					return mockQuotaResult(), nil
 				},
@@ -38,25 +44,25 @@ func TestRefreshQuotaPrefersUsageOverSpawn(t *testing.T) {
 					if tc.usageErr != nil {
 						return quota.Result{}, tc.usageErr
 					}
-					return mockQuotaResult(), nil
+					return usageRes, nil
 				},
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			id := createTestAccountWithToken(t, mgr, "u@example.com", "tok", "rtok", time.Now().Add(time.Hour))
-			if err := mgr.RefreshQuota(context.Background(), id); err != nil {
+			err = mgr.RefreshQuota(context.Background(), id)
+			if tc.wantErr == nil && err != nil {
 				t.Fatal(err)
 			}
-			if (usageCalls == 1) != tc.wantUsageHit {
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v，want %v", err, tc.wantErr)
+			}
+			if (usageCalls == 1) != tc.wantUsage {
 				t.Fatalf("usageCalls = %d", usageCalls)
 			}
-			spawned := false
-			for _, s := range spawnCalls {
-				spawned = spawned || s
-			}
-			if spawned != tc.wantSpawn {
-				t.Fatalf("spawnCalls = %v，wantSpawn = %v", spawnCalls, tc.wantSpawn)
+			if len(spawnCalls) != 1 || !spawnCalls[0] {
+				t.Fatalf("应只调一次 QuotaProbe(spawn=true)：%v", spawnCalls)
 			}
 		})
 	}
