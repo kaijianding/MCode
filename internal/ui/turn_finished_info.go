@@ -286,6 +286,16 @@ func turnFinishedSpanFor(s *chatState, m Message) (time.Time, time.Time) {
 		start, end = turnSpanForMessage(s.messages, m)
 		s.mu.Unlock()
 	}
+	return turnFinishedSpanFallback(start, end, m)
+}
+
+// turnFinishedSpanFromIndex 与 turnFinishedSpanFor 结果相同，但查一次性建好的回合时间索引，不加锁、不扫消息。
+func turnFinishedSpanFromIndex(idx turnSpanIndex, m Message) (time.Time, time.Time) {
+	start, end := idx.lookup(m)
+	return turnFinishedSpanFallback(start, end, m)
+}
+
+func turnFinishedSpanFallback(start, end time.Time, m Message) (time.Time, time.Time) {
 	at := messageFinishedAt(m)
 	if end.IsZero() {
 		end = at
@@ -294,6 +304,70 @@ func turnFinishedSpanFor(s *chatState, m Message) (time.Time, time.Time) {
 		start = at
 	}
 	return start, end
+}
+
+// turnSpanKey 与 sameTurn 同语义：有 TurnID 按 TurnID 分组；无 TurnID 的消息按 TurnIndex 分组，二者互不相交。
+type turnSpanKey struct {
+	id    string
+	index int
+}
+
+type turnSpanAgg struct {
+	authStart, authEnd time.Time // 第一个能解析的 TurnStartedAt / TurnCompletedAt
+	userStart, maxEnd  time.Time // 回退：同回合 user 消息最早时间、全部消息最晚时间
+}
+
+// turnSpanIndex 一次扫描建好每个回合的时间聚合，查询结果等同 turnSpanForMessage，用于时间线整体重建。
+type turnSpanIndex map[turnSpanKey]*turnSpanAgg
+
+func newTurnSpanIndex(msgs []Message) turnSpanIndex {
+	idx := make(turnSpanIndex)
+	for _, m := range msgs {
+		key := turnSpanKey{id: m.TurnID}
+		if m.TurnID == "" {
+			key.index = m.TurnIndex
+		}
+		a := idx[key]
+		if a == nil {
+			a = &turnSpanAgg{}
+			idx[key] = a
+		}
+		if at, err := time.Parse(time.RFC3339Nano, m.TurnStartedAt); err == nil && a.authStart.IsZero() {
+			a.authStart = at
+		}
+		if at, err := time.Parse(time.RFC3339Nano, m.TurnCompletedAt); err == nil && a.authEnd.IsZero() {
+			a.authEnd = at
+		}
+		at, ok := messageTime(m)
+		if !ok {
+			continue
+		}
+		if m.Role == "user" && (a.userStart.IsZero() || at.Before(a.userStart)) {
+			a.userStart = at
+		}
+		if a.maxEnd.IsZero() || at.After(a.maxEnd) {
+			a.maxEnd = at
+		}
+	}
+	return idx
+}
+
+func (idx turnSpanIndex) lookup(target Message) (start, end time.Time) {
+	if target.TurnID == "" && target.TurnIndex < 0 {
+		return time.Time{}, time.Time{}
+	}
+	key := turnSpanKey{id: target.TurnID}
+	if target.TurnID == "" {
+		key.index = target.TurnIndex
+	}
+	a := idx[key]
+	if a == nil {
+		return time.Time{}, time.Time{}
+	}
+	if !a.authStart.IsZero() && !a.authEnd.IsZero() && !a.authEnd.Before(a.authStart) {
+		return a.authStart, a.authEnd
+	}
+	return a.userStart, a.maxEnd
 }
 
 // formatTurnFinishedSummary 拼装完成行主体文本：模型短名、用时、工具调用、改动文件数与输出 tokens，

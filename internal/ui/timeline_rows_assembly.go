@@ -542,7 +542,7 @@ func findTurnWorkFold(segment []timelineItem, lastAssistant map[int]string, runn
 // buildTurnWorkItem 把折叠区里的条目拼成回合折叠项：工具组按当前开合状态重建节拍（折叠区内默认展开），
 // 展开折叠区后就能看到每一条命令；组头耗时取回合首尾时间，存在失败工具时置组头警示。
 // 折叠区只覆盖最终答复之前的工作过程。
-func buildTurnWorkItem(s *chatState, threadID string, segment []timelineItem, fold timelineTurnWorkFold) timelineItem {
+func buildTurnWorkItem(s *chatState, threadID string, segment []timelineItem, fold timelineTurnWorkFold, spans turnSpanIndex) timelineItem {
 	region := segment[fold.foldStart:fold.answerIdx]
 	head := segment[0]
 
@@ -600,7 +600,7 @@ func buildTurnWorkItem(s *chatState, threadID string, segment []timelineItem, fo
 	elapsed := ""
 	var finishedAt time.Time
 	if fold.answerIdx < len(segment) {
-		start, spanEnd := turnFinishedSpanFor(s, segment[fold.answerIdx].msg)
+		start, spanEnd := turnFinishedSpanFromIndex(spans, segment[fold.answerIdx].msg)
 		if d := spanEnd.Sub(start); d >= time.Second {
 			elapsed = formatShortDuration(d)
 		}
@@ -831,6 +831,10 @@ func applyTurnWorkFold(s *chatState, threadID string, items []timelineItem) []ti
 	}
 	lastAssistant := turnWorkLastAnswers(items)
 	skipIDs := s.turnWorkFoldSkipIDs(threadID)
+	// 回合时间索引整次重建只扫一遍消息，避免每个回合各扫一遍。
+	s.mu.Lock()
+	spans := newTurnSpanIndex(s.messages)
+	s.mu.Unlock()
 
 	out := make([]timelineItem, 0, len(items))
 	for i := 0; i < len(items); {
@@ -892,7 +896,7 @@ func applyTurnWorkFold(s *chatState, threadID string, items []timelineItem) []ti
 		}
 
 		if fold, ok := findTurnWorkFold(cleanSegment, lastAssistant, runningTurn, skipIDs); ok {
-			folded := buildTurnWorkItem(s, threadID, cleanSegment, fold)
+			folded := buildTurnWorkItem(s, threadID, cleanSegment, fold, spans)
 			folded.msg = todoMsg
 			tail := append([]timelineItem(nil), cleanSegment[fold.answerIdx:]...)
 			if len(tail) > 0 {
@@ -917,7 +921,7 @@ func applyTurnWorkFold(s *chatState, threadID string, items []timelineItem) []ti
 			if answerID := lastAssistant[head.turnIndex]; answerID != "" {
 				for j := 1; j < len(cleanSegment); j++ {
 					if cleanSegment[j].kind == timelineItemSingle && cleanSegment[j].msg.ID == answerID && strings.TrimSpace(cleanSegment[j].msg.Text) != "" {
-						start, spanEnd := turnFinishedSpanFor(s, cleanSegment[j].msg)
+						start, spanEnd := turnFinishedSpanFromIndex(spans, cleanSegment[j].msg)
 						if d := spanEnd.Sub(start); d >= time.Second {
 							folded.workElapsed = formatShortDuration(d)
 						}

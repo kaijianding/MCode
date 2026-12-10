@@ -1887,6 +1887,14 @@ func (s *chatState) selectThreadState(threadID string, knownEmpty bool, expected
 			s.mu.Unlock()
 			queueItems, qErr := s.client.Queue(ctx, tid)
 
+			// 长会话的整理与揭示基线计算较耗时，放在锁外，避免 UI 线程等 s.mu。
+			var msgs []Message
+			var baseline map[string]*messageReveal
+			if hErr == nil {
+				msgs = UpsertMessages(nil, history, nil)
+				baseline = revealBaseline(msgs)
+			}
+
 			s.mu.Lock()
 			clearedLoading := false
 			if s.watchSeq == seq && s.timelineLoadingThread == tid {
@@ -1917,10 +1925,10 @@ func (s *chatState) selectThreadState(threadID string, knownEmpty bool, expected
 				s.timelineLoadErrors[tid] = loadError
 			}
 			if hErr == nil {
-				s.messages = UpsertMessages(nil, history, nil)
+				s.messages = msgs
 				s.messagesRev++
 				// 打开会话时已有的正文立即完整显示，只有之后新流入的增量才逐字揭示。
-				s.markRevealBaselineLocked(s.messages)
+				s.revealProgress = baseline
 				s.reconcileToolDiffAfterHistoryLocked(tid, s.messages)
 			}
 			if aErr == nil {
@@ -1995,7 +2003,12 @@ type messageReveal struct {
 // markRevealBaselineLocked 把会话原有的消息记为“已完整显示”。打开会话时调用：
 // 这些正文早已存在，不应再以打字机效果从头重播。调用方需持有 s.mu。
 func (s *chatState) markRevealBaselineLocked(messages []Message) {
-	s.revealProgress = make(map[string]*messageReveal, len(messages))
+	s.revealProgress = revealBaseline(messages)
+}
+
+// revealBaseline 是不依赖 chatState 的纯计算，长会话可在锁外先算好再赋值。
+func revealBaseline(messages []Message) map[string]*messageReveal {
+	baseline := make(map[string]*messageReveal, len(messages))
 	for _, m := range messages {
 		if m.ID == "" {
 			continue
@@ -2004,8 +2017,9 @@ func (s *chatState) markRevealBaselineLocked(messages []Message) {
 		if m.Role == "assistant" && !isReasoningMessage(m) {
 			text = stripSwarmFence(text)
 		}
-		s.revealProgress[m.ID] = &messageReveal{shown: len(text)}
+		baseline[m.ID] = &messageReveal{shown: len(text)}
 	}
+	return baseline
 }
 
 // resetRevealBaseline 把会话的揭示基线重置为“当前正文已完整显示”。
@@ -2425,16 +2439,18 @@ func (s *chatState) reloadMessagesAfterResync(threadID string) {
 			}
 			return
 		}
+		msgs := UpsertMessages(nil, history, nil)
+		baseline := revealBaseline(msgs)
 		s.mu.Lock()
 		// 拉取期间用户可能已切到别的会话，或有更新的 resync 请求已发出，旧结果必须丢弃。
 		if s.closed || s.resyncSeq != seq || s.selectedThreadID != tid {
 			s.mu.Unlock()
 			return
 		}
-		s.messages = UpsertMessages(nil, history, nil)
+		s.messages = msgs
 		s.messagesRev++
 		// 重新同步拿到的是已存在的正文，直接完整显示，不再走打字机效果。
-		s.markRevealBaselineLocked(s.messages)
+		s.revealProgress = baseline
 		s.toolDiff = toolDiffState{generation: s.toolDiff.generation + 1}
 		s.mu.Unlock()
 		s.publishTimeline()
