@@ -350,8 +350,8 @@ func TestSidebarStewardDisabledRowOpensSettings(t *testing.T) {
 	st.mu.Lock()
 	page, highlight := st.currentPage, st.highlightItemID
 	st.mu.Unlock()
-	if page != settingsPageSteward {
-		t.Fatalf("设置页应切到 %q，实际 %q", settingsPageSteward, page)
+	if page != "swarm" {
+		t.Fatalf("设置页应切到 %q，实际 %q", "swarm", page)
 	}
 	// 高亮标记会保留一会儿，它说明定位落在「启用总管」那一行；待跳转标记可能已在渲染时被消费掉。
 	if highlight != "row-steward-enabled" {

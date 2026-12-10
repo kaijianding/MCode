@@ -37,7 +37,7 @@ func TestSettingsDetailScrollResetsOnPageSwitch(t *testing.T) {
 	if !firstAfterScroll.Offscreen {
 		t.Fatalf("通用页滚到底后第一行应移出顶部可视区：before=%+v after=%+v", firstBefore, firstAfterScroll)
 	}
-	bottomAfterScroll, ok := tt.Find("恢复…")
+	bottomAfterScroll, ok := tt.Find("恢复本页默认")
 	if !ok || bottomAfterScroll.H <= 0 || bottomAfterScroll.Y+bottomAfterScroll.H > float32(winH) {
 		t.Fatalf("通用页滚到底后底部行应在窗口内：ok=%v rect=%+v", ok, bottomAfterScroll)
 	}
@@ -45,7 +45,7 @@ func TestSettingsDetailScrollResetsOnPageSwitch(t *testing.T) {
 	// 切换到同一页不重置滚动位置。
 	st.selectSettingsPage("general")
 	tt.Frame()
-	bottomSamePage, ok := tt.Find("恢复…")
+	bottomSamePage, ok := tt.Find("恢复本页默认")
 	if !ok {
 		t.Fatalf("同页切换后未找到通用页底部行：%v", tt.Texts())
 	}
@@ -79,8 +79,8 @@ func TestSettingsDetailScrollResetsOnPageSwitch(t *testing.T) {
 	// 跨页通过旧 ID 跳到页面底部的存储清理行，目标行应落在窗口内。
 	st.selectSettingsPage("storage")
 	tt.Frame()
-	if st.currentPage != "sourceControl" {
-		t.Fatalf("切到 storage 后当前页 = %q，期望 sourceControl", st.currentPage)
+	if st.currentPage != "data" {
+		t.Fatalf("切到 storage 后当前页 = %q，期望 data", st.currentPage)
 	}
 	storageRow, ok := tt.Find("客户端不可用")
 	if !ok {
@@ -102,19 +102,19 @@ func TestSettingsNavAboutPinnedBottom(t *testing.T) {
 	}, 960, winH)
 	tt.Frame()
 
-	storageRect, ok := tt.Find("版本与存储")
+	lastNavRect, ok := tt.Find("远程控制")
 	if !ok {
-		t.Fatalf("未找到版本与存储导航项：%v", tt.Texts())
+		t.Fatalf("未找到远程控制导航项：%v", tt.Texts())
 	}
 	aboutRect, ok := tt.Find("关于")
 	if !ok {
 		t.Fatalf("未找到关于导航项：%v", tt.Texts())
 	}
 
-	if aboutRect.Y <= storageRect.Y+storageRect.H {
-		t.Fatalf("关于导航项应在所有普通导航项下方：storage=%+v about=%+v", storageRect, aboutRect)
+	if aboutRect.Y <= lastNavRect.Y+lastNavRect.H {
+		t.Fatalf("关于导航项应在所有普通导航项下方：lastNav=%+v about=%+v", lastNavRect, aboutRect)
 	}
-	if gap := aboutRect.Y - (storageRect.Y + storageRect.H); gap <= 100 {
+	if gap := aboutRect.Y - (lastNavRect.Y + lastNavRect.H); gap <= 100 {
 		t.Fatalf("高窗口下关于导航项与最后一个普通导航项之间应有明显空隙，实际 gap=%v", gap)
 	}
 	if bottomMargin := float32(winH) - (aboutRect.Y + aboutRect.H); bottomMargin < 0 || bottomMargin > Space4 {

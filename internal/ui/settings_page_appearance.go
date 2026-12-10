@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
@@ -152,24 +151,19 @@ func (motionControl) renderDisabled(st *SettingsState, s setting, disabled bool)
 
 func (motionControl) reset(cfg *config.Config) { cfg.Appearance.ReduceMotion = false }
 
-// appearanceThemeSection 是主题、布局与主题编辑入口。
+func contentWidthPercentVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	return st.cfg.Appearance.ContentWidth == config.ContentWidthFull
+}
+
+// appearanceThemeSection 是主题配色与自定义主题入口。
 var appearanceThemeSection = settingsSection{
 	ID:       "appearance.theme",
 	TitleKey: "setCoreSecAppearanceTheme",
 	Rows: []setting{
-		{
-			ID:       "row-language",
-			TitleKey: "settingsLanguageTitle",
-			Aliases:  []string{"语言", "界面语言", "Language"},
-			Control: choice(
-				val(func(c *config.Config) *string { return &c.Appearance.Language }, config.LanguageSystem),
-				[]choiceOption{
-					{Value: config.LanguageSystem, LabelKey: "commonSystem"},
-					{Value: config.LanguageZhHans, Label: i18n.Autonym("zh-Hans")},
-					{Value: config.LanguageEn, Label: i18n.Autonym("en")},
-				},
-			),
-		},
 		{
 			ID:        "row-theme",
 			TitleKey:  "setCoreRowTheme",
@@ -183,13 +177,32 @@ var appearanceThemeSection = settingsSection{
 			}
 			return st.cfg.Appearance.ThemeDisplayName(st.cfg.Appearance.Theme)
 		}, "themes")},
+	},
+}
+
+// appearanceLayoutSection 是布局密度、内容宽度、图标与动效。
+var appearanceLayoutSection = settingsSection{
+	ID:       "appearance.layout",
+	TitleKey: "setCoreSecAppearanceLayout",
+	Rows: []setting{
 		{
 			ID:        "row-conversation-density",
 			TitleKey:  "setCoreRowDensity",
-			AliasKeys: []string{"setCoreAliasSpacing", "setCoreAliasMessageSpacing", "setCoreAliasBubble", "setCoreDensityCompact", "setCoreDensityComfortable", "setCoreThemeFontSidebar", "setCoreAliasControls", "setCoreAliasLineHeight", "setCoreAliasFullWindow"},
+			AliasKeys: []string{"setCoreAliasSpacing", "setCoreAliasMessageSpacing", "setCoreAliasBubble", "setCoreDensityCompact", "setCoreDensityComfortable", "setCoreThemeFontSidebar", "setCoreAliasControls", "setCoreAliasLineHeight", "setCoreAliasFullWindow", "setCoreAliasSidebar"},
 			Lock:      "conversation-density",
 			Control: choice(
-				val(func(c *config.Config) *string { return &c.Appearance.ConversationDensity }, config.DensityComfortable),
+				bindCustom(
+					config.DensityComfortable,
+					func(c *config.Config) string { return c.Appearance.ConversationDensity },
+					func(c *config.Config, v string) {
+						c.Appearance.ConversationDensity = v
+						c.Appearance.SidebarCompact = v == config.DensityCompact
+					},
+					func(c *config.Config) {
+						c.Appearance.ConversationDensity = config.DensityComfortable
+						c.Appearance.SidebarCompact = false
+					},
+				),
 				[]choiceOption{
 					{Value: config.DensityComfortable, LabelKey: "setCoreDensityComfortable"},
 					{Value: config.DensityCompact, LabelKey: "setCoreDensityCompact"},
@@ -211,23 +224,16 @@ var appearanceThemeSection = settingsSection{
 			),
 		},
 		{
-			// 只有「按比例」档用得到百分比，其它档位这一行禁用。
+			// 只有「按比例」档展示比例宽度；切换为标准或宽时收起。
 			ID:        "row-content-width-percent",
 			TitleKey:  "setCoreRowContentWidthPercent",
 			AliasKeys: []string{"setCoreRowContentWidth", "setCoreAliasPercentage", "setCoreAliasProportion", "setCoreAliasWindowWidth", "setCoreAliasMaxWidth"},
 			Lock:      "content-width",
-			Enabled:   func(st *SettingsState) bool { return st.cfg.Appearance.ContentWidth == config.ContentWidthFull },
+			Visible:   contentWidthPercentVisible,
 			Control: number(
 				val(func(c *config.Config) *int { return &c.Appearance.ContentWidthPercent }, config.DefaultContentWidthPercent),
 				"%", config.MinContentWidthPercent, config.MaxContentWidthPercent,
 			),
-		},
-		{
-			ID:        "row-sidebar-compact",
-			TitleKey:  "setCoreRowSidebarCompact",
-			AliasKeys: []string{"setCoreAliasSidebar", "setCoreDensityCompact", "setCoreAliasLineHeight", "setCoreAliasPadding", "setCoreAliasTruncate", "setCoreAliasSingleLine", "setCoreAliasChatTitle"},
-			Lock:      "sidebar-compact",
-			Control:   toggle(val(func(c *config.Config) *bool { return &c.Appearance.SidebarCompact }, false)),
 		},
 		{
 			ID:        "row-sidebar-project-icons",
@@ -258,13 +264,13 @@ var appearanceFontsSection = settingsSection{
 	},
 }
 
-// pageAppearance 是「外观」页：主题、排版与代码字体。
+// pageAppearance 是「外观」页：主题、布局与动效、代码字体。
 var pageAppearance = settingsPage{
 	ID:       "appearance",
 	TitleKey: "setCoreNavAppearance",
 	Icon:     IconPalette(),
 	Keywords: []string{"主题", "深色", "浅色", "文字大小", "字号", "字体", "缩放", "间距", "宽度", "侧边栏"},
-	Sections: []settingsSection{appearanceThemeSection, appearanceFontsSection},
+	Sections: []settingsSection{appearanceThemeSection, appearanceLayoutSection, appearanceFontsSection},
 }
 
 func init() {

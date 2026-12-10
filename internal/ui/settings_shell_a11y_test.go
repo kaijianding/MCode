@@ -20,14 +20,14 @@ func TestSettingsNavHitA11yLabelIsTitle(t *testing.T) {
 	if err := tt.Click("搜索设置"); err != nil {
 		t.Fatalf("点击搜索设置失败: %v", err)
 	}
-	tt.Type("排队")
+	tt.Type("回合")
 	tt.Frame()
 
-	info, ok := tt.AccessNamed("运行中排队消息")
+	info, ok := tt.AccessNamed("运行中发消息")
 	if !ok {
 		t.Fatalf("未找到命中行的无障碍信息: %v", tt.Texts())
 	}
-	if info.Name != "运行中排队消息" || strings.HasPrefix(info.Name, "settings-nav-hit-") {
+	if info.Name != "运行中发消息" || strings.HasPrefix(info.Name, "settings-nav-hit-") {
 		t.Fatalf("命中行无障碍标签 = %q，期望为设置标题且不以 settings-nav-hit- 开头", info.Name)
 	}
 	for _, a := range tt.AccessAll() {

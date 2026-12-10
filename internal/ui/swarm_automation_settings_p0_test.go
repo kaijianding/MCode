@@ -300,7 +300,7 @@ func TestNumberControlValidation(t *testing.T) {
 	// 3. 越界失焦提交：回退旧值并显示范围错误提示
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("900")
-	if err := tt.Click("紧凑侧边栏"); err != nil {
+	if err := tt.Click("项目图标"); err != nil {
 		t.Fatalf("click elsewhere failed: %v", err)
 	}
 	waitFor(t, tt, func() bool { return hasText(tt, "请输入 60–100 之间的整数") })

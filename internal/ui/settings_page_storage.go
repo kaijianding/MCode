@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"mcode/internal/config"
 	"mcode/internal/locale"
 )
 
@@ -90,6 +91,72 @@ var pageStorage = settingsPage{
 		"trash", "废纸篓", "日志", "补丁", "会话残留",
 	},
 	Sections: []settingsSection{storageCleanupSection},
+}
+
+var pageData = settingsPage{
+	ID:       "data",
+	Title:    "数据与存储",
+	TitleKey: "setCoreNavData",
+	Icon:     IconArchive(),
+	Keywords: []string{
+		"data", "storage", "cleanup", "trash", "backup", "restore", "dir", "directory", "logs", "retention",
+		"数据", "存储", "清理", "空间", "废纸篓", "备份", "恢复", "目录", "路径", "日志", "补丁", "会话残留",
+	},
+	Sections: []settingsSection{
+		storageCleanupSection,
+		{
+			ID:       "data.backup",
+			Title:    "备份与恢复",
+			TitleKey: "setPageGenSecBackup",
+			Rows: []setting{
+				{ID: "row-general-backup", Title: "备份", TitleKey: "setPageGenBackup", Control: custom(renderBackupControl)},
+				{ID: "row-general-restore", Title: "恢复", TitleKey: "setPageGenRestore", Control: custom(renderRestoreControl)},
+			},
+		},
+		{
+			ID:       "data.dir",
+			Title:    "数据目录",
+			TitleKey: "setPageDataSecDir",
+			Rows: []setting{
+				{
+					ID:       "row-about-datadir",
+					TitleKey: "setExtAboutDataDir",
+					Aliases:  []string{"目录", "路径", "存储", "directory", "path", "storage", "data"},
+					Control:  custom(renderAboutDataDirValue),
+				},
+			},
+		},
+		{
+			ID:        "advanced.data",
+			Title:     "高级 · 自动清理策略",
+			TitleKey:  "setPageDataSecAutoCleanup",
+			Collapsed: true,
+			Rows: []setting{
+				{
+					ID:       "row-bee-message-retention",
+					TitleKey: "setPageConvBeeRetention",
+					Aliases:  []string{"压缩 30 天前的子代理消息", "保留", "压缩", "子代理", "bee", "30 天", "工具输出", "思考", "不可恢复", "主会话"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Retention.BeeMessages }, true)),
+				},
+				{
+					ID:       "row-archived-bee-cleanup",
+					TitleKey: "setPageConvArchivedBeeCleanup",
+					Aliases:  []string{"子代理", "bee", "归档", "删除", "30 天", "空间"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Retention.ArchivedBees }, true)),
+				},
+				{
+					ID:       "row-log-retention",
+					TitleKey: "setPageConvLogRetention",
+					Aliases:  []string{"日志", "汇报", "自动化", "决策", "保留", "删除", "空间", "90 天"},
+					Control:  logRetentionControl{},
+				},
+			},
+		},
+	},
+}
+
+func init() {
+	settingsTreePageDefs = append(settingsTreePageDefs, pageData)
 }
 
 func storageStateLocked(st *SettingsState) *storagePageState {

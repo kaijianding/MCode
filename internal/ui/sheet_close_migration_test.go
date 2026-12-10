@@ -41,7 +41,7 @@ func TestSettingsNavigationSectionHeadings(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.open = true
 	tester := ui.NewTester(func() { renderSettingsNav(st) }, 400, 1600)
-	for _, heading := range []string{"基础", "模型与代理", "能力与工作区"} {
+	for _, heading := range []string{"基础", "AI 与代理", "开发与连接"} {
 		if !hasText(tester, heading) {
 			t.Errorf("设置导航缺少分组标题 %q", heading)
 		}

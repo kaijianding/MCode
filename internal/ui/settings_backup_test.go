@@ -60,8 +60,8 @@ func preserveBackupUI(t *testing.T) {
 }
 
 func TestBackupSectionAndPasswords(t *testing.T) {
-	for _, section := range pageGeneral.Sections {
-		if section.ID != "general.backup" {
+	for _, section := range pageData.Sections {
+		if section.ID != "data.backup" {
 			continue
 		}
 		if section.Title != "备份与恢复" || len(section.Rows) != 2 || section.Rows[0].ID != "row-general-backup" || section.Rows[0].Title != "备份" || section.Rows[1].ID != "row-general-restore" || section.Rows[1].Title != "恢复" {

@@ -151,13 +151,13 @@ func TestSettings_NavRealPages(t *testing.T) {
 		title       string
 		expectedTxt string
 	}{
-		{title: "编排", expectedTxt: "主代理只规划"},
-		{title: "工作台", expectedTxt: "验收后自动合并工作树"},
-		{title: "会话", expectedTxt: "已归档会话"},
-		{title: "扩展", expectedTxt: "技能"},
+		{title: "编排与总管", expectedTxt: "主代理只规划"},
+		{title: "Git 与看板", expectedTxt: "自动生成提交信息"},
+		{title: "会话与指令", expectedTxt: "已归档会话"},
+		{title: "扩展与记忆", expectedTxt: "技能"},
 	}
 	for _, p := range pagesToCheck {
-		if p.title == "编排" {
+		if p.title == "编排与总管" {
 			settings.selectSettingsPage("swarm")
 			tt.Frame()
 		} else if err := tt.Click(p.title); err != nil {
@@ -298,8 +298,8 @@ func TestSettings_TextEditDebouncedSave(t *testing.T) {
 
 // TestSettingsPages_NewStructure 验证导航顺序。
 func TestSettingsPages_NewStructure(t *testing.T) {
-	expected := []string{"general", "appearance", "remote", "models", "magpie", "conversation", "swarm", "steward", "project", "extensions", "workbench", "sourceControl", "about"}
-	groups := []string{"基础", "基础", "基础", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "模型与代理", "能力与工作区", "能力与工作区", "能力与工作区", "能力与工作区", ""}
+	expected := []string{"general", "appearance", "data", "models", "magpie", "conversation", "swarm", "extensions", "project", "sourceControl", "remote", "about"}
+	groups := []string{"基础", "基础", "基础", "AI 与代理", "AI 与代理", "AI 与代理", "AI 与代理", "AI 与代理", "开发与连接", "开发与连接", "开发与连接", ""}
 	pages := settingsPages()
 	if len(pages) != len(expected) {
 		t.Fatalf("导航应为 %d 页，实际 %d 页", len(expected), len(pages))
@@ -335,11 +335,10 @@ func TestSettingsPages_Keywords(t *testing.T) {
 		{"appearance", nil, []string{"theme", "dark", "light", "font", "sidebar"}},
 		{"models", []string{"预算", "温度"}, []string{"model", "provider", "api key"}},
 		{"extensions", []string{"notion", "linear", "figma", "supabase", "stripe", "resend", "email", "sentry", "netlify", "deploy", "hosting"}, []string{"skills", "mcp", "playwright", "nowledge", "memory", "记忆"}},
-		{"workbench", []string{"quick", "reply", "replies", "canned", "snippet", "template", "快捷回复", "常用语", "短语", "sign in", "token", "connect", "account", "font", "size", "git", "commit", "版本控制", "storage", "worktree"}, []string{"kanban", "editor", "browser", "文件树"}},
-		{"sourceControl", nil, []string{"git", "commit", "clone", "版本控制", "storage", "worktree", "清理"}},
-		{"conversation", nil, []string{"quick", "reply", "快捷回复"}},
-		{"swarm", []string{"steward", "总管", "默默"}, []string{"swarm", "orchestrator", "编排"}},
-		{"steward", nil, []string{"steward", "总管", "默默"}},
+		{"data", nil, []string{"storage", "清理", "备份"}},
+		{"sourceControl", nil, []string{"git", "commit", "clone", "版本控制", "worktree", "kanban", "看板"}},
+		{"conversation", nil, []string{"quick", "reply", "快捷回复", "agents.md"}},
+		{"swarm", nil, []string{"swarm", "orchestrator", "编排", "steward", "总管", "默默"}},
 	}
 	pages := settingsPages()
 	for _, tc := range cases {
@@ -376,10 +375,10 @@ func TestSettingsNav_SearchPageKeywords(t *testing.T) {
 	for _, tc := range []struct {
 		query, want, unwanted string
 	}{
-		{"快捷回复", "会话", "工作台"},
-		{"reply", "会话", "工作台"},
-		{"commit", "版本与存储", "工作台"},
-		{"nmem", "扩展", "工作台"},
+		{"快捷回复", "会话与指令", "工作台"},
+		{"reply", "会话与指令", "工作台"},
+		{"commit", "Git 与看板", "工作台"},
+		{"nmem", "扩展与记忆", "工作台"},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			st := NewSettingsState(settingsTestDir(t), nil, nil)
@@ -401,10 +400,10 @@ func TestSettingsLegacyPageAndRowLinks(t *testing.T) {
 	for _, tc := range []struct{ old, page string }{
 		{"advanced", "general"},
 		{"appearance", "appearance"},
-		{"steward", "steward"},
+		{"steward", "swarm"},
 		{"nowledge", "extensions"},
 		{"sourceControl", "sourceControl"},
-		{"storage", "sourceControl"},
+		{"storage", "data"},
 	} {
 		st.OpenPage(tc.old)
 		if st.currentPage != tc.page {
@@ -413,21 +412,20 @@ func TestSettingsLegacyPageAndRowLinks(t *testing.T) {
 	}
 	rows := []struct{ id, page, sheet string }{
 		{"row-ask-compact-before-resume", "conversation", ""},
-		{"row-bee-message-retention", "conversation", ""},
+		{"row-bee-message-retention", "data", ""},
 		{"row-swarm-max-bees", "swarm", ""},
 		{"row-swarm-max-rounds", "swarm", ""},
 		{"row-swarm-bee-timeout", "swarm", ""},
 		{"row-swarm-request-timeout", "swarm", ""},
 		{"row-swarm-review-max-lines", "swarm", ""},
-		{"row-steward-home-dir", "steward", ""},
-		{"row-steward-model", "steward", ""},
-		{"row-steward-task-model", "steward", ""},
-		{"row-steward-enabled", "steward", ""},
-		{"row-context-inject-budget", "workbench", ""},
-		{"row-terminal-scrollback-lines", "workbench", ""},
-		{"row-browser-quick-ports", "workbench", ""},
-		{"row-kanban-stuck-interrupt-timeout", "workbench", ""},
-		{"row-nowledge-inject-memory-tools-note", "extensions", ""},
+		{"row-steward-home-dir", "swarm", ""},
+		{"row-steward-model", "swarm", ""},
+		{"row-steward-task-model", "swarm", ""},
+		{"row-steward-enabled", "swarm", ""},
+		{"row-context-inject-budget", "conversation", ""},
+		{"row-terminal-scrollback-lines", "general", ""},
+		{"row-browser-quick-ports", "general", ""},
+		{"row-kanban-stuck-interrupt-timeout", "sourceControl", ""},
 		{"row-nowledge-working-memory-budget", "extensions", ""},
 		{"row-nowledge-sync-helper-threads", "extensions", ""},
 		{"row-nowledge-sync-automation-threads", "extensions", ""},
@@ -730,7 +728,7 @@ func TestSettings_AppearanceSectionsUseCards(t *testing.T) {
 	}, 1200, 1600)
 	tt.Frame()
 
-	for _, title := range []string{"主题与排版", "字体"} {
+	for _, title := range []string{"主题", "布局与动效", "字体"} {
 		if _, ok := tt.Find(title); !ok {
 			t.Fatalf("外观页缺少分节标题 %q：%v", title, tt.Texts())
 		}
@@ -801,6 +799,7 @@ func TestSettingsErrorBannerStaysOutsideScroll(t *testing.T) {
 func TestSettingsCompactSuggestRows(t *testing.T) {
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, newChatState(NewFakeClient()))
+	setSettingsSectionExpandedFor(st, "advanced.conversation", true)
 	tt := ui.NewTester(func() { renderPageConversation(st) }, 1200, 3000)
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "建议压缩比例") && hasText(tt, "建议压缩上限")

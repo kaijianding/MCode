@@ -56,12 +56,12 @@ func TestSettingsVisual_SwarmNoDoubleInset(t *testing.T) {
 	}
 	count := 0
 	for _, text := range tt.Texts() {
-		if text == "编排" {
+		if text == "编排与总管" {
 			count++
 		}
 	}
 	if count != 1 {
-		t.Errorf("详情区编排标题出现 %d 次，期望 1", count)
+		t.Errorf("详情区编排与总管标题出现 %d 次，期望 1", count)
 	}
 }
 
@@ -72,16 +72,16 @@ func TestSettingsVisual_RowHeightsUniform(t *testing.T) {
 	openSettingsAdvancedPage(t, tt, st, "appearance")
 
 	rects := make(map[string]ui.Rect)
-	for _, title := range []string{"主题", "界面密度", "内容宽度", "紧凑侧边栏", "代码字体"} {
+	for _, title := range []string{"主题", "界面密度", "内容宽度", "项目图标", "代码字体"} {
 		rect, ok := tt.Find(title)
 		if !ok {
 			t.Fatalf("外观页缺少 %q: %v", title, tt.Texts())
 		}
 		rects[title] = rect
 	}
-	for _, title := range []string{"紧凑侧边栏", "代码字体"} {
-		if rects[title].X != rects["主题"].X {
-			t.Errorf("%s 左缘 X = %v，主题左缘 X = %v", title, rects[title].X, rects["主题"].X)
+	for _, title := range []string{"项目图标", "代码字体"} {
+		if rects[title].X != rects["界面密度"].X {
+			t.Errorf("%s 左缘 X = %v，界面密度左缘 X = %v", title, rects[title].X, rects["界面密度"].X)
 		}
 	}
 	if gap := rects["内容宽度"].Y - rects["界面密度"].Y; gap < settingsRowMinHeight {

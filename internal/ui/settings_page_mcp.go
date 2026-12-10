@@ -256,9 +256,6 @@ var mcpSections = []settingsSection{
 	{ID: "mcp.custom", Title: "MCP 服务", TitleKey: "setExtTabMCP", Rows: []setting{
 		{ID: "block-mcp-custom", Aliases: []string{"mcp", "服务器", "Claude", "Codex", "Agy", "Pi", "添加", "编辑", "删除"}, Control: customFullWidth(renderMCPCustomBody)},
 	}},
-	{ID: "mcp.policy", Title: "工具策略", TitleKey: "setExtMcpSecPolicy", Rows: []setting{
-		{ID: "row-mcp-fold-tools", TitleKey: "setExtMcpFoldTools", Aliases: []string{"mcp", "工具", "折叠", "40", "call_tool"}, Control: toggleFunc(mcpFoldEnabled, setMCPFoldEnabled)},
-	}},
 }
 
 func init() {
@@ -633,7 +630,7 @@ func renderMCPCustomBody(st *SettingsState) {
 	})
 }
 
-// renderExtensionsMCPTab 渲染扩展页「MCP 服务」页签：工具栏、全局与项目分组卡片及工具策略。
+// renderExtensionsMCPTab 渲染扩展页「MCP 服务」页签：工具栏与全局/项目分组卡片。
 func renderExtensionsMCPTab(st *SettingsState) {
 	st.bindUI(ui.Current())
 	ui.Column().Key("mcp-extensions-tab").Style(style.Width(style.Fill), style.Gap(settingsSectionGap)).Children(func() {
@@ -641,7 +638,6 @@ func renderExtensionsMCPTab(st *SettingsState) {
 		ui.Dynamic(func() {
 			renderExtensionsMCPContent(st, mcpPageSnapshot(st))
 		})
-		renderSettingsTreeSection(st, mcpSections[1], false)
 	})
 }
 

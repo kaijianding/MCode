@@ -575,12 +575,59 @@ var pageModels = settingsPage{
 			{ID: "row-models-pinned", Aliases: []string{"收藏", "模型", "model", "pinned"}, Control: customFullWidth(renderPinnedModels)},
 			{ID: "row-models-add", Aliases: []string{"添加收藏", "添加模型", "add model"}, Control: custom(renderAddModelPin)},
 		}},
+		{ID: "sec-models-utility", Title: "辅助生成模型", TitleKey: "setExtModelsSecUtility", Rows: []setting{
+			{
+				ID:       "row-sc-commit-model",
+				TitleKey: "setExtScCommitModel",
+				Aliases:  []string{"模型", "model", "utility", "会话标题", "提交"},
+				Control:  custom(renderCommitMessageModelControl),
+			},
+		}},
 		{ID: "sec-providers", Title: "供应商", TitleKey: "setExtModelsSecProviders", Rows: []setting{
 			{ID: "row-providers-list", Aliases: []string{"供应商", "provider", "模型"}, Control: customFullWidth(func(st *SettingsState) {
 				renderProvidersCard(st, modelsPageLibrary(st))
 			})},
 		}},
 	},
+}
+
+func renderCommitMessageModelControl(st *SettingsState) {
+	pickerKey := ui.NewMemo(func() string {
+		st.domainSignal(settingsDomainPage).Get()
+		st.domainSignal(settingsDomainCfg).Get()
+		st.domainSignal(settingsDomainProviders).Get()
+		catalog := settingsModelPickerCatalog(st)
+		sel := modelSelectionFromConfig(st.cfg.SourceControl.CommitMessageModel)
+		sel = resolveModelPickerSelection(catalog.Providers, sel, func() { st.publish(settingsDomainPage) })
+		return fmt.Sprintf("%s|%s|%s|%t|%d", sel.Provider, sel.Model, sel.Effort, sel.Fast, len(catalog.Providers))
+	})
+	ui.DynamicOn(pickerKey.Get, func(_ string) {
+		catalog := settingsModelPickerCatalog(st)
+		providers := catalog.Providers
+		sel := modelSelectionFromConfig(st.cfg.SourceControl.CommitMessageModel)
+		sel = resolveModelPickerSelection(providers, sel, func() { st.publish(settingsDomainPage) })
+		renderModelPicker(catalog.apply(ModelPickerProps{
+			Mode:         ModelPickerSimple,
+			KeyPrefix:    "sc-commit-",
+			ScopeKey:     "sc-commit",
+			Selection:    sel,
+			CapsuleLabel: modelShortDisplayName(providers, sel.Provider, sel.Model),
+			Tooltip:      modelCapsuleFullNameTip(locale.T("setExtScCommitModel"), providers, sel),
+			OnPickModel: func(_ ModelPickerSide, prov ProviderInfo, m ModelInfo) {
+				saveCommitMessageModel(st, ModelSelection{Provider: prov.ID, Model: m.ID, Effort: sel.Effort, Fast: sel.Fast})
+			},
+			OnEffort: func(_ ModelPickerSide, effort string) {
+				saveCommitMessageModel(st, ModelSelection{Provider: sel.Provider, Model: sel.Model, Effort: effort, Fast: sel.Fast})
+			},
+			OnToggleFast: func(ModelPickerSide) {
+				saveCommitMessageModel(st, ModelSelection{Provider: sel.Provider, Model: sel.Model, Effort: sel.Effort, Fast: !sel.Fast})
+			},
+			OnReset: func(ModelPickerSide) {
+				saveCommitMessageModel(st, ModelSelection{Provider: sel.Provider, Model: sel.Model})
+			},
+			Invalidate: func() { st.publish(settingsDomainPage) },
+		}))
+	})
 }
 
 func init() { settingsTreePageDefs = append(settingsTreePageDefs, pageModels) }

@@ -765,15 +765,87 @@ var (
 	settingsSectionExpanded   = make(map[string]bool)
 )
 
-// isSettingsSectionExpanded 返回分节当前是否处于展开状态；非折叠分节恒为 true。
-func isSettingsSectionExpanded(section settingsSection) bool {
+// settingsSectionPageID 返回分节在页面树里所属的页面 ID；未找到返回空串。
+func settingsSectionPageID(sectionID string) string {
+	for _, p := range settingsTreePages() {
+		for _, sec := range p.Sections {
+			if sec.ID == sectionID {
+				return p.ID
+			}
+		}
+	}
+	return ""
+}
+
+// settingsCollapsedSectionForRow 返回目标行所在的默认折叠分节 ID；若不在折叠分节内则返回空串。
+func settingsCollapsedSectionForRow(pageID, rowID string) string {
+	if pageID == "" || rowID == "" {
+		return ""
+	}
+	p, ok := settingsTreePageOf(pageID)
+	if !ok {
+		return ""
+	}
+	for _, sec := range p.Sections {
+		if sec.Collapsed && settingsSectionContainsRow(sec.Rows, rowID) {
+			return sec.ID
+		}
+	}
+	return ""
+}
+
+// isSettingsSectionExpandedFor 返回指定 SettingsState 下折叠分节是否处于展开状态。
+// 优先读 st.advancedOpen（按 section.ID 与 pageID），隔离不同实例之间的展开状态。
+func isSettingsSectionExpandedFor(st *SettingsState, section settingsSection) bool {
 	if !section.Collapsed {
 		return true
+	}
+	if st != nil {
+		pageID := settingsSectionPageID(section.ID)
+		st.mu.Lock()
+		v, hasSec := st.advancedOpen[section.ID]
+		pv, hasPage := false, false
+		if pageID != "" {
+			pv, hasPage = st.advancedOpen[pageID]
+		}
+		st.mu.Unlock()
+		if hasSec {
+			return v
+		}
+		if hasPage {
+			return pv
+		}
 	}
 	settingsSectionExpandedMu.Lock()
 	expanded := settingsSectionExpanded[section.ID]
 	settingsSectionExpandedMu.Unlock()
 	return expanded
+}
+
+// setSettingsSectionExpandedFor 更新指定 SettingsState 下折叠分节的展开状态。
+func setSettingsSectionExpandedFor(st *SettingsState, sectionID string, expanded bool) {
+	if sectionID == "" {
+		return
+	}
+	if st != nil {
+		pageID := settingsSectionPageID(sectionID)
+		st.mu.Lock()
+		if st.advancedOpen == nil {
+			st.advancedOpen = map[string]bool{}
+		}
+		st.advancedOpen[sectionID] = expanded
+		if !expanded && pageID != "" {
+			delete(st.advancedOpen, pageID)
+		}
+		st.mu.Unlock()
+		return
+	}
+	setSettingsSectionExpanded(sectionID, expanded)
+}
+
+// isSettingsSectionExpanded 返回分节当前是否处于展开状态；非折叠分节恒为 true。
+func isSettingsSectionExpanded(section settingsSection) bool {
+	return isSettingsSectionExpandedFor(nil, section)
 }
 
 // setSettingsSectionExpanded 更新折叠分节的展开状态（按分节 ID 存储）。
@@ -826,23 +898,27 @@ func settingsSectionTargetIDs(st *SettingsState) (jumpID, highlightID string) {
 // renderCollapsedSettingsSection 渲染默认折叠的分节卡片：头部整行可点击展开/收起，
 // 若搜索定位或高亮指向分节内某一行则自动强制展开。
 func renderCollapsedSettingsSection(st *SettingsState, section settingsSection, title string, rows []setting) {
-	initialExpanded := isSettingsSectionExpanded(section)
+	initialExpanded := isSettingsSectionExpandedFor(st, section)
 	if !initialExpanded {
 		jumpID, highlightID := settingsSectionTargetIDs(st)
 		if settingsSectionContainsRow(rows, jumpID) || settingsSectionContainsRow(rows, highlightID) {
-			setSettingsSectionExpanded(section.ID, true)
+			setSettingsSectionExpandedFor(st, section.ID, true)
 			initialExpanded = true
 		}
 	}
 	expanded := ui.NewSignal(initialExpanded)
 	ui.Watch(func() bool {
 		st.domainSignal(settingsDomainShell).Get()
+		st.domainSignal(settingsDomainPage).Get()
+		if isSettingsSectionExpandedFor(st, section) {
+			return true
+		}
 		jumpID, highlightID := settingsSectionTargetIDs(st)
 		return settingsSectionContainsRow(rows, jumpID) || settingsSectionContainsRow(rows, highlightID)
-	}, func(targeted, _ bool) {
-		if targeted {
+	}, func(targeted, prev bool) {
+		if targeted && !prev {
 			expanded.Set(true)
-			setSettingsSectionExpanded(section.ID, true)
+			setSettingsSectionExpandedFor(st, section.ID, true)
 		}
 	})
 
@@ -865,7 +941,7 @@ func renderCollapsedSettingsSection(st *SettingsState, section settingsSection, 
 			header.OnClick(func() {
 				next := !expanded.Peek()
 				expanded.Set(next)
-				setSettingsSectionExpanded(section.ID, next)
+				setSettingsSectionExpandedFor(st, section.ID, next)
 				if !next && st != nil {
 					st.mu.Lock()
 					if settingsSectionContainsRow(rows, st.jumpToItemID) {
@@ -1517,7 +1593,7 @@ func resetSettingsTreePage(st *SettingsState, p settingsPage) {
 	}
 	st.resyncTextDraftsLocked()
 	var loadErr error
-	if p.ID == "workbench" && !settingRowLocked(st, setting{ID: "row-global-instructions"}) {
+	if p.ID == "conversation" && !settingRowLocked(st, setting{ID: "row-global-instructions"}) {
 		loadErr = st.loadGlobalInstructions()
 	}
 	st.cfgMu.Unlock()

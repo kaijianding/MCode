@@ -62,18 +62,20 @@ func stewardQuietOn(st *SettingsState) bool {
 	return st.cfg.Orchestration.Steward.QuietStart != "" && st.cfg.Orchestration.Steward.QuietEnd != ""
 }
 
-func stewardEnabled(st *SettingsState) bool { return st == nil || st.cfg.Orchestration.Steward.Enabled }
+func stewardEnabled(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	return st.cfg.Orchestration.Steward.Enabled
+}
 
 var pageSteward = settingsPage{
 	ID: "steward", Title: "总管", TitleKey: "setCoreNavSteward", Icon: IconBot(),
 	Sections: []settingsSection{stewardMainSection(), stewardModelSection, stewardQuietSection, stewardAdvancedSection},
 }
 
-func init() {
-	settingsTreePageDefs = append(settingsTreePageDefs, pageSteward)
-}
-
-// stewardMainSection 是第一个分节：总开关、昵称、头像与 CLI 降级。
+// stewardMainSection 是总管第一个分节：总开关、昵称、头像。
 func stewardMainSection() settingsSection {
 	sec := settingsSection{ID: "sec-steward-main", Title: "总管", TitleKey: "setPageStewardSecMain", Rows: []setting{
 		{ID: "row-steward-enabled", TitleKey: "setPageStewardEnabled", Aliases: []string{"总管", "默默", "后台", "看板"}, Control: toggleFunc(
@@ -90,7 +92,7 @@ func stewardMainSection() settingsSection {
 				invalidateStewardEnabledState(st.chat)
 			})},
 		// 昵称：允许留空，留空时界面各处都显示默认名「总管」。
-		{ID: "row-steward-name", TitleKey: "setPageStewardName", Aliases: []string{"总管", "默默", "名字"}, Control: textFunc(
+		{ID: "row-steward-name", TitleKey: "setPageStewardName", Aliases: []string{"总管", "默默", "名字"}, Visible: stewardEnabled, Control: textFunc(
 			func(st *SettingsState) (string, bool) { return st.cfg.Orchestration.Steward.Name, false },
 			func(st *SettingsState, text string) {
 				st.mu.Lock()
@@ -101,7 +103,7 @@ func stewardMainSection() settingsSection {
 				st.noteTextEdit()
 			}, config.DefaultStewardName)},
 		// 头像：填一个 emoji 或一个字，留空时界面用名字的第一个字（没有昵称就是「总」）。
-		{ID: "row-steward-avatar", TitleKey: "setPageStewardAvatar", Aliases: []string{"总管", "emoji"}, Control: textFunc(
+		{ID: "row-steward-avatar", TitleKey: "setPageStewardAvatar", Aliases: []string{"总管", "emoji"}, Visible: stewardEnabled, Control: textFunc(
 			func(st *SettingsState) (string, bool) { return st.cfg.Orchestration.Steward.Avatar, false },
 			func(st *SettingsState, text string) {
 				// 与配置归一一致：只保留前 2 个 rune（组合 emoji 占两个 rune）。
@@ -116,8 +118,6 @@ func stewardMainSection() settingsSection {
 				st.mu.Unlock()
 				st.noteTextEdit()
 			}, "🙂").withWidth(settingsFieldNarrowWidth)},
-		{ID: "row-steward-cli-fallback", TitleKey: "setPageStewardCLIFallback", Control: toggle(
-			val(func(cfg *config.Config) *bool { return &cfg.Orchestration.Steward.CLIFallback }, false))},
 	}}
 
 	return sec

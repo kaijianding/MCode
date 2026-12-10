@@ -167,22 +167,19 @@ func TestSwarmSettings_AutoForwardQuestionDelay(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.cfg.Orchestration.AutoForwardQuestionSeconds = 0
-	// 转交行位于消息流向分组的末尾。
-	var messages settingsSection
-	for _, section := range pageSwarm.Sections {
-		if section.ID == "swarm.messages" {
-			messages = section
-			break
-		}
-	}
+	// 转交行位于高级分组。
+	setSettingsSectionExpandedFor(st, advancedOrchestration.ID, true)
 	tt := ui.NewTester(func() {
-		renderSettingsTreeSection(st, messages, false)
+		renderSettingsTreeSection(st, advancedOrchestration, false)
 	}, 1000, 4000)
 	tt.Frame()
 	for _, text := range []string{"无人回答时转给主代理", "关闭"} {
 		if !hasText(tt, text) {
 			t.Fatalf("自动转交行缺少文案 %q: %v", text, tt.Texts())
 		}
+	}
+	if err := tt.Click("无人回答时转给主代理"); err != nil {
+		t.Fatalf("open auto forward select failed: %v", err)
 	}
 	if err := tt.Click("3 分钟"); err != nil {
 		t.Fatalf("click auto forward option failed: %v", err)
@@ -205,6 +202,7 @@ func TestSwarmSettings_AutoForwardQuestionDelay(t *testing.T) {
 func TestSwarmSettings_MaxRoundsRow(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	setSettingsSectionExpandedFor(st, advancedOrchestration.ID, true)
 
 	tt := ui.NewTester(func() { renderSettingsTreeSection(st, advancedOrchestration, false) }, 1000, 4000)
 	if !hasText(tt, "最多派发轮次") {
@@ -517,6 +515,7 @@ func TestSwarmReviewMaxChangedLinesSave(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.cfg.Orchestration.ReviewMode = config.ReviewModeAI
+	setSettingsSectionExpandedFor(st, advancedOrchestration.ID, true)
 	tt := ui.NewTester(func() { renderSettingsTreeSection(st, advancedOrchestration, false) }, 1000, 4000)
 	if err := tt.Click("编辑自动通过行数上限"); err != nil {
 		t.Fatal(err)
@@ -536,26 +535,28 @@ func TestSwarmReviewMaxChangedLinesSave(t *testing.T) {
 }
 
 func TestSwarmSections_Reorganized(t *testing.T) {
-	sections := pageSwarm.Sections
-	var messages, models, done, advanced int = -1, -1, -1, -1
+	sections := pageSwarm.Sections[:swarmOrchestrationSectionCount]
+	var main, pairs, tiers, done, advanced int = -1, -1, -1, -1, -1
 	for i, sec := range sections {
 		switch sec.ID {
-		case "swarm.messages":
-			messages = i
-		case "swarm.models":
-			models = i
+		case "swarm.main":
+			main = i
+		case "swarm.pairs":
+			pairs = i
+		case "swarm.tiers":
+			tiers = i
 		case "swarm.done":
 			done = i
 		case "advanced.orchestration":
 			advanced = i
-		case "swarm.forward", "swarm.plan":
+		case "swarm.forward", "swarm.plan", "swarm.messages", "swarm.models":
 			t.Fatalf("旧分节仍存在: %s", sec.ID)
 		}
 	}
-	if messages < 0 || models != messages+1 || done != models+1 || advanced != len(sections)-1 {
-		t.Fatalf("分节顺序错误: messages=%d models=%d done=%d advanced=%d", messages, models, done, advanced)
+	if main < 0 || pairs != main+1 || tiers != pairs+1 || done != tiers+1 || advanced != len(sections)-1 {
+		t.Fatalf("分节顺序错误: main=%d pairs=%d tiers=%d done=%d advanced=%d", main, pairs, tiers, done, advanced)
 	}
-	if sections[models].Title != "子代理默认模型" || sections[advanced].Title != "高级" {
+	if sections[main].Title != "核心" || sections[advanced].Title != "高级" {
 		t.Fatal("分节标题错误")
 	}
 	ids := func(sec settingsSection) []string {
@@ -565,10 +566,17 @@ func TestSwarmSections_Reorganized(t *testing.T) {
 		}
 		return result
 	}
-	if got, want := ids(sections[messages]), []string{"row-swarm-auto-delegate", "row-swarm-lead-plans-only", "row-swarm-send-to-bees", "row-swarm-auto-forward-question"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("消息行错误: %v", got)
+	if got, want := ids(sections[main]), []string{"row-swarm-enabled", "row-swarm-policy-style", "row-swarm-collab-mode"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("核心行错误: %v", got)
 	}
-	if got, want := ids(sections[advanced]), []string{"row-swarm-max-bees", "row-swarm-max-rounds", "row-swarm-bee-timeout", "row-swarm-request-timeout", "row-swarm-review-max-lines"}; !reflect.DeepEqual(got, want) {
+	if got, want := ids(sections[pairs]), []string{"block-swarm-pairs", "row-swarm-default-model"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("配对行错误: %v", got)
+	}
+	if got, want := ids(sections[advanced]), []string{
+		"row-swarm-workspace-mode", "row-swarm-auto-forward-question", "row-swarm-retry-failed",
+		"row-swarm-auto-pops-bees", "row-swarm-max-bees", "row-swarm-max-rounds",
+		"row-swarm-bee-timeout", "row-swarm-request-timeout", "row-swarm-review-max-lines",
+	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("高级行错误: %v", got)
 	}
 }

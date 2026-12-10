@@ -143,7 +143,7 @@ func providerSheetSectionForRow(kind, id, rowID string) string {
 		switch {
 		case rowID == "row-provider-magpie":
 			return ""
-		case rowID == "row-provider-bin", rowID == "row-claude-bin", rowID == "row-codex-bin":
+		case rowID == "row-provider-bin", rowID == "row-claude-bin", rowID == "row-codex-bin", rowID == "row-swarm-archives-codex-bees":
 			return "sec-provider-cli"
 		case strings.HasPrefix(rowID, "provider-model-"):
 			return "sec-provider-models"

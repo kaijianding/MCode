@@ -53,7 +53,7 @@ func TestMCP_LegacySearchTargets(t *testing.T) {
 		}
 	}
 	st.focusSettingsItem(settingsItemHit{Item: settingsItem{ID: "mcp.fold", Page: "extensions"}})
-	if st.jumpToItemID != "row-mcp-fold-tools" {
+	if st.jumpToItemID != "block-mcp-custom" {
 		t.Errorf("折叠入口跳转到 %q", st.jumpToItemID)
 	}
 	for _, id := range []string{"mcp.catalog", "block-mcp-catalog"} {
@@ -534,13 +534,13 @@ func TestSettingsNav_ItemJumpAndHighlight(t *testing.T) {
 	tt := ui.NewTester(func() { renderSettingsNav(st) }, 900, 1400)
 	tt.Frame()
 
-	st.navSearch.Set("排队")
+	st.navSearch.Set("回合")
 	tt.Frame()
-	if !hasText(tt, "运行中排队消息") {
-		t.Fatalf("导航里没有列出命中项「运行中排队消息」: %v", tt.Texts())
+	if !hasText(tt, "运行中发消息") {
+		t.Fatalf("导航里没有列出命中项「运行中发消息」: %v", tt.Texts())
 	}
 
-	if err := tt.Click("运行中排队消息"); err != nil {
+	if err := tt.Click("运行中发消息"); err != nil {
 		t.Fatalf("点击命中项失败: %v", err)
 	}
 	tt.Frame()
@@ -551,11 +551,11 @@ func TestSettingsNav_ItemJumpAndHighlight(t *testing.T) {
 	if page != "conversation" {
 		t.Fatalf("点命中项后应切到会话页，实际 %q", page)
 	}
-	if highlight != "row-queue-while-running" {
-		t.Fatalf("点命中项后应高亮 row-queue-while-running，实际 %q", highlight)
+	if highlight != "row-running-send-mode" {
+		t.Fatalf("点命中项后应高亮 row-running-send-mode，实际 %q", highlight)
 	}
-	if jump != "row-queue-while-running" {
-		t.Fatalf("点命中项后应定位到 row-queue-while-running，实际 %q", jump)
+	if jump != "row-running-send-mode" {
+		t.Fatalf("点命中项后应定位到 row-running-send-mode，实际 %q", jump)
 	}
 
 	// 清空搜索后点页名「通用」，跳转与高亮都要被清掉。

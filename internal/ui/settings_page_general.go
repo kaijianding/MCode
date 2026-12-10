@@ -3,9 +3,26 @@ package mcodeui
 import (
 	"runtime"
 
+	"github.com/egoist/mygo/i18n"
 	"mcode/internal/config"
 	"mcode/internal/locale"
 )
+
+func stalledAlertVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	return st.cfg.Notifications.StalledAlertEnabled()
+}
+
+func trayEnabledVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	return st.cfg.Startup.ShowTrayIcon
+}
 
 // permissionModeChoices 返回默认权限档位的选项，包含只读档位。
 func permissionModeChoices() []choiceOption {
@@ -41,55 +58,69 @@ func trayIconTitle(goos string) string {
 	return locale.T(trayIconTitleKey(goos))
 }
 
-// pageGeneral 是「通用」页：系统级配置。会话相关的开关在「会话」页，
-// 终端与文件树在工作台页，全局快捷键的完整分组表在「快捷键」面板。
+// pageGeneral 是「通用」页：常规、通知与提示音、窗口与托盘、快捷键、外部应用与终端及高级设置。
 var pageGeneral = settingsPage{
 	ID:       "general",
 	Title:    "通用",
 	TitleKey: "setCoreNavGeneral",
 	Icon:     IconSettings(),
-	Keywords: []string{"权限", "通知", "提示音", "启动", "托盘", "快捷键", "唤醒"},
+	Keywords: []string{"语言", "权限", "通知", "提示音", "启动", "托盘", "快捷键", "终端", "打开方式", "端口"},
 	Sections: []settingsSection{
 		{
-			ID:       "general.permissions",
-			Title:    "权限",
-			TitleKey: "setPageGenSecPermissions",
-			Rows: []setting{{
-				ID:       "row-mode",
-				TitleKey: "setPageGenDefaultPermission",
-				Aliases: []string{
-					"新会话默认权限档位", "权限档位", "权限模式", "重启", "只读", "监督",
-					"自动", "完全访问", "审批",
+			ID:       "general.basic",
+			Title:    "常规",
+			TitleKey: "setPageGenSecBasic",
+			Rows: []setting{
+				{
+					ID:       "row-language",
+					TitleKey: "settingsLanguageTitle",
+					Aliases:  []string{"语言", "界面语言", "Language"},
+					Control: choice(
+						val(func(c *config.Config) *string { return &c.Appearance.Language }, config.LanguageSystem),
+						[]choiceOption{
+							{Value: config.LanguageSystem, LabelKey: "commonSystem"},
+							{Value: config.LanguageZhHans, Label: i18n.Autonym("zh-Hans")},
+							{Value: config.LanguageEn, Label: i18n.Autonym("en")},
+						},
+					),
 				},
-				Lock: "mode",
-				// 仅在被启动参数锁定时才显示启动档位；Open() 会重读磁盘，直接看配置会把锁定态显示成旧档（E-03）。
-				Control: choice(
-					val(func(c *config.Config) *string { return &c.Permissions.Mode }, config.ModeFullAccess),
-					permissionModeChoices(),
-				).withDisplay(func(st *SettingsState) string {
-					mode := st.launchPermissionMode()
-					if mode == "" {
-						mode = st.cfg.Permissions.Mode
-					}
-					if mode == config.ModeAutoAcceptEdits {
-						return config.ModeAuto
-					}
-					return mode
-				}),
-				Status: func(st *SettingsState, locked bool) string {
-					if locked {
-						if launch := st.launchPermissionMode(); launch != "" {
-							return locale.T("setPageGenModeLaunchCurrent", "mode", launch)
+				{
+					ID:       "row-mode",
+					TitleKey: "setPageGenDefaultPermission",
+					Aliases: []string{
+						"新会话默认权限档位", "权限档位", "权限模式", "重启", "只读", "监督",
+						"自动", "完全访问", "审批",
+					},
+					Lock: "mode",
+					// 仅在被启动参数锁定时才显示启动档位；Open() 会重读磁盘，直接看配置会把锁定态显示成旧档（E-03）。
+					Control: choice(
+						val(func(c *config.Config) *string { return &c.Permissions.Mode }, config.ModeFullAccess),
+						permissionModeChoices(),
+					).withDisplay(func(st *SettingsState) string {
+						mode := st.launchPermissionMode()
+						if mode == "" {
+							mode = st.cfg.Permissions.Mode
 						}
-						return locale.T("setPageGenModeLaunch")
-					}
-					// 配置里是界面不认识的档位时没有一个选项能高亮，这里把当前值写出来。
-					if mode := st.cfg.Permissions.Mode; !permissionModeKnown(mode) {
-						return locale.T("setPageGenModeUnknown", "mode", mode)
-					}
-					return ""
+						if mode == config.ModeAutoAcceptEdits {
+							return config.ModeAuto
+						}
+						return mode
+					}),
+					Status: func(st *SettingsState, locked bool) string {
+						if locked {
+							if launch := st.launchPermissionMode(); launch != "" {
+								return locale.T("setPageGenModeLaunchCurrent", "mode", launch)
+							}
+							return locale.T("setPageGenModeLaunch")
+						}
+						// 配置里是界面不认识的档位时没有一个选项能高亮，这里把当前值写出来。
+						if mode := st.cfg.Permissions.Mode; !permissionModeKnown(mode) {
+							return locale.T("setPageGenModeUnknown", "mode", mode)
+						}
+						return ""
+					},
 				},
-			}},
+			},
 		},
 		{
 			ID:       "general.notifications",
@@ -118,15 +149,8 @@ var pageGeneral = settingsPage{
 					ID:       "row-stalled-minutes",
 					TitleKey: "setPageGenStalledMinutes",
 					Aliases:  []string{"无进展多久算卡住", "卡住判定", "分钟", "默认", "阈值"},
-					// 提醒关掉时这一行跟着禁用；0 表示没设置过，按默认 10 分钟显示。
-					Enabled: func(st *SettingsState) bool { return st.cfg.Notifications.StalledAlertEnabled() },
-					Control: localizedNumber(val(func(c *config.Config) *int { return &c.Notifications.StalledAlertMinutes }, config.DefaultStalledAlertMinutes), func() string { return locale.T("setPageUnitMinutes") }, 1, 120),
-				},
-				{
-					ID:       "row-notify-foreground",
-					TitleKey: "setPageGenNotifyForeground",
-					Aliases:  []string{"前台", "系统通知"},
-					Control:  toggle(val(func(c *config.Config) *bool { return &c.Notifications.NotifyWhenForeground }, false)),
+					Visible:  stalledAlertVisible,
+					Control:  localizedNumber(val(func(c *config.Config) *int { return &c.Notifications.StalledAlertMinutes }, config.DefaultStalledAlertMinutes), func() string { return locale.T("setPageUnitMinutes") }, 1, 120),
 				},
 				{
 					ID:       "row-finish-sound",
@@ -140,23 +164,11 @@ var pageGeneral = settingsPage{
 					Aliases:  []string{"提示音", "声音", "提问", "决策", "介入"},
 					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Notifications.ChimeWhenAttentionNeeded }, true)),
 				},
-				{
-					ID:       "row-dormant-sound",
-					TitleKey: "setPageGenDormantSound",
-					Aliases:  []string{"提示音", "声音", "休眠"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Notifications.DormantSound }, true)),
-				},
-				{
-					ID:      "row-notify-webhook",
-					Title:   "Webhook",
-					Aliases: []string{"webhook", "飞书", "钉钉", "推送", "通知"},
-					Control: text(val(func(c *config.Config) *string { return &c.Notifications.WebhookURL }, ""), "https://open.feishu.cn/open-apis/bot/v2/hook/..."),
-				},
 			},
 		},
 		{
 			ID:       "general.startup",
-			Title:    "启动与托盘",
+			Title:    "窗口与托盘",
 			TitleKey: "setPageGenSecStartup",
 			Rows: []setting{
 				{
@@ -167,17 +179,16 @@ var pageGeneral = settingsPage{
 				},
 				{
 					ID:       "row-tray-quota",
-					Visible:  func(*SettingsState) bool { return runtime.GOOS == "darwin" },
+					Visible:  func(st *SettingsState) bool { return runtime.GOOS == "darwin" && trayEnabledVisible(st) },
 					TitleKey: "setPageGenTrayQuota",
 					Aliases:  []string{"菜单栏", "额度", "百分比", "账号"},
-					Enabled:  func(st *SettingsState) bool { return st.cfg.Startup.ShowTrayIcon },
 					Control:  toggle(val(func(c *config.Config) *bool { return &c.Startup.TrayShowQuota }, false)),
 				},
 				{
 					ID:       "row-quit-action",
+					Visible:  trayEnabledVisible,
 					TitleKey: "setPageGenQuitAction",
 					Aliases:  []string{"关闭窗口", "退出", "托盘", "最小化"},
-					Enabled:  func(st *SettingsState) bool { return st.cfg.Startup.ShowTrayIcon },
 					Control: choice(
 						val(func(c *config.Config) *string { return &c.Startup.QuitAction }, config.QuitActionQuit),
 						[]choiceOption{
@@ -185,21 +196,11 @@ var pageGeneral = settingsPage{
 							{Value: config.QuitActionMinimizeToTray, LabelKey: "setPageGenMinimizeTray"},
 						},
 					).withDisplay(func(st *SettingsState) string {
-						if !st.cfg.Startup.ShowTrayIcon {
-							return config.QuitActionQuit
-						}
-						// 空值按「退出应用」处理，与旧选择器的回落一致。
 						if v := st.cfg.Startup.QuitAction; v != "" {
 							return v
 						}
 						return config.QuitActionQuit
 					}),
-				},
-				{
-					ID:       "row-automation-prevent-sleep",
-					TitleKey: "setPageGenPreventSleep",
-					Aliases:  []string{"保持唤醒", "定时任务前保持唤醒", "防休眠", "自动化", "休眠"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Automation.PreventSleep }, true)),
 				},
 			},
 		},
@@ -226,12 +227,63 @@ var pageGeneral = settingsPage{
 			},
 		},
 		{
-			ID:       "general.backup",
-			Title:    "备份与恢复",
-			TitleKey: "setPageGenSecBackup",
+			ID:       "general.external",
+			Title:    "外部应用与终端",
+			TitleKey: "setPageGenSecExternal",
 			Rows: []setting{
-				{ID: "row-general-backup", Title: "备份", TitleKey: "setPageGenBackup", Control: custom(renderBackupControl)},
-				{ID: "row-general-restore", Title: "恢复", TitleKey: "setPageGenRestore", Control: custom(renderRestoreControl)},
+				{
+					ID:       "row-terminal-shell",
+					TitleKey: "setPageWbDefaultTerminal",
+					Aliases:  []string{"终端", "shell", "zsh", "bash", "fish", "iterm"},
+					Control:  terminalShellControl{},
+				},
+				{
+					ID:       "row-command-shell",
+					TitleKey: "setPageWbCommandShell",
+					Aliases:  []string{"命令", "shell", "bash", "Git Bash", "PowerShell", "pwsh"},
+					Visible:  func(*SettingsState) bool { return runtime.GOOS == "windows" },
+					Control:  commandShellControl{},
+				},
+				{
+					ID:       "row-workbench-open-in",
+					TitleKey: "setPageWbOpenIn",
+					Aliases:  []string{"打开方式", "编辑器", "应用", "open in", "finder", "vscode", "cursor", "zed"},
+					Control: link(func(st *SettingsState) string {
+						return locale.T("setPageWbOpenInAppsCount", "count", len(st.openInAppsDraft()))
+					}, "open-in"),
+				},
+			},
+		},
+		{
+			ID:        "advanced.general",
+			Title:     "高级",
+			TitleKey:  "setPageAdvanced",
+			Collapsed: true,
+			Rows: []setting{
+				{
+					ID:       "row-notify-foreground",
+					TitleKey: "setPageGenNotifyForeground",
+					Aliases:  []string{"前台", "系统通知"},
+					Control:  toggle(val(func(c *config.Config) *bool { return &c.Notifications.NotifyWhenForeground }, false)),
+				},
+				{
+					ID:      "row-notify-webhook",
+					Title:   "Webhook",
+					Aliases: []string{"webhook", "飞书", "钉钉", "推送", "通知"},
+					Control: text(val(func(c *config.Config) *string { return &c.Notifications.WebhookURL }, ""), "https://open.feishu.cn/open-apis/bot/v2/hook/..."),
+				},
+				{
+					ID:       "row-terminal-scrollback-lines",
+					TitleKey: "setPageWbScrollbackLines",
+					Aliases:  []string{"终端", "缓冲区", "行数", "scrollback", "历史"},
+					Control:  localizedNumber(val(func(c *config.Config) *int { return &c.Workbench.TerminalScrollbackLines }, config.DefaultTerminalScrollback), func() string { return locale.T("setPageWbUnitLines") }, config.MinTerminalScrollback, 100000),
+				},
+				{
+					ID:       "row-browser-quick-ports",
+					TitleKey: "setPageWbQuickPorts",
+					Aliases:  []string{"浏览器", "端口", "预览", "port", "localhost", "逗号"},
+					Control:  text(val(func(c *config.Config) *string { return &c.Workbench.BrowserQuickPorts }, ""), "3000, 5173, 8080, 4321"),
+				},
 			},
 		},
 	},

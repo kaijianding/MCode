@@ -54,9 +54,9 @@ func openMCPPage(t *testing.T, tt *ui.Tester) {
 	if err := tt.Click("设置"); err != nil {
 		t.Fatalf("click '设置' failed: %v", err)
 	}
-	waitFor(t, tt, func() bool { return hasText(tt, "扩展") })
-	if err := tt.Click("扩展"); err != nil {
-		t.Fatalf("click '扩展' failed: %v", err)
+	waitFor(t, tt, func() bool { return hasText(tt, "扩展与记忆") })
+	if err := tt.Click("扩展与记忆"); err != nil {
+		t.Fatalf("click '扩展与记忆' failed: %v", err)
 	}
 	waitFor(t, tt, func() bool { return hasText(tt, "MCP 服务") })
 	if err := tt.Click("MCP 服务"); err != nil {

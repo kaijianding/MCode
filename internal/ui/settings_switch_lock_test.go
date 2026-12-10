@@ -21,6 +21,7 @@ func TestConfirmDeleteSwitchWritesConfig(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, s)
+	setSettingsSectionExpandedFor(st, "advanced.conversation", true)
 	tt := ui.NewTester(func() {
 		renderPageConversation(st)
 	}, 1000, 2200)

@@ -26,13 +26,13 @@ func TestWorkbenchDocsNoCountLabel(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageConversation(st) }, 1000, 4000)
 	if !hasText(tt, "Instructions") {
-		t.Fatalf("工作台页应列出项目文档: %v", tt.Texts())
+		t.Fatalf("会话与指令页应列出项目文档: %v", tt.Texts())
 	}
 	for _, txt := range tt.Texts() {
 		if strings.Contains(txt, "标准 ") || strings.Contains(txt, " · 自定义 ") {
-			t.Fatalf("工作台页不应再显示文档数量统计: %q", txt)
+			t.Fatalf("会话与指令页不应再显示文档数量统计: %q", txt)
 		}
 	}
 }

@@ -14,10 +14,13 @@ import (
 // bind 把配置字段绑定成控件需要的读写能力：指针字段遇 nil 返回默认值，
 // 值字段直接读写，inverted 只在读写时取反、reset 仍委托同一个字段。
 type bind[T any] struct {
-	field  func(*config.Config) **T // 指针字段（可为空）
-	plain  func(*config.Config) *T  // 值字段（可为空）
-	def    T                        // 字段的原始默认值
-	invert bool                     // 反向命名字段：读写取反
+	field   func(*config.Config) **T // 指针字段（可为空）
+	plain   func(*config.Config) *T  // 值字段（可为空）
+	def     T                        // 字段的原始默认值
+	invert  bool                     // 反向命名字段：读写取反
+	get     func(*config.Config) T   // 自定义多字段读取
+	set     func(*config.Config, T)  // 自定义多字段写入
+	resetFn func(*config.Config)     // 自定义重置
 }
 
 // ptr 绑定指针字段，nil 视为 def。
@@ -30,6 +33,11 @@ func val[T any](field func(*config.Config) *T, def T) bind[T] {
 	return bind[T]{plain: field, def: def}
 }
 
+// bindCustom 绑定由多字段或单位换算派生的设置值。
+func bindCustom[T any](def T, get func(*config.Config) T, set func(*config.Config, T), resetFn func(*config.Config)) bind[T] {
+	return bind[T]{def: def, get: get, set: set, resetFn: resetFn}
+}
+
 // inverted 反转 bool 绑定：读到的值取反，写入的值取反，reset 仍写回字段默认值。
 func inverted(b bind[bool]) bind[bool] {
 	b.invert = !b.invert
@@ -40,6 +48,8 @@ func inverted(b bind[bool]) bind[bool] {
 func (b bind[T]) value(cfg *config.Config) T {
 	var v T
 	switch {
+	case b.get != nil:
+		v = b.get(cfg)
 	case b.field != nil:
 		if p := b.field(cfg); p != nil && *p != nil {
 			v = **p
@@ -66,6 +76,10 @@ func (b bind[T]) write(cfg *config.Config, v T) {
 			v = any(!flag).(T)
 		}
 	}
+	if b.set != nil {
+		b.set(cfg, v)
+		return
+	}
 	if b.field != nil {
 		p := b.field(cfg)
 		if *p == nil {
@@ -81,6 +95,10 @@ func (b bind[T]) write(cfg *config.Config, v T) {
 
 // reset 恢复默认值：指针字段写回 nil，值字段写回默认值。
 func (b bind[T]) reset(cfg *config.Config) {
+	if b.resetFn != nil {
+		b.resetFn(cfg)
+		return
+	}
 	if b.field != nil {
 		*b.field(cfg) = nil
 		return

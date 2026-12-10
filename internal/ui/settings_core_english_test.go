@@ -17,15 +17,12 @@ func TestSettingsCoreEnglish_AppearancePage(t *testing.T) {
 
 	for _, want := range []string{
 		"Appearance",
-		"Theme & Layout",
-		"Fonts",
-		"Language",
 		"Theme",
-		"Edit Themes",
+		"Layout & Motion",
+		"Fonts",
+		"Custom Themes & Font Sizes",
 		"Interface Density",
 		"Content Width",
-		"Proportional Width",
-		"Compact Sidebar",
 		"Project Icons",
 		"Motion",
 		"Code Font",
@@ -48,11 +45,11 @@ func TestSettingsCoreEnglish_AppearancePage(t *testing.T) {
 
 	for _, unwanted := range []string{
 		"外观",
-		"主题与排版",
+		"布局与动效",
 		"字体",
 		"语言",
 		"主题",
-		"编辑主题",
+		"自定义主题与字号",
 		"跟随系统",
 		"浅色",
 		"深色",

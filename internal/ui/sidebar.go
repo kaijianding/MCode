@@ -1042,6 +1042,7 @@ func currentSidebarMetrics(s *chatState) sidebarMetrics {
 		isCompact = st.cfg.Appearance.SidebarCompact
 	}
 	dens := currentDensity(s)
+	isCompact = isCompact || dens.isCompact()
 	rowScale := sidebarScaleFactor()
 	m := sidebarMetrics{
 		compact:      isCompact,

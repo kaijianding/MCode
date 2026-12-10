@@ -95,7 +95,7 @@ func TestUIReview15_WorkbenchProjctxBuiltOnceAcrossFrames(t *testing.T) {
 	st := NewSettingsState(settingsTestDir(t), nil, s)
 
 	before := workbenchContextBuilds.Load()
-	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageConversation(st) }, 1000, 4000)
 	waitFor(t, tt, func() bool { return hasText(tt, "Api Design") })
 
 	for range 10 {
@@ -195,18 +195,18 @@ func TestUIReview15_NavItemsTabFocusableAndActivatable(t *testing.T) {
 	})
 
 	// 搜索命中条目同样支持 Tab 聚焦与 Enter 激活。
-	st.navSearch.Set("编辑主题")
+	st.navSearch.Set("自定义主题与字号")
 	tt.Frame()
 	focusedHit := false
 	for range 20 {
 		tt.Key(0, ui.KeyTab)
-		if tt.Focused("编辑主题") {
+		if tt.Focused("自定义主题与字号") {
 			focusedHit = true
 			break
 		}
 	}
 	if !focusedHit {
-		t.Fatal("Tab 未能聚焦到搜索命中条目「编辑主题」")
+		t.Fatal("Tab 未能聚焦到搜索命中条目「自定义主题与字号」")
 	}
 	tt.Key(0, ui.KeyEnter)
 	waitFor(t, tt, func() bool {

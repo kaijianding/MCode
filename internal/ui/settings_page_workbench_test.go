@@ -44,7 +44,7 @@ func TestGlobalInstructionsSave(t *testing.T) {
 
 	st.globalInstructions.value = "未保存"
 	st.globalInstructions.dirty = true
-	resetSettingsTreePage(st, pageWorkbench)
+	resetSettingsTreePage(st, pageConversation)
 	if st.globalInstructions.value != string(data) {
 		t.Fatalf("重置后内容为 %q，期望 %q", st.globalInstructions.value, data)
 	}
@@ -113,8 +113,15 @@ func TestSettingsPageWorkbench_Tree(t *testing.T) {
 	st.cfg.Workbench.ContextInjectMaxCharacters = 12000
 	st.cfg.Workbench.StuckNudgeTimeout = 600
 	st.cfg.Workbench.StuckInterruptTimeout = 1800
+	setSettingsSectionExpandedFor(st, "advanced.conversation", true)
+	setSettingsSectionExpandedFor(st, "advanced.kanban", true)
+	setSettingsSectionExpandedFor(st, "advanced.general", true)
 
-	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
+	tt := ui.NewTester(func() {
+		renderPageConversation(st)
+		renderPageWorkbench(st)
+		renderPageGeneral(st)
+	}, 1000, 6000)
 	waitFor(t, tt, func() bool { return hasText(tt, "Api Design") })
 
 	texts := make(map[string]bool)
@@ -122,16 +129,16 @@ func TestSettingsPageWorkbench_Tree(t *testing.T) {
 		texts[text] = true
 	}
 	for _, want := range []string{
-		"项目文档", "注入项目说明", "注入文档",
+		"指令与上下文", "注入项目说明", "注入文档",
 		"Instructions", "Overview", "Decisions", "Notes", "Api Design",
-		"看板", "任务执行", "看板 MCP 工具", "默认视图", "列表",
+		"看板与任务", "自动化", "默认视图", "列表",
 		"验收后自动合并工作树", "完成后自动送审", "在独立工作树中执行",
-		"注册看板 MCP 工具", "普通会话可用看板", "创建后自动启动", "卡死任务自动救援", "无活动中断",
-		"终端与预览", "默认终端", "捕获控制台输出",
+		"允许 AI 操作看板", "创建后自动启动", "卡死任务自动救援", "无活动中断",
+		"外部应用与终端", "默认终端",
 		"打开方式", "高级", "注入字符上限", "回滚行数", "快捷端口",
 	} {
 		if !texts[want] {
-			t.Fatalf("工作台页缺少 %q: %v", want, tt.Texts())
+			t.Fatalf("重整后设置页缺少 %q: %v", want, tt.Texts())
 		}
 	}
 
@@ -149,16 +156,16 @@ func TestSettingsPageWorkbench_Tree(t *testing.T) {
 
 func TestSettingsPageWorkbench_SectionsKeepRows(t *testing.T) {
 	want := map[string]string{
-		"row-kanban-default-view":            "看板",
-		"row-tasks-auto-merge-worktree":      "任务执行",
-		"row-kanban-auto-review":             "任务执行",
-		"row-kanban-run-in-worktree":         "任务执行",
-		"row-kanban-auto-start-on-create":    "任务执行",
-		"row-kanban-auto-rescue-stuck":       "任务执行",
-		"row-kanban-stuck-nudge-timeout":     "任务执行",
-		"row-kanban-stuck-interrupt-timeout": "任务执行",
-		"row-kanban-mcp-tools":               "看板 MCP 工具",
-		"row-kanban-entry-ordinary":          "看板 MCP 工具",
+		"row-kanban-default-view":            "看板与任务",
+		"row-tasks-auto-merge-worktree":      "看板与任务",
+		"row-kanban-auto-review":             "看板与任务",
+		"row-kanban-run-in-worktree":         "看板与任务",
+		"row-kanban-auto-start-on-create":    "看板与任务",
+		"row-kanban-mcp-tools":               "看板与任务",
+		"row-automation-prevent-sleep":       "自动化",
+		"row-kanban-auto-rescue-stuck":       "高级",
+		"row-kanban-stuck-nudge-timeout":     "高级",
+		"row-kanban-stuck-interrupt-timeout": "高级",
 	}
 	got := map[string]string{}
 	for _, section := range pageWorkbench.Sections {
@@ -338,65 +345,42 @@ func TestSettingsDependentControls(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	s.projects = []Project{{ID: "p1", Name: "demo", Path: newWorkbenchProject(t, nil, map[string]string{"api-design.md": "# API"})}}
 	st := NewSettingsState(settingsTestDir(t), nil, s)
-	kanban := findRow(pageWorkbench, "row-kanban-entry-ordinary")
-	docs := findRow(pageWorkbench, "row-context-doc-")
-	budget := findRow(pageWorkbench, "row-context-inject-budget")
+	kanban := findRow(pageSourceControl, "row-kanban-mcp-tools")
+	docs := findRow(pageConversation, "row-context-doc-")
+	budget := findRow(pageConversation, "row-context-inject-budget")
 	quit := findRow(pageGeneral, "row-quit-action")
 	for _, enabled := range []bool{false, true} {
-		st.cfg.Workbench.KanbanMCPEnabled = &enabled
 		st.cfg.Workbench.ContextInjectsGuidance = &enabled
 		st.cfg.Startup.ShowTrayIcon = enabled
-		for _, row := range []setting{kanban, docs, budget, quit} {
-			if row.Enabled == nil || row.Enabled(st) != enabled {
-				t.Errorf("%s 的可用状态应为 %v", row.ID, enabled)
+		for _, row := range []setting{docs, budget, quit} {
+			if row.Visible == nil || row.Visible(st) != enabled {
+				t.Errorf("%s 的可见状态应为 %v", row.ID, enabled)
 			}
 		}
-	}
-	st.cfg.Startup.QuitAction = config.QuitActionMinimizeToTray
-	st.cfg.Startup.ShowTrayIcon = false
-	if got := quit.Control.(choiceControl).current(st); got != config.QuitActionQuit {
-		t.Errorf("无托盘时应显示退出应用，实际 %q", got)
-	}
-	st.cfg.Startup.ShowTrayIcon = true
-	if got := quit.Control.(choiceControl).current(st); got != config.QuitActionMinimizeToTray {
-		t.Errorf("恢复托盘后应显示已保存的动作，实际 %q", got)
 	}
 	st.cfg.Startup.ShowTrayIcon = false
 	st.cfg.Workbench.ContextInjectsGuidance = new(bool)
 	st.cfg.Workbench.KanbanMCPEnabled = new(bool)
+	st.cfg.Workbench.KanbanEntryOrdinary = new(bool)
 	tt := ui.NewTester(func() {
-		renderPageWorkbench(st)
-		renderSettingsTreeSetting(st, quit)
+		renderPageConversation(st)
+		renderPageGeneral(st)
+		renderSettingsTreeSetting(st, kanban)
 	}, 1000, 4000)
-	waitFor(t, tt, func() bool { return hasText(tt, "Api Design") })
-	if !hasText(tt, "退出应用") {
-		t.Fatal("关闭窗口选项缺少退出应用")
-	}
-	for _, label := range []string{"切换Api Design", "切换普通会话可用看板", "退出应用"} {
-		info, ok := tt.AccessNamed(label)
-		if !ok || !info.Disabled || info.Offscreen {
-			t.Fatalf("%q 应可见且禁用: %+v", label, info)
-		}
-		tt.ClickAt(info.Bounds.Center())
-	}
 	tt.Frame()
-	if contextInjectDocEnabled(st.cfg.Workbench.ContextInjectCustomDocs, "docs/api-design.md") {
-		t.Fatal("禁用的文档开关不应写入配置")
+	if hasText(tt, "Api Design") || hasText(tt, "退出应用") {
+		t.Fatalf("关闭父开关后附属行应自动隐藏：%v", tt.Texts())
 	}
-	if st.cfg.Startup.QuitAction != config.QuitActionMinimizeToTray {
-		t.Fatal("无托盘时不应改写已保存的关闭窗口动作")
+	if err := tt.Click("切换允许 AI 操作看板"); err != nil {
+		t.Fatalf("点击「允许 AI 操作看板」失败: %v", err)
 	}
-	if !st.cfg.Workbench.KanbanEntryOrdinarySessions() {
-		t.Fatal("禁用的看板入口开关不应写入配置")
-	}
-	*st.cfg.Workbench.KanbanMCPEnabled = true
+	waitFor(t, tt, func() bool {
+		return st.cfg.Workbench.KanbanMCPEnabled != nil && *st.cfg.Workbench.KanbanMCPEnabled && st.cfg.Workbench.KanbanEntryOrdinarySessions()
+	})
+	st.cfg.Startup.ShowTrayIcon = true
 	*st.cfg.Workbench.ContextInjectsGuidance = true
 	st.publish(settingsDomainCfg)
-	tt.Frame()
-	if err := tt.Click("切换普通会话可用看板"); err != nil {
-		t.Fatalf("点击已启用的看板入口开关失败: %v", err)
-	}
-	waitFor(t, tt, func() bool { return !st.cfg.Workbench.KanbanEntryOrdinarySessions() })
+	waitFor(t, tt, func() bool { return hasText(tt, "Api Design") && hasText(tt, "退出应用") })
 	if err := tt.Click("切换Api Design"); err != nil {
 		t.Fatalf("点击已启用的文档开关失败: %v", err)
 	}
@@ -412,7 +396,7 @@ func TestSettingsSheetOpenIn(t *testing.T) {
 		{Name: "Zed", AppPath: "/Applications/Zed.app", Enabled: true},
 	}
 	tt := ui.NewTester(func() {
-		renderPageWorkbench(st)
+		renderPageGeneral(st)
 		renderActiveSettingsTreeSheet(st)
 	}, 1000, 4000)
 
@@ -445,7 +429,10 @@ func TestWorkbenchSettings_ToggleAndPersist(t *testing.T) {
 	s.projects = []Project{{ID: "p1", Name: "demo", Path: newWorkbenchProject(t, nil, map[string]string{"api-design.md": "# API"})}}
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, s)
-	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
+	tt := ui.NewTester(func() {
+		renderPageConversation(st)
+		renderPageWorkbench(st)
+	}, 1000, 6000)
 	waitFor(t, tt, func() bool { return hasText(tt, "Api Design") })
 
 	initialGuidance := st.cfg.Workbench.ContextGuidanceEnabled()
@@ -510,7 +497,7 @@ func TestWorkbenchSettings_NoCustomDocs(t *testing.T) {
 	s.projects = []Project{{ID: "p1", Name: "demo", Path: newWorkbenchProject(t, nil, nil)}}
 
 	st := NewSettingsState(settingsTestDir(t), nil, s)
-	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 420, 4000)
+	tt := ui.NewTester(func() { renderPageConversation(st) }, 420, 4000)
 
 	waitFor(t, tt, func() bool { return hasText(tt, "Notes") })
 	if hasText(tt, "标准 ") || hasText(tt, " · 自定义 ") {
@@ -529,7 +516,7 @@ func TestWorkbenchSettings_NoManifest(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	// 未选择任何项目，workbenchContextManifest 返回 nil。
 	st := NewSettingsState(settingsTestDir(t), nil, s)
-	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageConversation(st) }, 1000, 4000)
 
 	if n := countText(tt, "未建立项目文档"); n != 1 {
 		t.Fatalf("“未建立项目文档”应只出现一次，实际 %d 次: %v", n, tt.Texts())
@@ -582,7 +569,7 @@ func TestWorkbenchSettings_StandardDocsListed(t *testing.T) {
 	}
 
 	// 开关渲染：标准文档开关置灰，自定义文档可切换，保存的 key 为 refID。
-	tt := ui.NewTester(func() { renderPageWorkbench(st) }, 1000, 4000)
+	tt := ui.NewTester(func() { renderPageConversation(st) }, 1000, 4000)
 	waitFor(t, tt, func() bool { return hasText(tt, "Instructions") })
 	if err := tt.Click("切换Instructions"); err != nil {
 		t.Fatalf("standard doc switch should be disabled: %v", err)
@@ -616,16 +603,9 @@ func TestSettingsWorkbench_WorktreeSheetAndSourceControl(t *testing.T) {
 		renderPageSourceControl(st)
 		renderActiveSettingsTreeSheet(st)
 	}, 1000, 5000)
-	wbPage, ok := settingsTreePageOf("workbench")
-	if !ok {
-		t.Fatal("工作台页未注册")
-	}
-	if len(wbPage.Sections) == 0 || wbPage.Sections[len(wbPage.Sections)-1].ID != "advanced.workbench" {
-		t.Fatal("工作台页末尾应为高级设置")
-	}
 	page, ok := settingsTreePageOf("sourceControl")
 	if !ok {
-		t.Fatal("版本与存储页未注册")
+		t.Fatal("Git 与看板页未注册")
 	}
 	rows := make(map[string]bool)
 	var advSCSection *settingsSection
@@ -636,25 +616,25 @@ func TestSettingsWorkbench_WorktreeSheetAndSourceControl(t *testing.T) {
 		}
 		for _, row := range section.Rows {
 			if rows[row.ID] {
-				t.Fatalf("版本与存储页行 ID 重复: %q", row.ID)
+				t.Fatalf("Git 与看板页行 ID 重复: %q", row.ID)
 			}
 			rows[row.ID] = true
 		}
 	}
 	for _, id := range []string{
-		"row-sc-auto-commit", "row-sc-generate-commit-msg", "row-sc-commit-instructions", "row-sc-commit-model",
+		"row-sc-auto-commit", "row-sc-generate-commit-msg", "row-sc-commit-instructions",
 		"row-sc-default-workspace-mode", "row-sc-auto-cleanup-delete", "row-sc-auto-cleanup-merged",
-		"row-sc-worktree-cleanup", "row-storage-cleanup",
+		"row-sc-worktree-cleanup", "row-kanban-default-view", "row-kanban-mcp-tools",
 	} {
 		if !rows[id] {
-			t.Fatalf("版本与存储页缺少行: %q", id)
+			t.Fatalf("Git 与看板页缺少行: %q", id)
 		}
 	}
 	if advSCSection == nil {
-		t.Fatal("版本与存储页缺少版本控制高级设置分节")
+		t.Fatal("Git 与看板页缺少 Git 高级设置分节")
 	}
-	if len(page.Sections) == 0 || page.Sections[len(page.Sections)-1].ID != "storage.cleanup" {
-		t.Fatal("版本与存储页末尾应为存储清理")
+	if len(page.Sections) == 0 || page.Sections[len(page.Sections)-1].ID != "advanced.kanban" {
+		t.Fatal("Git 与看板页末尾应为看板高级设置")
 	}
 	advancedRows := make(map[string]bool)
 	for _, row := range advSCSection.Rows {
@@ -704,7 +684,7 @@ func TestGlobalInstructionsEditor_StackedLayoutAndInlineControls(t *testing.T) {
 
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.Open()
-	st.selectSettingsPage("workbench")
+	st.selectSettingsPage("conversation")
 
 	tt := ui.NewTesterWith(func() {
 		renderSettingsWindow(st)
@@ -722,7 +702,7 @@ func TestGlobalInstructionsEditor_StackedLayoutAndInlineControls(t *testing.T) {
 	if inputInfo.Bounds.Y < titleInfo.Y+titleInfo.H {
 		t.Fatalf("输入框应位于标题下方：title=%+v input=%+v", titleInfo, inputInfo.Bounds)
 	}
-	cardInfo, ok := tt.Find("设置卡片 workbench.instructions")
+	cardInfo, ok := tt.Find("设置卡片 conversation.instructions")
 	if !ok || inputInfo.Bounds.W < cardInfo.W*0.8 {
 		t.Fatalf("输入框应占满卡片宽度：card=%+v input=%+v", cardInfo, inputInfo.Bounds)
 	}
@@ -750,7 +730,7 @@ func TestGlobalInstructionsEditor_SaveUpdatesDiskAndState(t *testing.T) {
 
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.Open()
-	st.selectSettingsPage("workbench")
+	st.selectSettingsPage("conversation")
 
 	tt := ui.NewTesterWith(func() {
 		renderSettingsWindow(st)
@@ -825,7 +805,7 @@ func TestGlobalInstructionsEditorSurvivesThemeSwitch(t *testing.T) {
 
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.Open()
-	st.selectSettingsPage("workbench")
+	st.selectSettingsPage("conversation")
 	tt := ui.NewTesterWith(func() {
 		applyAppTheme()
 		renderSettingsWindow(st)
@@ -886,7 +866,7 @@ func TestGlobalInstructionsEditor_CloseConfirmAndDiscard(t *testing.T) {
 
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.Open()
-	st.selectSettingsPage("workbench")
+	st.selectSettingsPage("conversation")
 
 	tt := ui.NewTesterWith(func() {
 		renderSettingsWindow(st)
@@ -948,7 +928,7 @@ func TestGlobalInstructionsEditor_CloseUnmodifiedDirectly(t *testing.T) {
 
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.Open()
-	st.selectSettingsPage("workbench")
+	st.selectSettingsPage("conversation")
 
 	tt := ui.NewTesterWith(func() {
 		renderSettingsWindow(st)
@@ -993,7 +973,7 @@ func TestGlobalInstructionsEditor_MotionSettles(t *testing.T) {
 
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.Open()
-	st.selectSettingsPage("workbench")
+	st.selectSettingsPage("conversation")
 
 	tt := ui.NewTesterWith(func() {
 		renderSettingsWindow(st)

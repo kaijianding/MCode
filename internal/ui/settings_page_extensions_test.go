@@ -79,7 +79,7 @@ func TestExtensionsTab_SwitchTabsAndMotionSettles(t *testing.T) {
 		if tt.FrameRequested() {
 			t.Fatal("切换到 MCP 服务后动画未停止")
 		}
-		if _, ok := tt.Find("设置卡片 mcp.custom"); !ok || !hasText(tt, "折叠大量工具") {
+		if _, ok := tt.Find("设置卡片 mcp.custom"); !ok || !hasText(tt, "+ 添加服务") {
 			t.Fatalf("切换到 MCP 服务后未渲染 MCP section: %v", tt.Texts())
 		}
 		for _, absent := range []string{"设置卡片 skills.list", "设置卡片 nowledge.memory", "设置卡片 nowledge.spaces", "设置卡片 advanced.memory"} {
@@ -197,14 +197,14 @@ func TestExtensionsTab_SearchJumpAutoSwitches(t *testing.T) {
 		return settingsItemHit{}
 	}
 
-	mcpHit := findHit("折叠大量工具", "row-mcp-fold-tools")
+	mcpHit := findHit("Antigravity", "block-mcp-custom")
 	st.focusSettingsItem(mcpHit)
 	tt.Frame()
 	if st.currentPage != "extensions" || st.extensionsTab != extensionsTabMCP {
 		t.Fatalf("命中 MCP 行后 page=%q tab=%v", st.currentPage, st.extensionsTab)
 	}
-	if !hasText(tt, "折叠大量工具") {
-		t.Fatalf("命中 MCP 行后未渲染目标行: %v", tt.Texts())
+	if !hasText(tt, "+ 添加服务") {
+		t.Fatalf("命中 MCP 行后未渲染目标内容: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("设置卡片 skills.list"); ok {
 		t.Fatal("命中 MCP 行后不应渲染技能卡片")
@@ -226,12 +226,12 @@ func TestExtensionsTab_SearchJumpAutoSwitches(t *testing.T) {
 	// 直接写入 jumpToItemID / highlightItemID 时，渲染前也应切到对应段。
 	st.mu.Lock()
 	st.extensionsTab = extensionsTabSkills
-	st.jumpToItemID = "row-mcp-fold-tools"
+	st.jumpToItemID = "block-mcp-custom"
 	st.highlightItemID = ""
 	st.mu.Unlock()
 	st.publish(settingsDomainShell, settingsDomainPage)
 	tt.Frame()
-	if st.extensionsTab != extensionsTabMCP || !hasText(tt, "折叠大量工具") {
+	if st.extensionsTab != extensionsTabMCP || !hasText(tt, "+ 添加服务") {
 		t.Fatalf("jumpToItemID 未在渲染前切到 MCP 段: tab=%v", st.extensionsTab)
 	}
 
@@ -257,13 +257,13 @@ func TestExtensionsTab_ManualSwitchDuringHighlight(t *testing.T) {
 	st.selectSettingsPage("extensions")
 	startedAt := time.Now()
 	st.mu.Lock()
-	st.highlightItemID = "row-mcp-fold-tools"
+	st.highlightItemID = "block-mcp-custom"
 	st.highlightStartedAt = startedAt
 	st.mu.Unlock()
 
 	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 2400)
 	tt.Frame()
-	if st.extensionsTab != extensionsTabMCP || !hasText(tt, "折叠大量工具") {
+	if st.extensionsTab != extensionsTabMCP || !hasText(tt, "+ 添加服务") {
 		t.Fatalf("高亮 MCP 行时应切到 MCP 段: tab=%v", st.extensionsTab)
 	}
 

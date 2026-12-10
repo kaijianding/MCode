@@ -90,8 +90,8 @@ func TestSettingsThemesPickerDragInPanel(t *testing.T) {
 	waitFor(t, tt, func() bool { return st.open })
 	tt.Frame()
 	st.selectSettingsPage("appearance")
-	waitFor(t, tt, func() bool { return hasText(tt, "编辑主题") })
-	if err := tt.Click("编辑主题 测试主题"); err != nil {
+	waitFor(t, tt, func() bool { return hasText(tt, "自定义主题与字号") })
+	if err := tt.Click("自定义主题与字号 测试主题"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, func() bool { return st.openSheet == "themes" })

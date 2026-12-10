@@ -9,10 +9,11 @@ func TestSettingsAdvancedPage_Sections(t *testing.T) {
 		t.Fatal("旧高级页不应再注册")
 	}
 	for pageID, want := range map[string]struct{ id, title string }{
-		"conversation": {"advanced.conversation", "高级"},
-		"swarm":        {"advanced.orchestration", "高级"},
-		"workbench":    {"advanced.workbench", "高级"},
-		"extensions":   {"advanced.memory", "高级设置"},
+		"data":          {"advanced.data", "高级 · 自动清理策略"},
+		"conversation":  {"advanced.conversation", "高级"},
+		"swarm":         {"sec-steward-advanced", "高级"},
+		"sourceControl": {"advanced.kanban", "高级"},
+		"extensions":    {"advanced.artifact", "高级"},
 	} {
 		page, ok := settingsTreePageOf(pageID)
 		if !ok || len(page.Sections) == 0 {

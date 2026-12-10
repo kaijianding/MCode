@@ -123,7 +123,7 @@ func TestSettingsReset_ConversationPage(t *testing.T) {
 	if !hasText(tt, "只把本页对应的设置改回默认值，其他页不受影响。") {
 		t.Fatalf("确认框正文缺少适用范围说明: %q", tt.Texts())
 	}
-	if !hasText(tt, "重置范围：回复与思考、消息与排队、保留与归档") {
+	if !hasText(tt, "重置范围：回复与思考、输入与发送、指令与上下文、保留与归档、高级") {
 		t.Fatalf("确认框没有列出会话页的重置范围: %q", tt.Texts())
 	}
 	if hasText(tt, "快捷回复、模型组合、档位等列表类数据保留。") {

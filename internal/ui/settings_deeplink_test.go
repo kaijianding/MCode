@@ -7,13 +7,13 @@ import (
 
 func TestNormalizeSettingsPageID(t *testing.T) {
 	cases := map[string]string{
-		"providers": "models", "steward": "steward", "openIn": "workbench",
-		"quickReplies": "conversation", "sourceControl": "sourceControl", "storage": "sourceControl", "archive": "conversation",
+		"providers": "models", "steward": "swarm", "openIn": "general",
+		"quickReplies": "conversation", "sourceControl": "sourceControl", "storage": "data", "archive": "conversation",
 		"shortcuts": "general", "about": "about", "skills": "extensions",
-		"mcp": "extensions", "nowledge": "extensions",
-		"general": "general", "appearance": "appearance", "conversation": "conversation",
-		"models": "models", "swarm": "swarm", "extensions": "extensions",
-		"workbench": "workbench", "remote": "remote", "advanced": "general", "": "",
+		"mcp": "extensions", "nowledge": "extensions", "artifact": "extensions",
+		"general": "general", "appearance": "appearance", "data": "data", "conversation": "conversation",
+		"models": "models", "magpie": "magpie", "swarm": "swarm", "extensions": "extensions",
+		"workbench": "sourceControl", "kanban": "sourceControl", "project": "project", "remote": "remote", "advanced": "general", "": "",
 	}
 	for id, want := range cases {
 		if got := normalizeSettingsPageID(id); got != want {
@@ -27,12 +27,12 @@ func TestSettingsLegacyPageDeepLinks(t *testing.T) {
 		{"shortcuts", "general", "shortcuts", ""},
 		{"quickReplies", "conversation", "quick-replies", ""},
 		{"appearance", "appearance", "", ""},
-		{"steward", "steward", "", ""},
+		{"steward", "swarm", "", ""},
 		{"nowledge", "extensions", "", "row-memory-backend"},
 		{"sourceControl", "sourceControl", "", ""},
-		{"storage", "sourceControl", "", "row-storage-cleanup"},
+		{"storage", "data", "", "row-storage-cleanup"},
 		{"archive", "conversation", "archive", ""},
-		{"openIn", "workbench", "open-in", ""},
+		{"openIn", "general", "open-in", ""},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			st := NewSettingsState(settingsTestDir(t), nil, nil)

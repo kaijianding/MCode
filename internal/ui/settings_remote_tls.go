@@ -39,7 +39,7 @@ var remoteTLSSection = settingsSection{
 	ID:       "remote.tls",
 	Title:    "自定义域名 HTTPS",
 	TitleKey: "setPageRemoteTLSSec",
-	Visible:  remoteTLSVisible,
+	Visible:  remoteEnabledOrRunning,
 	Rows: []setting{
 		{
 			ID:       "row-remote-tls-enabled",
@@ -52,22 +52,21 @@ var remoteTLSSection = settingsSection{
 			TitleKey: "setPageRemoteTLSDomain",
 			Aliases:  []string{"域名", "Cloudflare", "DNS", "托管", "例外"},
 			Control:  text(val(func(c *config.Config) *string { return &c.Remote.TLSDomain }, ""), "mcode.example.com"),
-			Enabled:  remoteTLSEnabled,
+			Visible:  remoteTLSEnabled,
 		},
 		{
 			ID:       "row-remote-tls-port",
 			TitleKey: "setPageRemoteTLSPort",
 			Aliases:  []string{"端口", "8443", "443"},
 			Control:  remoteTLSPortControl{},
-			Enabled:  remoteTLSEnabled,
-			Status:   remoteTLSDisabledStatus,
+			Visible:  remoteTLSEnabled,
 		},
 		{
 			ID:       "row-remote-tls-token",
 			TitleKey: "setPageRemoteTLSToken",
 			Aliases:  []string{"Token", "令牌", "API", "钥匙串", "保存", "清除"},
 			Control:  remoteTLSTokenControl{},
-			Enabled:  remoteTLSEnabled,
+			Visible:  remoteTLSEnabled,
 		},
 		{
 			ID:       "row-remote-tls-entry",
@@ -75,6 +74,7 @@ var remoteTLSSection = settingsSection{
 			Aliases:  []string{"入口", "地址", "复制"},
 			Control:  remoteTLSEntryControl{},
 			Status:   remoteTLSEntryStatus,
+			Visible:  remoteTLSEnabled,
 		},
 		{
 			ID:       "row-remote-tls-status",
@@ -82,6 +82,7 @@ var remoteTLSSection = settingsSection{
 			Aliases:  []string{"证书", "到期", "颁发者", "域名"},
 			Control:  remoteValueControl{},
 			Status:   remoteTLSStatusValue,
+			Visible:  remoteTLSEnabled,
 		},
 		{
 			ID:       "row-remote-tls-actions",
@@ -89,6 +90,7 @@ var remoteTLSSection = settingsSection{
 			Aliases:  []string{"申请证书", "导入证书", "移除证书", "Let's Encrypt"},
 			Control:  remoteTLSActionsControl{},
 			Status:   remoteTLSFeedback,
+			Visible:  remoteTLSEnabled,
 		},
 	},
 }
@@ -105,8 +107,11 @@ func remoteTLSVisible(st *SettingsState) bool {
 		st.remote.tls.StartedURL != ""
 }
 
-// remoteTLSEnabled 判断 HTTPS 是否已启用，用来表达域名、端口与 Token 的条件可用。
+// remoteTLSEnabled 判断 HTTPS 是否已启用，用来渐进展示域名、端口、Token 与证书操作。
 func remoteTLSEnabled(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
 	st.domainSignal(settingsDomainCfg).Get()
 	st.mu.Lock()
 	defer st.mu.Unlock()

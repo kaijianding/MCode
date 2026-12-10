@@ -207,12 +207,6 @@ var advancedMemory = settingsSection{
 	Collapsed: true,
 	Rows: []setting{
 		{
-			ID:       "row-nowledge-inject-memory-tools-note",
-			TitleKey: "setExtMemoryInjectNote",
-			Aliases:  []string{"记忆工具", "工具用法", "提示词", "首轮", "记忆高级"},
-			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Memory.InjectMemoryToolsNote }, true)),
-		},
-		{
 			ID:       "row-nowledge-working-memory-budget",
 			TitleKey: "setExtMemoryBudget",
 			Aliases:  []string{"工作记忆预算", "字符上限", "上限", "记忆预算", "截断", "8000", "记忆高级"},

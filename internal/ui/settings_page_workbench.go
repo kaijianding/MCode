@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"runtime"
 	"slices"
 	"strings"
 
@@ -40,250 +39,131 @@ func (l localizedNumberControl) reset(cfg *config.Config) {
 	l.build().reset(cfg)
 }
 
-// advancedWorkbench 是工作台页的高级设置。
-var advancedWorkbench = settingsSection{
-	ID:       "advanced.workbench",
-	Title:    "高级",
-	TitleKey: "setPageAdvanced",
-	Rows: []setting{
-		{
-			ID:       "row-context-inject-budget",
-			TitleKey: "setPageWbInjectMaxChars",
-			Aliases:  []string{"项目文档", "注入", "字符", "上限", "context", "最大"},
-			Enabled:  func(st *SettingsState) bool { return st.cfg.Workbench.ContextGuidanceEnabled() },
-			Control:  localizedNumber(val(func(c *config.Config) *int { return &c.Workbench.ContextInjectMaxCharacters }, config.DefaultContextInjectMaxCharacters), func() string { return locale.T("setPageWbUnitChars") }, config.MinContextInjectMaxCharacters, config.MaxContextInjectMaxCharacters),
+// autoRescueStuckVisible 判断卡死任务自动救援超时设置是否显示。
+func autoRescueStuckVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	return st.cfg.Workbench.AutoRescueStuckEnabled()
+}
+
+// kanbanSections 是「Git 与看板」页中看板与自动化页签的分节声明。
+var kanbanSections = []settingsSection{
+	{
+		ID:       "workbench.kanban",
+		Title:    "看板与任务",
+		TitleKey: "setPageWbSecKanbanTasks",
+		Rows: []setting{
+			{
+				ID:       "row-kanban-default-view",
+				TitleKey: "setPageWbDefaultView",
+				Aliases:  []string{"看板", "视图", "kanban", "list", "任务", "工作区"},
+				Control: choice(val(func(c *config.Config) *string { return &c.Workbench.KanbanDefaultView }, config.KanbanViewKanban), []choiceOption{
+					{Value: config.KanbanViewKanban, LabelKey: "setPageWbViewKanban"},
+					{Value: config.KanbanViewList, LabelKey: "setPageWbViewList"},
+				}),
+			},
+			{
+				ID:       "row-kanban-run-in-worktree",
+				TitleKey: "setPageWbRunInWorktree",
+				Aliases:  []string{"看板", "任务", "工作树", "worktree"},
+				Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.KanbanRunInWorktree }, true)),
+			},
+			{
+				ID:       "row-kanban-auto-review",
+				TitleKey: "setPageWbAutoReview",
+				Aliases:  []string{"看板", "任务", "完成", "验收", "review", "审查", "子代理"},
+				Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.KanbanAutoReview }, true)),
+			},
+			{
+				ID:       "row-tasks-auto-merge-worktree",
+				TitleKey: "setPageWbAutoMergeWorktree",
+				Aliases:  []string{"看板", "任务", "验收", "合并", "worktree"},
+				Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.TasksAutoMergeWorktree }, true)),
+			},
+			{
+				ID:       "row-kanban-auto-start-on-create",
+				TitleKey: "setPageWbAutoStartOnCreate",
+				Aliases:  []string{"看板", "任务", "创建", "启动"},
+				Control:  toggle(val(func(c *config.Config) *bool { return &c.Workbench.KanbanAutoStartOnCreate }, false)),
+			},
+			{
+				ID:       "row-kanban-mcp-tools",
+				TitleKey: "setPageWbKanbanAllowAI",
+				Aliases:  []string{"看板", "MCP", "工具", "tool", "会话", "agent", "普通会话暴露单一入口", "入口", "kanban"},
+				Control: toggle(bindCustom(true,
+					func(c *config.Config) bool { return c.Workbench.KanbanMCPToolsEnabled() },
+					func(c *config.Config, on bool) {
+						v1, v2 := on, on
+						c.Workbench.KanbanMCPEnabled = &v1
+						c.Workbench.KanbanEntryOrdinary = &v2
+					},
+					func(c *config.Config) {
+						c.Workbench.KanbanMCPEnabled = nil
+						c.Workbench.KanbanEntryOrdinary = nil
+					},
+				)),
+			},
 		},
-		{
-			ID:       "row-terminal-scrollback-lines",
-			TitleKey: "setPageWbScrollbackLines",
-			Aliases:  []string{"终端", "缓冲区", "行数", "scrollback", "历史"},
-			Control:  localizedNumber(val(func(c *config.Config) *int { return &c.Workbench.TerminalScrollbackLines }, config.DefaultTerminalScrollback), func() string { return locale.T("setPageWbUnitLines") }, config.MinTerminalScrollback, 100000),
-		},
-		{
-			ID:       "row-browser-quick-ports",
-			TitleKey: "setPageWbQuickPorts",
-			Aliases:  []string{"浏览器", "端口", "预览", "port", "localhost", "逗号"},
-			Control:  text(val(func(c *config.Config) *string { return &c.Workbench.BrowserQuickPorts }, ""), "3000, 5173, 8080, 4321"),
+	},
+	{
+		ID:       "workbench.automation",
+		Title:    "自动化",
+		TitleKey: "setPageWbSecAutomation",
+		Rows: []setting{
+			{
+				ID:       "row-automation-prevent-sleep",
+				TitleKey: "setPageGenPreventSleep",
+				Aliases:  []string{"保持唤醒", "定时任务前保持唤醒", "防休眠", "自动化", "休眠"},
+				Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Automation.PreventSleep }, true)),
+			},
 		},
 	},
 }
+
+// advancedKanban 是看板与自动化的高级设置。
+var advancedKanban = settingsSection{
+	ID:        "advanced.kanban",
+	Title:     "高级",
+	TitleKey:  "setPageAdvanced",
+	Collapsed: true,
+	Rows: []setting{
+		{
+			ID:       "row-kanban-auto-rescue-stuck",
+			TitleKey: "setPageWbAutoRescueStuck",
+			Aliases:  []string{"看板", "任务", "卡死", "救援", "stuck"},
+			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.AutoRescueStuck }, true)),
+		},
+		{
+			ID:       "row-kanban-stuck-nudge-timeout",
+			TitleKey: "setPageWbNudgeTimeout",
+			Aliases:  []string{"看板", "卡死", "提醒", "超时", "stuck", "分钟"},
+			Visible:  autoRescueStuckVisible,
+			Control:  nudgeTimeoutControl{},
+		},
+		{
+			ID:       "row-kanban-stuck-interrupt-timeout",
+			TitleKey: "setPageWbInterruptTimeout",
+			Aliases:  []string{"看板", "卡死", "中断", "超时", "stuck", "分钟"},
+			Visible:  autoRescueStuckVisible,
+			Control:  interruptTimeoutControl{},
+		},
+	},
+}
+
+// advancedWorkbench 保留供兼容引用。
+var advancedWorkbench = advancedKanban
 
 var pageWorkbench = settingsPage{
 	ID:       "workbench",
 	Title:    "工作台",
 	TitleKey: "setCoreNavWorkbench",
 	Icon:     IconLayoutDashboard(),
-	Keywords: []string{
-		"workbench", "kanban", "board", "task", "tasks", "editor", "browser",
-		"preview", "console", "context", "knowledge", "inject", "injection",
-		"font", "size", "工作台", "看板", "任务",
-		"open in", "editors", "apps", "applications", "finder", "vscode",
-		"cursor", "zed", "xcode", "iterm", "terminal", "shell", "qspace", "打开方式", "编辑器", "应用",
-		"文件树", "artifact", "open-artifact", "白板", "幻灯片", "交付物",
-	},
-	Sections: []settingsSection{
-		{
-			ID: "workbench.instructions", Title: "全局指令", TitleKey: "setPageWbSecInstructions",
-			Rows: []setting{{ID: "row-global-instructions", Title: "AGENTS.md", Aliases: []string{"全局指令", "全局提示词", "系统提示词", "AGENTS.md", "instructions", "prompt"}, Control: globalInstructionsControl{}}},
-		},
-		{
-			ID:       "workbench.context",
-			Title:    "项目文档",
-			TitleKey: "setPageWbSecContext",
-			Rows: []setting{
-				{
-					ID:       "row-context-guidance",
-					TitleKey: "setPageWbInjectGuidance",
-					Aliases:  []string{"项目文档", "AGENTS.md", "首条消息", "说明", "概览"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.ContextInjectsGuidance }, true)),
-				},
-				{
-					ID:       "row-context-doc-",
-					TitleKey: "setPageWbInjectDocs",
-					Aliases:  []string{"项目文档", "文档", "注入", "context", "自定义", "额外", "四篇"},
-					Enabled:  func(st *SettingsState) bool { return st.cfg.Workbench.ContextGuidanceEnabled() },
-					Control:  workbenchDocsControl{},
-				},
-			},
-		},
-		{
-			ID:       "workbench.kanban",
-			Title:    "看板",
-			TitleKey: "setPageWbSecKanban",
-			Rows: []setting{
-				{
-					ID:       "row-kanban-default-view",
-					TitleKey: "setPageWbDefaultView",
-					Aliases:  []string{"看板", "视图", "kanban", "list", "任务", "工作区"},
-					Control: choice(val(func(c *config.Config) *string { return &c.Workbench.KanbanDefaultView }, config.KanbanViewKanban), []choiceOption{
-						{Value: config.KanbanViewKanban, LabelKey: "setPageWbViewKanban"},
-						{Value: config.KanbanViewList, LabelKey: "setPageWbViewList"},
-					}),
-				},
-			},
-		},
-		{
-			ID:       "workbench.execution",
-			Title:    "任务执行",
-			TitleKey: "setPageWbSecExecution",
-			Rows: []setting{
-				{
-					ID:       "row-tasks-auto-merge-worktree",
-					TitleKey: "setPageWbAutoMergeWorktree",
-					Aliases:  []string{"看板", "任务", "验收", "合并", "worktree"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.TasksAutoMergeWorktree }, true)),
-				},
-				{
-					ID:       "row-kanban-auto-review",
-					TitleKey: "setPageWbAutoReview",
-					Aliases:  []string{"看板", "任务", "完成", "验收", "review", "审查", "子代理"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.KanbanAutoReview }, true)),
-				},
-				{
-					ID:       "row-kanban-run-in-worktree",
-					TitleKey: "setPageWbRunInWorktree",
-					Aliases:  []string{"看板", "任务", "工作树", "worktree"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.KanbanRunInWorktree }, true)),
-				},
-				{
-					ID:       "row-kanban-auto-start-on-create",
-					TitleKey: "setPageWbAutoStartOnCreate",
-					Aliases:  []string{"看板", "任务", "创建", "启动"},
-					Control:  toggle(val(func(c *config.Config) *bool { return &c.Workbench.KanbanAutoStartOnCreate }, false)),
-				},
-				{
-					ID:       "row-kanban-auto-rescue-stuck",
-					TitleKey: "setPageWbAutoRescueStuck",
-					Aliases:  []string{"看板", "任务", "卡死", "救援", "stuck"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.AutoRescueStuck }, true)),
-				},
-				{
-					ID:       "row-kanban-stuck-nudge-timeout",
-					TitleKey: "setPageWbNudgeTimeout",
-					Aliases:  []string{"看板", "卡死", "提醒", "超时", "stuck", "分钟"},
-					Control:  nudgeTimeoutControl{},
-					Enabled:  func(st *SettingsState) bool { return st.cfg.Workbench.AutoRescueStuckEnabled() },
-				},
-				{
-					ID:       "row-kanban-stuck-interrupt-timeout",
-					TitleKey: "setPageWbInterruptTimeout",
-					Aliases:  []string{"看板", "卡死", "中断", "超时", "stuck"},
-					Control:  interruptTimeoutControl{},
-					Enabled:  func(st *SettingsState) bool { return st.cfg.Workbench.AutoRescueStuckEnabled() },
-				},
-			},
-		},
-		{
-			ID:       "workbench.mcp",
-			Title:    "看板 MCP 工具",
-			TitleKey: "setPageWbSecMCP",
-			Rows: []setting{
-				{
-					ID:       "row-kanban-mcp-tools",
-					TitleKey: "setPageWbRegisterMCP",
-					Aliases:  []string{"看板", "MCP", "工具", "tool", "会话", "agent"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.KanbanMCPEnabled }, true)),
-				},
-				{
-					ID:       "row-kanban-entry-ordinary",
-					TitleKey: "setPageWbOrdinaryBoard",
-					Aliases:  []string{"普通会话暴露单一入口", "看板", "会话", "入口", "kanban", "tool"},
-					Enabled:  func(st *SettingsState) bool { return st.cfg.Workbench.KanbanMCPToolsEnabled() },
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.KanbanEntryOrdinary }, true)),
-				},
-			},
-		},
-		{
-			ID:       "workbench.terminal",
-			Title:    "终端与预览",
-			TitleKey: "setPageWbSecTerminal",
-			Rows: []setting{
-				{
-					ID:       "row-terminal-shell",
-					TitleKey: "setPageWbDefaultTerminal",
-					Aliases:  []string{"终端", "shell", "zsh", "bash", "fish", "iterm"},
-					Control:  terminalShellControl{},
-				},
-				{
-					ID:       "row-command-shell",
-					TitleKey: "setPageWbCommandShell",
-					Aliases:  []string{"命令", "shell", "bash", "Git Bash", "PowerShell", "pwsh"},
-					Visible:  func(*SettingsState) bool { return runtime.GOOS == "windows" },
-					Control:  commandShellControl{},
-				},
-				{
-					ID:       "row-browser-console-capture",
-					TitleKey: "setPageWbCaptureConsole",
-					Aliases:  []string{"浏览器", "控制台", "console", "日志", "错误", "js"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.BrowserConsoleCapture }, true)),
-				},
-				{
-					ID:       "row-workbench-open-in",
-					TitleKey: "setPageWbOpenIn",
-					Control: link(func(st *SettingsState) string {
-						return locale.T("setPageWbOpenInAppsCount", "count", len(st.openInAppsDraft()))
-					}, "open-in"),
-				},
-			},
-		},
-		{
-			ID:    "workbench.artifact",
-			Title: "Artifact",
-			Visible: func(st *SettingsState) bool {
-				_, ok := openArtifactClient(st)
-				return ok
-			},
-			Rows: []setting{
-				{
-					ID:       "row-artifact-enabled",
-					TitleKey: "setPageWbArtifactEnabled",
-					Aliases:  []string{"artifact", "open-artifact", "白板", "幻灯片", "交付物"},
-					Control:  openArtifactEnabledControl{},
-				},
-				{
-					ID:       "row-artifact-prewarm",
-					TitleKey: "setPageWbArtifactPrewarm",
-					Aliases:  []string{"artifact", "open-artifact", "预热", "prewarm", "白板", "幻灯片", "交付物"},
-					Control:  openArtifactPrewarmControl{},
-				},
-				{
-					ID:      "row-artifact-node",
-					Title:   "Node",
-					Aliases: []string{"artifact", "open-artifact", "node", "白板", "幻灯片", "交付物"},
-					Control: openArtifactNodeControl{},
-				},
-				{
-					ID:       "row-artifact-version",
-					TitleKey: "setPageWbArtifactVersion",
-					Aliases:  []string{"artifact", "open-artifact", "更新", "检查更新", "version", "白板", "幻灯片", "交付物"},
-					Control:  openArtifactVersionControl{},
-				},
-				{
-					ID:       "row-artifact-handover-idle",
-					TitleKey: "setPageWbHandoverIdle",
-					Aliases:  []string{"artifact", "open-artifact", "转交", "新会话", "空闲", "handover", "白板", "幻灯片", "交付物"},
-					Control:  localizedNumber(val(func(c *config.Config) *int { return &c.OpenArtifact.HandoverIdleMinutes }, config.DefaultOpenArtifactHandoverIdleMinutes), func() string { return locale.T("setPageUnitMinutes") }, 0, config.MaxOpenArtifactHandoverIdleMinutes),
-					Enabled:  openArtifactFeatureEnabled,
-				},
-				{
-					ID:       "row-artifact-handover-context",
-					TitleKey: "setPageWbHandoverContext",
-					Aliases:  []string{"artifact", "open-artifact", "转交", "新会话", "上下文", "handover", "白板", "幻灯片", "交付物"},
-					Control:  localizedNumber(val(func(c *config.Config) *int { return &c.OpenArtifact.HandoverMinContextK }, config.DefaultOpenArtifactHandoverMinContextK), func() string { return locale.T("setPageWbUnitKToken") }, config.MinOpenArtifactHandoverMinContextK, config.MaxOpenArtifactHandoverMinContextK),
-					Enabled:  openArtifactFeatureEnabled,
-				},
-			},
-		},
-	},
+	Sections: append(append([]settingsSection{}, kanbanSections...), advancedKanban),
 }
 
-func init() {
-	pageWorkbench.Sections = append(pageWorkbench.Sections, advancedWorkbench)
-	settingsTreePageDefs = append(settingsTreePageDefs, pageWorkbench)
-}
-
-// renderPageWorkbench 渲染工作台设置页：项目文档注入、看板任务自动化、终端、Web 预览、编辑器参数，
-// 随后是打开方式与高级设置。
+// renderPageWorkbench 兼容旧测试入口：渲染看板与自动化相关分节。
 func renderPageWorkbench(st *SettingsState) {
 	if c := ui.Current(); c != nil {
 		st.bindUI(c)
@@ -431,11 +311,34 @@ func (d workbenchDocsControl) reset(cfg *config.Config) {
 	cfg.Workbench.ContextInjectCustomDocs = nil
 }
 
-// nudgeTimeoutControl 在提醒阈值变化后把中断阈值抬到提醒之后，避免出现提醒晚于中断的组合。
+// nudgeTimeoutControl 在提醒阈值变化后把中断阈值抬到提醒之后，避免出现提醒晚于中断的组合；界面单位为分钟。
 type nudgeTimeoutControl struct{}
 
+func nudgeTimeoutMinutesBind() bind[int] {
+	return bindCustom(
+		config.DefaultStuckNudgeTimeout/60,
+		func(c *config.Config) int {
+			sec := c.Workbench.StuckNudgeTimeout
+			if sec <= 0 {
+				sec = config.DefaultStuckNudgeTimeout
+			}
+			return sec / 60
+		},
+		func(c *config.Config, minutes int) {
+			sec := minutes * 60
+			c.Workbench.StuckNudgeTimeout = sec
+			if c.Workbench.StuckInterruptTimeout <= sec {
+				c.Workbench.StuckInterruptTimeout = sec + 60
+			}
+		},
+		func(c *config.Config) {
+			c.Workbench.StuckNudgeTimeout = config.DefaultStuckNudgeTimeout
+		},
+	)
+}
+
 func (n nudgeTimeoutControl) number() numberControl {
-	return number(val(func(c *config.Config) *int { return &c.Workbench.StuckNudgeTimeout }, config.DefaultStuckNudgeTimeout), locale.T("setPageUnitSeconds"), 300, config.MaxStuckNudgeTimeout)
+	return number(nudgeTimeoutMinutesBind(), locale.T("setPageUnitMinutes"), config.MinStuckNudgeTimeout/60, config.MaxStuckNudgeTimeout/60)
 }
 
 func (n nudgeTimeoutControl) render(st *SettingsState, s setting) {
@@ -443,25 +346,34 @@ func (n nudgeTimeoutControl) render(st *SettingsState, s setting) {
 }
 
 func (n nudgeTimeoutControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
-	old := st.cfg.Workbench.StuckNudgeTimeout
 	n.number().renderDisabled(st, s, disabled)
-	if disabled || st.cfg.Workbench.StuckNudgeTimeout == old {
-		return
-	}
-	if st.cfg.Workbench.StuckInterruptTimeout > st.cfg.Workbench.StuckNudgeTimeout {
-		return
-	}
-	commitSettingsControl(st, func(cfg *config.Config) {
-		cfg.Workbench.StuckInterruptTimeout = cfg.Workbench.StuckNudgeTimeout + 60
-	})
 }
 
 func (n nudgeTimeoutControl) reset(cfg *config.Config) {
 	n.number().reset(cfg)
 }
 
-// interruptTimeoutControl 的下限跟随提醒阈值，保证中断总在提醒之后。
+// interruptTimeoutControl 的下限跟随提醒阈值，保证中断总在提醒之后；界面单位为分钟。
 type interruptTimeoutControl struct{}
+
+func interruptTimeoutMinutesBind() bind[int] {
+	return bindCustom(
+		config.DefaultStuckInterruptTimeout/60,
+		func(c *config.Config) int {
+			sec := c.Workbench.StuckInterruptTimeout
+			if sec <= 0 {
+				sec = config.DefaultStuckInterruptTimeout
+			}
+			return sec / 60
+		},
+		func(c *config.Config, minutes int) {
+			c.Workbench.StuckInterruptTimeout = minutes * 60
+		},
+		func(c *config.Config) {
+			c.Workbench.StuckInterruptTimeout = config.DefaultStuckInterruptTimeout
+		},
+	)
+}
 
 func (i interruptTimeoutControl) render(st *SettingsState, s setting) {
 	i.renderDisabled(st, s, false)
@@ -472,9 +384,9 @@ func (i interruptTimeoutControl) renderDisabled(st *SettingsState, s setting, di
 	if nudge <= 0 {
 		nudge = config.DefaultStuckNudgeTimeout
 	}
-	lower := max(nudge+60, 360)
-	lower = min(lower, config.MaxStuckInterruptTimeout)
-	number(val(func(c *config.Config) *int { return &c.Workbench.StuckInterruptTimeout }, config.DefaultStuckInterruptTimeout), locale.T("setPageUnitSeconds"), lower, config.MaxStuckInterruptTimeout).
+	maxMin := config.MaxStuckInterruptTimeout / 60
+	lowerMin := min(max(nudge/60+1, config.MinStuckNudgeTimeout/60+1), maxMin)
+	number(interruptTimeoutMinutesBind(), locale.T("setPageUnitMinutes"), lowerMin, maxMin).
 		renderDisabled(st, s, disabled)
 }
 

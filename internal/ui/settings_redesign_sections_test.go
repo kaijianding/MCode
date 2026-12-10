@@ -31,7 +31,7 @@ func TestSettingsRedesignSections(t *testing.T) {
 		}{
 			{
 				pageID: "general",
-				want:   []string{"权限", "通知与提示音", "启动与托盘", "快捷键", "备份与恢复"},
+				want:   []string{"常规", "通知与提示音", "窗口与托盘", "快捷键", "外部应用与终端", "高级"},
 			},
 		}
 		for _, tc := range cases {
@@ -57,20 +57,21 @@ func TestSettingsRedesignSections(t *testing.T) {
 				wantTitles: []string{"智能体路由", "模型矩阵"},
 			},
 			{
-				pageID:    "swarm",
-				wantFirst: "开关",
-			},
-			{
-				pageID:     "steward",
-				wantTitles: []string{"值守与安静时段", "高级"},
+				pageID:     "swarm",
+				wantFirst:  "核心",
+				wantTitles: []string{"总管", "值守与安静时段", "高级"},
 			},
 			{
 				pageID:     "extensions",
-				wantTitles: []string{"高级设置"},
+				wantTitles: []string{"高级设置", "Artifact"},
 			},
 			{
-				pageID:     "workbench",
-				wantTitles: []string{"看板 MCP 工具", "终端与预览"},
+				pageID:     "sourceControl",
+				wantTitles: []string{"提交", "工作区与工作树", "看板与任务", "自动化"},
+			},
+			{
+				pageID:     "data",
+				wantTitles: []string{"存储清理", "备份与恢复", "数据目录", "高级 · 自动清理策略"},
 			},
 		}
 		for _, tc := range cases {
@@ -101,7 +102,7 @@ func TestSettingsRedesignSections(t *testing.T) {
 		}{
 			{
 				pageID:       "conversation",
-				sectionTitle: "消息与排队",
+				sectionTitle: "输入与发送",
 				wantLastID:   "row-quick-replies",
 				wantLastName: "快捷回复",
 			},

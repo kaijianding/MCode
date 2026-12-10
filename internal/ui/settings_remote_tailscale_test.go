@@ -22,12 +22,12 @@ func TestRemoteTailscale_MergedRows(t *testing.T) {
 			t.Errorf("Tailscale 行 = %v，期望 %v", got, want)
 		}
 	}
-	check("row-remote-tailscale-hostname", "row-remote-tailscale-reset")
+	check()
 	if got := remoteTailscaleResetStatus(st, false); got != "需先启动远程控制服务" {
 		t.Errorf("服务关闭时重置状态 = %q", got)
 	}
 	st.remote.status.State = RemoteStateRunning
-	check("row-remote-tailscale-enabled", "row-remote-tailscale-hostname", "row-remote-tailscale-reset")
+	check("row-remote-tailscale-enabled")
 	st.cfg.Remote.TailscaleOn = tailscaleBool(true)
 	st.remote.tailscaleStatus = RemoteTailscaleStatus{State: RemoteTailscaleLoginRequired, AuthURL: "https://example.com/auth"}
 	check("row-remote-tailscale-enabled", "row-remote-tailscale-state", "row-remote-tailscale-login", "row-remote-tailscale-hostname", "row-remote-tailscale-reset")

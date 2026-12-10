@@ -123,23 +123,23 @@ func TestStewardSettings_NotInSwarm(t *testing.T) {
 }
 
 func TestStewardNav_Searchable(t *testing.T) {
-	var steward *settingsNavDef
+	var swarm *settingsNavDef
 	pages := settingsPages()
 	for i := range pages {
-		if pages[i].id == "steward" {
-			steward = &pages[i]
+		if pages[i].id == "swarm" {
+			swarm = &pages[i]
 		}
 	}
-	if steward == nil || steward.title != "总管" {
-		t.Fatalf("设置导航缺少总管页")
+	if swarm == nil || swarm.title != "编排与总管" {
+		t.Fatalf("设置导航缺少编排与总管页")
 	}
 	for _, q := range []string{"默默", "昵称", "总管", "steward"} {
-		matched := strings.Contains(strings.ToLower(steward.title), strings.ToLower(q)) || strings.Contains(strings.ToLower(steward.id), strings.ToLower(q))
-		for _, kw := range steward.keywords {
+		matched := strings.Contains(strings.ToLower(swarm.title), strings.ToLower(q)) || strings.Contains(strings.ToLower(swarm.id), strings.ToLower(q))
+		for _, kw := range swarm.keywords {
 			matched = matched || strings.Contains(strings.ToLower(kw), strings.ToLower(q))
 		}
 		if !matched {
-			t.Fatalf("设置导航搜索 %q 未命中总管页关键词，关键词为 %v", q, steward.keywords)
+			t.Fatalf("设置导航搜索 %q 未命中总管相关关键词，关键词为 %v", q, swarm.keywords)
 		}
 	}
 }
@@ -233,10 +233,11 @@ func TestSettingsSteward_PageOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.OpenPage("steward")
-	tt := ui.NewTester(func() { renderPageSteward(st) }, 1000, 4000)
-	if id, _ := settingsTreeSheetState(st); st.currentPage != "steward" || id != "" {
+	tt := ui.NewTester(func() { renderPageSwarm(st) }, 1000, 4000)
+	if id, _ := settingsTreeSheetState(st); st.currentPage != "swarm" || id != "" {
 		t.Fatalf("页面或面板不正确: %s/%s", st.currentPage, id)
 	}
+	waitFor(t, tt, func() bool { return hasText(tt, "切换启用总管") })
 	if err := tt.Click("切换启用总管"); err != nil {
 		t.Fatal(err)
 	}

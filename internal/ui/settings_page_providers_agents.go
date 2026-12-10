@@ -2260,6 +2260,8 @@ func renderNativeProviderBinRow(st *SettingsState, id string) {
 				st.noteTextEdit()
 			})
 		})
+		renderSettingsDivider("div-codex-bee-history")
+		renderCodexBeeHistoryRow(st)
 	}
 }
 

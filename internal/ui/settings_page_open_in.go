@@ -17,9 +17,9 @@ func init() {
 	sheetOpenIn.Footer = func(st *SettingsState) { renderOpenInSheetFooter(st) }
 }
 
-// settingsPageOpenIn 是设置面板里「打开方式」所在页的导航 id；打开方式已并入「工作台」页，
+// settingsPageOpenIn 是设置面板里「打开方式」所在页的导航 id；打开方式已并入「通用」页，
 // 页面注册与渲染分支见 settings.go。
-const settingsPageOpenIn = "workbench"
+const settingsPageOpenIn = "general"
 
 // openInPageState 维护「打开方式」页的表单状态，只在 UI 线程读写。
 type openInPageState struct {

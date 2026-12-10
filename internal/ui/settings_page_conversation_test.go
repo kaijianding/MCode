@@ -63,11 +63,11 @@ func TestSettingsPageConversation_Tree(t *testing.T) {
 		texts[text] = true
 	}
 	for _, want := range []string{
-		"回复与思考", "消息与排队", "保留与归档",
+		"回复与思考", "输入与发送", "指令与上下文", "保留与归档",
 		"显示思考过程", "自动折叠思考过程", "简洁 AI 回复",
-		"运行中排队消息", "新消息插入当前回合", "发送消息快捷键", "附件数量上限", "发送后置顶消息", "用尽限额后自动继续",
-		"删除会话前确认", "快捷回复", "已归档会话", "无消息多少天后自动休眠",
-		"高级", "恢复旧会话前询问压缩", "自动压缩历史消息",
+		"运行中发消息", "发送消息快捷键", "用尽限额后自动继续",
+		"快捷回复", "AGENTS.md", "注入项目说明", "已归档会话", "无消息多少天后自动休眠",
+		"高级",
 		// 两个发送快捷键直接显示。
 		"Enter", "Shift+Enter",
 	} {
@@ -119,7 +119,8 @@ func TestSettingsPageConversation_Tree(t *testing.T) {
 func TestLogRetentionControl(t *testing.T) {
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, nil)
-	tt := conversationSheetsTester(st)
+	setSettingsSectionExpandedFor(st, "advanced.data", true)
+	tt := ui.NewTester(func() { renderSettingsTreePage(st, pageData) }, 1000, 3000)
 
 	if !hasText(tt, "90 天") {
 		t.Fatalf("默认 90 天未显示: %v", tt.Texts())

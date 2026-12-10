@@ -122,13 +122,10 @@ var settingsLegacyItemDefs = []settingsItem{
 	{ID: "row-theme-font-terminal", Page: "appearance", Sheet: "themes", SectionKey: "setCoreThemeSecFontSize", TitleKey: "setCoreThemeFontTerminal", Aliases: []string{"terminal"}, AliasKeys: []string{"setCoreThemeSecFontSize", "setCoreAliasTheme", "setCoreSecAppearanceFonts", "setCoreAliasScale"}},
 	{ID: "row-theme-font-editor", Page: "appearance", Sheet: "themes", SectionKey: "setCoreThemeSecFontSize", TitleKey: "setCoreThemeFontEditor", Aliases: []string{"editor"}, AliasKeys: []string{"setCoreThemeSecFontSize", "setCoreAliasTheme", "setCoreSecAppearanceFonts", "setCoreAliasScale"}},
 	// ---- 工作台：打开方式（按应用循环的模板行） ----
-	{ID: "row-openin-", Page: "workbench", Sheet: "open-in", SectionKey: "setCoreSheetOpenIn", TitleKey: "setCoreSheetOpenIn", AliasKeys: []string{"setCoreAliasApp", "setCoreAliasExternalEditor"}, Dynamic: true},
+	{ID: "row-openin-", Page: "general", Sheet: "open-in", SectionKey: "setCoreSheetOpenIn", TitleKey: "setCoreSheetOpenIn", AliasKeys: []string{"setCoreAliasApp", "setCoreAliasExternalEditor"}, Dynamic: true},
 	// ---- 工作台：快捷回复（列表区） ----
 	{ID: "block-quick-replies", Page: "conversation", Sheet: "quick-replies", SectionKey: "setCoreSheetQuickReplies", TitleKey: "setCoreSheetQuickReplies", AliasKeys: []string{"setCoreSheetQuickReplies", "setCoreAliasTemplate", "setCoreAliasInputBox"}, Block: true},
 
-	// ---- 编排：子代理完成时（其余编排行已迁入页面树） ----
-	{ID: "row-swarm-review-bees", Page: "swarm", SectionKey: "setCoreIdxSecSwarmDone", TitleKey: "setCoreIdxRowSwarmReviewBees", AliasKeys: []string{"setCoreAliasReview", "setCoreAliasAIReview", "setCoreAliasMerge", "setCoreAliasChanges"}},
-	{ID: "row-swarm-review-model", Page: "swarm", SectionKey: "setCoreIdxSecSwarmDone", TitleKey: "setCoreIdxRowSwarmReviewModel", AliasKeys: []string{"setCoreIdxRowSwarmReviewModel", "setCoreIdxSecModel", "setCoreAliasAuto"}},
 	// ---- 编排：存储 ----
 	// ---- 编排：档位（列表区） ----
 
@@ -177,6 +174,7 @@ var settingsLegacyItemDefs = []settingsItem{
 	// ---- 模型与供应商：供应商账号（其他登录方式） ----
 	{ID: "row-claude-bin", Page: "models", Sheet: "provider", SectionKey: "setCoreIdxSecCLI", TitleKey: "setCoreIdxRowClaudeBin", AliasKeys: []string{"setCoreIdxRowBinPath", "setCoreSheetProvider"}},
 	{ID: "row-codex-bin", Page: "models", Sheet: "provider", SectionKey: "setCoreIdxSecCLI", TitleKey: "setCoreIdxRowCodexBin", AliasKeys: []string{"setCoreIdxRowBinPath", "setCoreSheetProvider"}},
+	{ID: "row-swarm-archives-codex-bees", Page: "models", Sheet: "provider", SectionKey: "setCoreIdxSecCLI", TitleKey: "setPageSwarmCodexHistory", AliasKeys: []string{"setPageSwarmCodexKeep", "setPageSwarmCodexArchive"}},
 	// ---- 模型与供应商：自定义 Endpoints / 本地网关 ----
 	{ID: "row-ep-form-name", Page: "models", Sheet: "provider-add", SectionKey: "setCoreIdxSecCustomEndpoint", TitleKey: "setCoreThemeRowName", Aliases: []string{"endpoint"}, AliasKeys: []string{"setCoreIdxSecMagpieGateway", "setCoreAliasName"}},
 	{ID: "row-ep-form-baseurl", Page: "models", Sheet: "provider-add", SectionKey: "setCoreIdxSecCustomEndpoint", TitleKey: "setCoreIdxRowBaseURL", Aliases: []string{"endpoint", "host"}, AliasKeys: []string{"setCoreIdxSecMagpieGateway"}},
@@ -198,7 +196,6 @@ var settingsLegacyItemDefs = []settingsItem{
 
 	// ---- 关于 ----
 	{ID: "row-about-version", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setCoreIdxRowAboutVersion", AliasKeys: []string{"setCoreAliasBuild"}},
-	{ID: "row-about-datadir", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setCoreIdxRowAboutDataDir", AliasKeys: []string{"setCoreAliasDirectory", "setCoreAliasPath", "setCoreAliasStorage"}},
 	{ID: "row-about-update", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setCoreIdxRowAboutUpdate", AliasKeys: []string{"setCoreAliasUpdate", "setCoreAliasNewVersion"}},
 	{ID: "row-about-auto-update", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setCoreIdxRowAboutAutoUpdate", AliasKeys: []string{"setCoreAliasUpdate", "setCoreAliasNewVersion"}},
 	{ID: "row-about-diag", Page: "about", SectionKey: "setCoreIdxSecAboutMCode", TitleKey: "setCoreIdxRowAboutDiag", AliasKeys: []string{"setCoreAliasLogs", "setCoreAliasDiagnostics", "setCoreAliasFeedback"}},
@@ -483,7 +480,7 @@ func settingsItemProviderSheet(id string) string {
 		return "agy"
 	case id == "row-claude-bin":
 		return "claude"
-	case id == "row-codex-bin":
+	case id == "row-codex-bin", id == "row-swarm-archives-codex-bees":
 		return "codex"
 	}
 	return ""

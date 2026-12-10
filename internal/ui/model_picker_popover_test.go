@@ -64,7 +64,7 @@ func TestModelPicker_RemoveButtonCallsClient(t *testing.T) {
 	clickWhenSettled(t, tt, "移除收藏 Claude Sonnet")
 	waitFor(t, tt, func() bool {
 		pins, _, err := fake.ModelList(context.Background())
-		return err == nil && len(pins) == 0 && hasText(tt, "尚未选择模型") && !hasText(tt, "Sonnet")
+		return err == nil && len(pins) == 0 && hasText(tt, "尚未选择模型") && !hasText(tt, "移除收藏 Claude Sonnet")
 	})
 }
 
@@ -176,9 +176,9 @@ func TestModelPicker_PopoverClosesOnEscapeAndOutsideClick(t *testing.T) {
 	search := "input-provider-models-search-models-add-pin"
 	openPicker := func() {
 		clickWhenSettled(t, tt, "添加收藏")
-		waitFor(t, tt, func() bool { _, ok := tt.Find(search); return ok && hasText(tt, "Sonnet") })
+		waitFor(t, tt, func() bool { _, ok := tt.Find(search); return ok && hasText(tt, "sonnet") })
 	}
-	closed := func() bool { _, ok := tt.Find(search); return !ok && !hasText(tt, "Sonnet") }
+	closed := func() bool { _, ok := tt.Find(search); return !ok && !hasText(tt, "sonnet") }
 	openPicker()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()

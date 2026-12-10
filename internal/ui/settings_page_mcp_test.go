@@ -273,12 +273,12 @@ func TestMCPServerRowShowsProbeError(t *testing.T) {
 	})
 }
 
-// clickExtensionsMCPTab 点击设置导航中的「扩展」并切换到「MCP 服务」分段。
+// clickExtensionsMCPTab 点击设置导航中的「扩展与记忆」并切换到「MCP 服务」分段。
 func clickExtensionsMCPTab(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	waitFor(t, tt, func() bool { return hasText(tt, "扩展") })
-	if err := tt.Click("扩展"); err != nil {
-		t.Fatalf("click '扩展' failed: %v", err)
+	waitFor(t, tt, func() bool { return hasText(tt, "扩展与记忆") })
+	if err := tt.Click("扩展与记忆"); err != nil {
+		t.Fatalf("click '扩展与记忆' failed: %v", err)
 	}
 	waitFor(t, tt, func() bool { return hasText(tt, "MCP 服务") })
 	if err := tt.Click("MCP 服务"); err != nil {

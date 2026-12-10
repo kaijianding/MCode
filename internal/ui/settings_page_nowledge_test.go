@@ -220,7 +220,6 @@ func TestSettingsSectionCollapsed_MemoryAdvanced(t *testing.T) {
 		t.Fatalf("记忆页缺少折叠标题「高级设置」: %v", tt.Texts())
 	}
 	advancedRows := []string{
-		"向新会话说明记忆工具用法",
 		"Working Memory 字数上限",
 		"同步编排子代理会话",
 		"同步自动化运行会话",
@@ -252,7 +251,7 @@ func TestSettingsSectionCollapsed_MemoryAdvanced(t *testing.T) {
 	}
 
 	// 收起后通过搜索跳转字段强制展开。
-	setSettingsSectionExpanded(advancedMemory.ID, false)
+	setSettingsSectionExpandedFor(st, advancedMemory.ID, false)
 	st.mu.Lock()
 	st.jumpToItemID = "row-nowledge-working-memory-budget"
 	st.highlightItemID = "row-nowledge-working-memory-budget"

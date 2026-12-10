@@ -176,13 +176,14 @@ func TestUIReview25_SettingsNarrow640_SourceControl(t *testing.T) {
 }
 
 func TestUIReview25_SettingsNarrow640_Workbench(t *testing.T) {
-	tt, _ := newUIReview25SettingsTester(t, "workbench", 640, 700, nil)
-	assertUIReview25DetailBounds(t, tt, 640, "设置卡片 workbench.instructions")
-	assertUIReview25DetailBounds(t, tt, 640, "设置卡片 workbench.terminal")
+	tt, _ := newUIReview25SettingsTester(t, "conversation", 640, 700, nil)
+	assertUIReview25DetailBounds(t, tt, 640, "设置卡片 conversation.instructions")
 	area := uiReview25AccessOnScreen(t, tt, ui.RoleTextField, "AGENTS.md")
 	if area.Bounds.W < 100 {
 		t.Fatalf("640 AGENTS.md 宽度过窄: %+v", area.Bounds)
 	}
+	ttGen, _ := newUIReview25SettingsTester(t, "general", 640, 700, nil)
+	assertUIReview25DetailBounds(t, ttGen, 640, "设置卡片 general.external")
 }
 
 func TestUIReview25_SettingsNarrow640_Nowledge(t *testing.T) {
@@ -211,7 +212,7 @@ func TestUIReview25_SettingsNarrow640_Nowledge(t *testing.T) {
 func TestUIReview25_SettingsNarrow640_GeneralAndAppearanceAndThemesSlider(t *testing.T) {
 	t.Run("通用页下拉", func(t *testing.T) {
 		tt, _ := newUIReview25SettingsTester(t, "general", 640, 700, nil)
-		assertUIReview25DetailBounds(t, tt, 640, "设置卡片 general.permissions")
+		assertUIReview25DetailBounds(t, tt, 640, "设置卡片 general.basic")
 	})
 
 	t.Run("外观页主题分节", func(t *testing.T) {

@@ -255,7 +255,14 @@ func TestSettingsRemote_DevicesStackVertically(t *testing.T) {
 	}
 	fake.mu.Unlock()
 
-	tt := newRemoteSettingsTester(t, Root(fake, WithSettings(settingsTestDir(t), nil)), 1000, 700)
+	dataDir := settingsTestDir(t)
+	if err := config.Update(dataDir, func(cfg *config.Config) error {
+		cfg.Remote.Enabled = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tt := newRemoteSettingsTester(t, Root(fake, WithSettings(dataDir, nil)), 1000, 700)
 	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
@@ -305,6 +312,12 @@ func TestSettingsRemote_RevokeDevice(t *testing.T) {
 	fake.mu.Unlock()
 
 	dataDir := settingsTestDir(t)
+	if err := config.Update(dataDir, func(cfg *config.Config) error {
+		cfg.Remote.Enabled = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	tt := newRemoteSettingsTester(t, Root(fake, WithSettings(dataDir, nil)), 1000, 700)
 
 	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
@@ -352,6 +365,12 @@ func TestSettingsRemote_DevicesError(t *testing.T) {
 	fake.mu.Unlock()
 
 	dataDir := settingsTestDir(t)
+	if err := config.Update(dataDir, func(cfg *config.Config) error {
+		cfg.Remote.Enabled = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	tt := newRemoteSettingsTester(t, Root(fake, WithSettings(dataDir, nil)), 1000, 700)
 
 	waitFor(t, tt, func() bool { return hasText(tt, "设置") })
@@ -545,7 +564,14 @@ func TestSettingsRemote_DevicesRichInfo(t *testing.T) {
 	}
 	fake.mu.Unlock()
 
-	tt := openRemoteSettingsPage(t, fake, t.TempDir())
+	dataDir := t.TempDir()
+	if err := config.Update(dataDir, func(cfg *config.Config) error {
+		cfg.Remote.Enabled = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tt := openRemoteSettingsPage(t, fake, dataDir)
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "iPhone · iOS 18.7 · Safari") &&
 			hasText(tt, "配对于 ") &&
@@ -958,17 +984,27 @@ func TestSettingsRemote_StoppedHidesRuntimeSections(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tt := openRemoteSettingsPage(t, fake, dataDir)
+	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
+	tt.Resize(1000, 4000)
 
+	// 开关关闭且停服时仅显示服务状态，其余分区按渐进披露收起。
+	waitFor(t, tt, func() bool { return hasText(tt, "服务状态") && hasText(tt, "已停止") })
+	for _, hidden := range []string{"暂无已授权设备", "Tailscale", "监听端口", "额外允许的访问域名", "入口地址", "手机推送"} {
+		if hasText(tt, hidden) {
+			t.Errorf("未开启远程开关且停服时不应显示 %q", hidden)
+		}
+	}
+
+	// 开启远程开关（服务仍处于停止状态）后常驻卡片出现，运行态入口与推送仍隐藏。
+	commitSettingsControl(st, func(cfg *config.Config) { cfg.Remote.Enabled = true })
+	st.setSettingsAdvancedOpen("remote", true)
 	waitFor(t, tt, func() bool {
-		return hasText(tt, "服务状态") && hasText(tt, "设备") && hasText(tt, "网络") && hasText(tt, "Tailscale") && hasText(tt, "监听端口") && hasText(tt, "额外允许的访问域名") && hasText(tt, "节点名称") && hasText(tt, "重置节点")
+		return hasText(tt, "设备") && hasText(tt, "暂无已授权设备") && hasText(tt, "Tailscale") && hasText(tt, "自定义域名 HTTPS") && hasText(tt, "监听端口") && hasText(tt, "额外允许的访问域名")
 	})
 	if hasText(tt, "安全说明") {
 		t.Error("安全说明是只读说明文字，已从远程页删除")
 	}
-	// 停服仍保留已授权设备列表（空态提示）。
-	waitFor(t, tt, func() bool { return hasText(tt, "暂无已授权设备") })
-	for _, gone := range []string{"入口地址", "通过 Tailscale 访问", "自定义域名 HTTPS", "手机推送"} {
+	for _, gone := range []string{"入口地址", "连接状态", "手机推送"} {
 		if hasText(tt, gone) {
 			t.Errorf("服务停止时不应显示运行态内容 %q", gone)
 		}
@@ -1180,19 +1216,24 @@ func TestSettingsPageRemote_Tree(t *testing.T) {
 
 	dataDir := settingsTestDir(t)
 	cfg := config.Defaults()
+	tsOn := true
 	cfg.Remote.Enabled = true
+	cfg.Remote.TailscaleOn = &tsOn
+	cfg.Remote.TLSListen = ":43443"
 	if err := config.Save(dataDir, cfg); err != nil {
 		t.Fatal(err)
 	}
 
 	tt, st := openRemoteSettingsPageState(t, fake, dataDir)
+	tt.Resize(1000, 4000)
+	st.setSettingsAdvancedOpen("remote", true)
 
-	for _, want := range []string{"服务状态", "设备", "网络", "Tailscale", "自定义域名 HTTPS", "手机推送"} {
+	for _, want := range []string{"服务状态", "设备", "局域网与推送", "Tailscale", "自定义域名 HTTPS", "高级"} {
 		title := want
 		waitFor(t, tt, func() bool { return hasText(tt, title) })
 	}
 
-	// 原高级区（端口、hosts、TLS 端口与令牌、Tailscale 节点名与重置）无需展开就能看到。
+	// 开启对应开关并展开高级后，可见端口、hosts、TLS 与 Tailscale 节点设置行。
 	for _, want := range []string{"监听端口", "额外允许的访问域名", "HTTPS 端口", "Cloudflare API 令牌", "节点名称", "重置节点"} {
 		if _, ok := tt.Find(want); !ok {
 			t.Errorf("页面树上应直接显示 %q：%v", want, tt.Texts())

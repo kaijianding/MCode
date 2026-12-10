@@ -153,16 +153,16 @@ func TestSettingsConversation_AutoDormantDaysRow(t *testing.T) {
 		t.Fatalf("click '设置' failed: %v", err)
 	}
 	waitFor(t, tt, func() bool {
-		return hasText(tt, "会话")
+		return hasText(tt, "会话与指令")
 	})
-	if err := tt.Click("会话"); err != nil {
-		t.Fatalf("click '会话' failed: %v", err)
+	if err := tt.Click("会话与指令"); err != nil {
+		t.Fatalf("click '会话与指令' failed: %v", err)
 	}
 	settingsRevealInDetail(t, tt, "7 天")
 
 	// 默认 nil 视为 7 天，选择器显示“7 天”
 	waitFor(t, tt, func() bool {
-		return hasText(tt, "自动休眠") && hasText(tt, "无消息多少天后自动休眠") && hasText(tt, "7 天")
+		return hasText(tt, "保留与归档") && hasText(tt, "无消息多少天后自动休眠") && hasText(tt, "7 天")
 	})
 
 	// 改为 14 天

@@ -308,7 +308,7 @@ func renderAboutChangelog(st *SettingsState) {
 	})
 }
 
-// aboutFooterRows 是关于页底部的六行声明：版本号与数据目录常驻，
+// aboutFooterRows 是关于页底部的五行声明：版本号常驻，
 // 其余项只在客户端或运行环境支持对应能力时出现。
 var aboutFooterRows = []setting{
 	{ID: "row-about-version", TitleKey: "setExtAboutVersion", Control: custom(renderAboutVersionValue)},
@@ -316,7 +316,6 @@ var aboutFooterRows = []setting{
 	{ID: "row-about-auto-update", TitleKey: "setExtAboutAutoUpdate", Control: toggle(ptr(func(c *config.Config) **bool { return &c.AutoCheckUpdate }, true))},
 	{ID: "row-about-diag", TitleKey: "setExtAboutExportDiag", Control: custom(renderAboutDiagnosticsControls)},
 	{ID: "row-about-cli", TitleKey: "setExtAboutCLI", Aliases: []string{"mcode", "cli", "PATH"}, AliasKeys: []string{"setExtCLI", "setCoreThemeFontTerminal"}, Control: custom(renderAboutCLIControls)},
-	{ID: "row-about-datadir", TitleKey: "setExtAboutDataDir", Control: custom(renderAboutDataDirValue)},
 }
 
 // aboutFooterRowVisible 报告一行在当前能力快照下是否出现。
@@ -343,8 +342,6 @@ func aboutRowDivider(id string) string {
 		return "div-about-diag"
 	case "row-about-cli":
 		return "div-about-cli"
-	case "row-about-datadir":
-		return "div-about-1"
 	}
 	return ""
 }

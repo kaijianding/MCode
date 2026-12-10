@@ -24,8 +24,8 @@ func TestSettingsReactiveCleanShell(t *testing.T) {
 	}
 	tt.Advance(20 * time.Millisecond)
 
-	// 依次切到通用、会话、外观、关于页
-	for _, page := range []string{"通用", "会话", "外观"} {
+	// 依次切到通用、会话与指令、外观页
+	for _, page := range []string{"通用", "会话与指令", "外观"} {
 		waitFor(t, tt, func() bool { return hasText(tt, page) })
 		if err := tt.Click(page); err != nil {
 			t.Fatalf("click %q failed: %v", page, err)

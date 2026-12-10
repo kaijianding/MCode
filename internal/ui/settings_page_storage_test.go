@@ -62,7 +62,8 @@ func TestSettingsStoragePage_GroupsAndDefaultAllSelected(t *testing.T) {
 		"7.5 KB",
 		"总占用 10 KB",
 		"移到废纸篓（7.5 KB）",
-		"Worktree 清理",
+		"备份与恢复",
+		"数据目录",
 	} {
 		if !hasText(tt, want) {
 			t.Fatalf("页面缺少 %q，实际文本: %v", want, tt.Texts())
@@ -161,7 +162,7 @@ func TestSettingsStoragePage_NoNextFrameAfterClockAdvances(t *testing.T) {
 	}
 }
 
-func TestSettingsStoragePage_CleanConfirmAndWorktreeNav(t *testing.T) {
+func TestSettingsStoragePage_CleanConfirmAndDataSections(t *testing.T) {
 	fake := NewFakeClient()
 	fake.SetStorageReport(StorageReport{
 		TotalBytes: 8192,
@@ -188,14 +189,11 @@ func TestSettingsStoragePage_CleanConfirmAndWorktreeNav(t *testing.T) {
 		return len(fake.StorageCleanCalls()) == 1 && hasText(tt, "没有可清理的内容")
 	})
 
-	if err := tt.Click("Worktree 清理"); err != nil {
-		t.Fatalf("点击 Worktree 清理失败: %v", err)
+	if !hasText(tt, "备份与恢复") || !hasText(tt, "数据目录") {
+		t.Fatalf("数据与存储页缺少备份或数据目录分节: %v", tt.Texts())
 	}
-	tt.Frame()
-	st.mu.Lock()
-	page, sheet := st.currentPage, st.openSheet
-	st.mu.Unlock()
-	if page != "sourceControl" || sheet != "worktree" {
-		t.Fatalf("跳转目标错误: page=%q sheet=%q, want sourceControl/worktree", page, sheet)
+	if hasText(tt, "Worktree 清理") {
+		t.Fatalf("Worktree 清理不应留在数据与存储页: %v", tt.Texts())
 	}
+	_ = st
 }

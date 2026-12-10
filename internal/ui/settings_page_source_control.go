@@ -1,19 +1,45 @@
 package mcodeui
 
 import (
-	"fmt"
+	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"mcode/internal/config"
 	"mcode/internal/git"
+	"mcode/internal/locale"
 )
 
-// advancedSourceControl 是版本控制的高级设置。
+type sourceControlTab int
+
+const (
+	sourceControlTabGit sourceControlTab = iota
+	sourceControlTabKanban
+)
+
+func generateCommitMessageVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	return st.cfg.SourceControl.GenerateCommitMessageEnabled()
+}
+
+func cloneIgnoredPatternsVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	return git.CloneIgnoredSupported() && st.cfg.SourceControl.CloneIgnoredOnWorktreeEnabled()
+}
+
+// advancedSourceControl 是 Git 与工作树的高级设置。
 var advancedSourceControl = settingsSection{
-	ID:       "advanced.sourceControl",
-	Title:    "版本控制高级",
-	TitleKey: "setExtScSecAdvanced",
+	ID:        "advanced.sourceControl",
+	Title:     "高级",
+	TitleKey:  "setExtScSecAdvanced",
+	Collapsed: true,
 	Rows: []setting{
 		{
 			ID:       "row-sc-init-submodules",
@@ -45,29 +71,27 @@ var advancedSourceControl = settingsSection{
 			TitleKey: "setExtScClonePatterns",
 			Aliases:  []string{"工作树", "克隆", "目录", "glob", "node_modules", "逗号", "通配"},
 			Lock:     "clone-ignored-on-worktree",
-			Enabled: func(st *SettingsState) bool {
-				return git.CloneIgnoredSupported() && st.cfg.SourceControl.CloneIgnoredOnWorktreeEnabled()
-			},
-			Control: gitPatternsControl{},
+			Visible:  cloneIgnoredPatternsVisible,
+			Control:  gitPatternsControl{},
 		},
 	},
 }
 
 var pageSourceControl = settingsPage{
 	ID:       "sourceControl",
-	Title:    "版本与存储",
+	Title:    "Git 与看板",
 	TitleKey: "setCoreNavSourceControl",
 	Icon:     IconGitBranch(),
 	Keywords: []string{
 		"git", "commit", "titles", "text generation", "clone",
 		"repository", "repositories", "repo",
 		"版本控制", "仓库", "分支", "worktree", "工作树",
-		"存储", "清理", "空间", "storage", "cleanup", "trash", "废纸篓", "日志", "补丁", "会话残留",
+		"kanban", "board", "task", "tasks", "automation", "sleep", "看板", "任务", "自动化", "唤醒",
 	},
 	Sections: []settingsSection{
 		{
 			ID:       "sourceControl.commit",
-			Title:    "提交信息生成",
+			Title:    "提交",
 			TitleKey: "setExtScSecCommit",
 			Rows: []setting{
 				{
@@ -89,55 +113,8 @@ var pageSourceControl = settingsPage{
 					TitleKey: "setExtScCommitInstructions",
 					Aliases:  []string{"提交", "commit", "规范", "指令", "prompt"},
 					Lock:     "commit-instructions",
+					Visible:  generateCommitMessageVisible,
 					Control:  commitInstructionsControl{},
-				},
-				{
-					ID:       "row-sc-commit-model",
-					TitleKey: "setExtScCommitModel",
-					Aliases:  []string{"模型", "model", "utility", "会话标题", "提交"},
-					Control: resettableCustomControl{
-						renderFn: func(st *SettingsState, s setting) {
-							pickerKey := ui.NewMemo(func() string {
-								st.domainSignal(settingsDomainPage).Get()
-								st.domainSignal(settingsDomainCfg).Get()
-								st.domainSignal(settingsDomainProviders).Get()
-								catalog := settingsModelPickerCatalog(st)
-								sel := modelSelectionFromConfig(st.cfg.SourceControl.CommitMessageModel)
-								sel = resolveModelPickerSelection(catalog.Providers, sel, func() { st.publish(settingsDomainPage) })
-								return fmt.Sprintf("%s|%s|%s|%t|%d", sel.Provider, sel.Model, sel.Effort, sel.Fast, len(catalog.Providers))
-							})
-							ui.DynamicOn(pickerKey.Get, func(_ string) {
-								catalog := settingsModelPickerCatalog(st)
-								providers := catalog.Providers
-								sel := modelSelectionFromConfig(st.cfg.SourceControl.CommitMessageModel)
-								sel = resolveModelPickerSelection(providers, sel, func() { st.publish(settingsDomainPage) })
-								renderModelPicker(catalog.apply(ModelPickerProps{
-									Mode:         ModelPickerSimple,
-									KeyPrefix:    "sc-commit-",
-									ScopeKey:     "sc-commit",
-									Selection:    sel,
-									CapsuleLabel: modelShortDisplayName(providers, sel.Provider, sel.Model),
-									Tooltip:      modelCapsuleFullNameTip(s.resolved().Title, providers, sel),
-									OnPickModel: func(_ ModelPickerSide, prov ProviderInfo, m ModelInfo) {
-										saveCommitMessageModel(st, ModelSelection{Provider: prov.ID, Model: m.ID, Effort: sel.Effort, Fast: sel.Fast})
-									},
-									OnEffort: func(_ ModelPickerSide, effort string) {
-										saveCommitMessageModel(st, ModelSelection{Provider: sel.Provider, Model: sel.Model, Effort: effort, Fast: sel.Fast})
-									},
-									OnToggleFast: func(ModelPickerSide) {
-										saveCommitMessageModel(st, ModelSelection{Provider: sel.Provider, Model: sel.Model, Effort: sel.Effort, Fast: !sel.Fast})
-									},
-									OnReset: func(ModelPickerSide) {
-										saveCommitMessageModel(st, ModelSelection{Provider: sel.Provider, Model: sel.Model})
-									},
-									Invalidate: func() { st.publish(settingsDomainPage) },
-								}))
-							})
-						},
-						resetFn: func(cfg *config.Config) {
-							cfg.SourceControl.CommitMessageModel = config.ModelSelectionConfig{}
-						},
-					},
 				},
 			},
 		},
@@ -188,36 +165,117 @@ var pageSourceControl = settingsPage{
 				},
 			},
 		},
-		{
-			ID:       "sourceControl.toolbar",
-			Title:    "工具栏",
-			TitleKey: "setExtScSecToolbar",
-			Rows: []setting{
-				{
-					ID:       "row-sc-show-change-badge",
-					TitleKey: "setExtScShowChangeBadge",
-					Aliases:  []string{"角标", "徽标", "badge", "改动数", "Git 按钮", "数量"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.ShowChangeBadge }, true)),
-				},
-				{
-					ID:       "row-sc-auto-fetch",
-					TitleKey: "setExtScAutoFetch",
-					Aliases:  []string{"fetch", "抓取", "远端", "同步", "git"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.SourceControl.AutoFetch }, true)),
-				},
-			},
-		},
 		advancedSourceControl,
 	},
 }
 
+var sourceControlGitSectionCount int
+
 func init() {
-	pageSourceControl.Sections = append(pageSourceControl.Sections, storageCleanupSection)
+	sourceControlGitSectionCount = len(pageSourceControl.Sections)
+	pageSourceControl.Sections = append(pageSourceControl.Sections, kanbanSections...)
+	pageSourceControl.Sections = append(pageSourceControl.Sections, advancedKanban)
 	settingsTreePageDefs = append(settingsTreePageDefs, pageSourceControl)
 }
 
+func sourceControlTabValid(tab sourceControlTab) sourceControlTab {
+	if tab < sourceControlTabGit || tab > sourceControlTabKanban {
+		return sourceControlTabGit
+	}
+	return tab
+}
+
+func sourceControlTabSections(tab sourceControlTab) []settingsSection {
+	if tab == sourceControlTabKanban {
+		return pageSourceControl.Sections[sourceControlGitSectionCount:]
+	}
+	return pageSourceControl.Sections[:sourceControlGitSectionCount]
+}
+
+func sourceControlTabForRowID(id string) (sourceControlTab, bool) {
+	if id == "" {
+		return 0, false
+	}
+	if strings.HasPrefix(id, "row-kanban-") || strings.HasPrefix(id, "row-tasks-") || id == "row-automation-prevent-sleep" {
+		return sourceControlTabKanban, true
+	}
+	if strings.HasPrefix(id, "row-sc-") {
+		return sourceControlTabGit, true
+	}
+	return 0, false
+}
+
+func sourceControlTabForTarget(id, section string) (sourceControlTab, bool) {
+	if strings.HasPrefix(section, "workbench.") || section == "advanced.kanban" {
+		return sourceControlTabKanban, true
+	}
+	if tab, ok := sourceControlTabForRowID(id); ok {
+		return tab, true
+	}
+	return sourceControlTabGit, true
+}
+
+func syncSourceControlTab(st *SettingsState) sourceControlTab {
+	if st == nil {
+		return sourceControlTabGit
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if tab, ok := sourceControlTabForRowID(st.jumpToItemID); ok {
+		st.sourceControlTab = tab
+	} else if tab, ok := sourceControlTabForRowID(st.highlightItemID); ok {
+		st.sourceControlTab = tab
+	}
+	st.sourceControlTab = sourceControlTabValid(st.sourceControlTab)
+	return st.sourceControlTab
+}
+
+func setSourceControlTab(st *SettingsState, tab sourceControlTab) {
+	if st == nil {
+		return
+	}
+	tab = sourceControlTabValid(tab)
+	st.mu.Lock()
+	changed := st.sourceControlTab != tab
+	st.sourceControlTab = tab
+	if targetTab, ok := sourceControlTabForRowID(st.jumpToItemID); ok && targetTab != tab {
+		st.jumpToItemID = ""
+	}
+	if targetTab, ok := sourceControlTabForRowID(st.highlightItemID); ok && targetTab != tab {
+		st.highlightItemID = ""
+	}
+	st.mu.Unlock()
+	if changed {
+		st.publish(settingsDomainPage)
+	}
+}
+
 func renderPageSourceControl(st *SettingsState) {
-	renderSettingsTreePage(st, pageSourceControl)
+	st.bindUI(ui.Current())
+	tab := syncSourceControlTab(st)
+	selected := ui.NewSignal(int(tab))
+	ui.Watch(func() int {
+		st.domainSignal(settingsDomainPage).Get()
+		return int(syncSourceControlTab(st))
+	}, func(v, _ int) {
+		selected.Set(v)
+	})
+	ui.Column().Key("source-control-page").Style(style.Width(style.Fill), style.Gap(settingsSectionGap)).Children(func() {
+		SegmentedFill("source-control-tab", selected, []Segment{
+			{Label: locale.T("setExtScTabGit")},
+			{Label: locale.T("setExtScTabKanban")},
+		}, func(next int) {
+			if int(syncSourceControlTab(st)) != next {
+				setSourceControlTab(st, sourceControlTab(next))
+			}
+		})
+
+		ui.Dynamic(func() {
+			tabPage := pageSourceControl
+			tabPage.Sections = sourceControlTabSections(sourceControlTab(selected.Get()))
+			renderSettingsTreePage(st, tabPage)
+		})
+	})
 }
 
 // commitInstructionsControl 保留多行输入：text 控件只有单行，附加说明需要整段编辑。

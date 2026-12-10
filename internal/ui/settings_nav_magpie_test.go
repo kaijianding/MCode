@@ -30,15 +30,15 @@ func TestSettingsNav_MagpieEntry(t *testing.T) {
 			st.currentPage = "general"
 			tt := ui.NewTester(func() { renderSettingsWindow(st) }, 1000, 4000)
 			waitMagpie(t, tt, func() bool {
-				return hasText(tt, tc.status) && hasText(tt, "模型与供应商") && hasText(tt, "会话")
+				return hasText(tt, tc.status) && hasText(tt, "模型与供应商") && hasText(tt, "会话与指令")
 			})
 			models, ok := tt.Find("模型与供应商")
 			if !ok {
 				t.Fatal("未找到模型与供应商导航项")
 			}
-			session, ok := tt.Find("会话")
+			session, ok := tt.Find("会话与指令")
 			if !ok {
-				t.Fatal("未找到会话导航项")
+				t.Fatal("未找到会话与指令导航项")
 			}
 			magpie, ok := tt.Find("Magpie")
 			if !ok || magpie.Y <= models.Y || magpie.Y >= session.Y || magpie.X >= 500 {

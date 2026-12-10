@@ -357,16 +357,34 @@ func renderRemoteTailscaleRetryButton(st *SettingsState, tooltip string, onClick
 	})
 }
 
-// remoteTailscaleSection 是 Tailscale 开关；状态、入口、最近连接由后面几个条件区块补上。
+// remoteTailscaleSubrowsVisible 判断 Tailscale 节点设置行（节点名称、重置节点）是否显示：
+// 开启 Tailscale 开关、节点未停机或有错误时显示。
+func remoteTailscaleSubrowsVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	st.domainSignal(settingsDomainRemote).Get()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.cfg.Remote.TailscaleEnabled() || st.remote.tailscaleErr != "" {
+		return true
+	}
+	state := st.remote.tailscaleStatus.State
+	return state != "" && state != RemoteTailscaleDisabled
+}
+
+// remoteTailscaleSection 是 Tailscale 开关；状态、入口、最近连接与节点配置按状态渐进展示。
 var remoteTailscaleSection = settingsSection{
-	ID:    "remote.tailscale",
-	Title: "Tailscale",
+	ID:      "remote.tailscale",
+	Title:   "Tailscale",
+	Visible: remoteEnabledOrRunning,
 	Rows: append(append(append(append(append(append([]setting{{
 		ID:       "row-remote-tailscale-enabled",
 		TitleKey: "setPageRemoteTSEnabled",
 		Aliases:  []string{"Tailscale", "tailnet", "HTTPS", "MagicDNS", "节点", "登录"},
 		Control:  remoteTailscaleToggleControl{},
-		Visible:  remoteTailscaleVisible,
+		Visible:  remoteEnabledOrRunning,
 	}}, remoteTailscaleStateSection.Rows...), remoteTailscaleLoginSection.Rows...), remoteTailscaleEntrySection.Rows...), remoteTailscaleWhoisSection.Rows...), remoteTailscaleErrorSection.Rows...), remoteTailscaleNodeSection.Rows...),
 }
 
@@ -470,6 +488,7 @@ var remoteTailscaleNodeSection = settingsSection{
 			ID:       "row-remote-tailscale-hostname",
 			TitleKey: "setPageRemoteTSHostname",
 			Aliases:  []string{"hostname", "设备名", "mcode"},
+			Visible:  remoteTailscaleSubrowsVisible,
 			Control:  remoteTailscaleHostnameControl{},
 			Status:   remoteTailscaleHostnameStatus,
 		},
@@ -477,6 +496,7 @@ var remoteTailscaleNodeSection = settingsSection{
 			ID:       "row-remote-tailscale-reset",
 			TitleKey: "setPageRemoteTSReset",
 			Aliases:  []string{"重置", "退出 tailnet", "删除节点"},
+			Visible:  remoteTailscaleSubrowsVisible,
 			Control:  remoteTailscaleResetControl{},
 			Status:   remoteTailscaleResetStatus,
 		},

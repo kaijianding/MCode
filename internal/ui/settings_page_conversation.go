@@ -14,16 +14,38 @@ func askCompactOnResumeVisible(st *SettingsState) bool {
 	if st == nil {
 		return true
 	}
+	st.domainSignal(settingsDomainCfg).Get()
 	st.cfgMu.Lock()
 	defer st.cfgMu.Unlock()
 	return st.cfg.Session.AskCompactOnResume()
 }
 
-// advancedConversation 是会话页的高级设置。
+func showReasoningVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	st.cfgMu.Lock()
+	defer st.cfgMu.Unlock()
+	return st.cfg.Session.ShowReasoningEnabled()
+}
+
+func contextGuidanceVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	st.cfgMu.Lock()
+	defer st.cfgMu.Unlock()
+	return st.cfg.Workbench.ContextGuidanceEnabled()
+}
+
+// advancedConversation 是会话与指令页的高级设置。
 var advancedConversation = settingsSection{
-	ID:       "advanced.conversation",
-	Title:    "高级",
-	TitleKey: "setPageAdvanced",
+	ID:        "advanced.conversation",
+	Title:     "高级",
+	TitleKey:  "setPageAdvanced",
+	Collapsed: true,
 	Rows: []setting{
 		{
 			ID:       "row-ask-compact-before-resume",
@@ -46,30 +68,31 @@ var advancedConversation = settingsSection{
 			Control:  number(val(func(c *config.Config) *int { return &c.Session.CompactSuggestMaxK }, config.DefaultCompactSuggestMaxK), "k tokens", config.MinCompactSuggestMaxK, config.MaxCompactSuggestMaxK),
 		},
 		{
-			ID:       "row-bee-message-retention",
-			TitleKey: "setPageConvBeeRetention",
-			Aliases:  []string{"压缩 30 天前的子代理消息", "保留", "压缩", "子代理", "bee", "30 天", "工具输出", "思考", "不可恢复", "主会话"},
-			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Retention.BeeMessages }, true)),
+			ID:       "row-context-inject-budget",
+			TitleKey: "setPageWbInjectMaxChars",
+			Aliases:  []string{"项目文档", "注入", "字符", "上限", "context", "最大"},
+			Visible:  contextGuidanceVisible,
+			Control:  localizedNumber(val(func(c *config.Config) *int { return &c.Workbench.ContextInjectMaxCharacters }, config.DefaultContextInjectMaxCharacters), func() string { return locale.T("setPageWbUnitChars") }, config.MinContextInjectMaxCharacters, config.MaxContextInjectMaxCharacters),
 		},
 		{
-			ID:       "row-archived-bee-cleanup",
-			TitleKey: "setPageConvArchivedBeeCleanup",
-			Aliases:  []string{"子代理", "bee", "归档", "删除", "30 天", "空间"},
-			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Retention.ArchivedBees }, true)),
+			ID:       "row-pin-sent-message",
+			TitleKey: "setPageConvPinSent",
+			Aliases:  []string{"置顶", "滚动", "发送", "时间线", "跟随", "pin"},
+			Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Session.PinSentMessage }, false)),
 		},
 		{
-			ID:       "row-log-retention",
-			TitleKey: "setPageConvLogRetention",
-			Aliases:  []string{"日志", "汇报", "自动化", "决策", "保留", "删除", "空间", "90 天"},
-			Control:  logRetentionControl{},
+			ID:       "row-confirm-delete",
+			TitleKey: "setPageConvConfirmDelete",
+			Aliases:  []string{"删除", "确认", "弹窗", "删除会话"},
+			Control:  toggle(val(func(c *config.Config) *bool { return &c.Archive.ConfirmBeforeDeleting }, true)),
 		},
 	},
 }
 
-// pageConversation 是「会话」页：回复与思考、消息与排队、保留与归档。
+// pageConversation 是「会话与指令」页：回复与思考、输入与发送、指令与上下文、保留与归档、高级。
 var pageConversation = settingsPage{
 	ID:       "conversation",
-	Title:    "会话",
+	Title:    "会话与指令",
 	TitleKey: "setCoreNavConversation",
 	Icon:     IconMessageSquarePlus(),
 	Keywords: []string{
@@ -77,6 +100,7 @@ var pageConversation = settingsPage{
 		"compact", "concise", "concise-replies", "verbose", "comments", "replies",
 		"queue", "insert", "finish", "finished", "done", "dormant",
 		"confirm", "会话", "对话", "思考", "排队", "压缩", "限额", "完成", "删除",
+		"instructions", "agents.md", "guidance", "context", "inject", "全局指令", "提示词", "项目文档", "注入",
 	},
 	Sections: []settingsSection{
 		{
@@ -94,8 +118,8 @@ var pageConversation = settingsPage{
 					ID:       "row-auto-collapse-reasoning",
 					TitleKey: "setPageConvAutoCollapseReasoning",
 					Aliases:  []string{"折叠", "思考", "收起", "展开", "自动", "thinking"},
-					// 字段是 *bool，choice 只绑定字符串；不新增控件能力前保留开关。
-					Control: toggle(ptr(func(c *config.Config) **bool { return &c.Session.AutoCollapseReasoning }, true)),
+					Visible:  showReasoningVisible,
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Session.AutoCollapseReasoning }, true)),
 				},
 				{
 					ID:       "row-concise-replies",
@@ -121,7 +145,7 @@ var pageConversation = settingsPage{
 		},
 		{
 			ID:       "conversation.messages",
-			Title:    "消息与排队",
+			Title:    "输入与发送",
 			TitleKey: "setPageConvSecMessages",
 			Rows: []setting{
 				{
@@ -137,34 +161,50 @@ var pageConversation = settingsPage{
 					),
 				},
 				{
-					ID:       "row-queue-while-running",
-					TitleKey: "setPageConvQueueWhileRunning",
-					Aliases:  []string{"排队", "队列", "回车", "中断", "轮次", "queue"},
-					Control:  toggle(val(func(c *config.Config) *bool { return &c.Session.QueueWhileRunning }, true)),
-				},
-				{
-					ID:       "row-insert-into-running-turn",
-					TitleKey: "setPageConvInsertTurn",
-					Aliases:  []string{"排队", "插入", "回合", "注入", "服务商", "insert", "turn"},
-					Control:  toggle(val(func(c *config.Config) *bool { return &c.Session.InsertIntoRunningTurn }, true)),
-				},
-				{
-					ID:       "row-pin-sent-message",
-					TitleKey: "setPageConvPinSent",
-					Aliases:  []string{"置顶", "滚动", "发送", "时间线", "跟随", "pin"},
-					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Session.PinSentMessage }, false)),
+					ID:       "row-running-send-mode",
+					TitleKey: "setPageConvRunningSendMode",
+					Aliases:  []string{"排队", "队列", "回车", "中断", "轮次", "插入", "回合", "注入", "queue", "insert", "interrupt"},
+					Control: choice(
+						bindCustom("insert",
+							func(c *config.Config) string {
+								if c.Session.InsertIntoRunningTurn {
+									return "insert"
+								}
+								if c.Session.QueueWhileRunning {
+									return "queue"
+								}
+								return "interrupt"
+							},
+							func(c *config.Config, mode string) {
+								switch mode {
+								case "insert":
+									c.Session.InsertIntoRunningTurn = true
+									c.Session.QueueWhileRunning = true
+								case "queue":
+									c.Session.InsertIntoRunningTurn = false
+									c.Session.QueueWhileRunning = true
+								case "interrupt":
+									c.Session.InsertIntoRunningTurn = false
+									c.Session.QueueWhileRunning = false
+								}
+							},
+							func(c *config.Config) {
+								c.Session.InsertIntoRunningTurn = true
+								c.Session.QueueWhileRunning = true
+							},
+						),
+						[]choiceOption{
+							{Value: "insert", LabelKey: "setPageConvRunningSendInsert"},
+							{Value: "queue", LabelKey: "setPageConvRunningSendQueue"},
+							{Value: "interrupt", LabelKey: "setPageConvRunningSendInterrupt"},
+						},
+					),
 				},
 				{
 					ID:       "row-auto-continue-after-limit",
 					TitleKey: "setPageConvAutoContinue",
 					Aliases:  []string{"额度", "限额", "配额", "续跑", "自动", "limit"},
 					Control:  toggle(val(func(c *config.Config) *bool { return &c.Session.AutoContinueAfterLimit }, false)),
-				},
-				{
-					ID:       "row-composer-attachment-limit",
-					TitleKey: "setPageConvAttachmentLimit",
-					Aliases:  []string{"附件", "图片", "文件", "数量", "上限", "attachment"},
-					Control:  localizedNumber(val(func(c *config.Config) *int { return &c.Session.ComposerAttachmentLimit }, config.DefaultComposerAttachmentLimit), func() string { return locale.T("setPageConvUnitItems") }, 1, config.MaxComposerAttachmentLimit),
 				},
 				{
 					ID:       "row-quick-replies",
@@ -174,6 +214,32 @@ var pageConversation = settingsPage{
 					Control: link(func(st *SettingsState) string {
 						return locale.T("setPageCountItems", "count", len(st.cfg.QuickReplies))
 					}, "quick-replies"),
+				},
+			},
+		},
+		{
+			ID:       "conversation.instructions",
+			Title:    "指令与上下文",
+			TitleKey: "setPageConvSecInstructions",
+			Rows: []setting{
+				{
+					ID:      "row-global-instructions",
+					Title:   "AGENTS.md",
+					Aliases: []string{"全局指令", "全局提示词", "系统提示词", "AGENTS.md", "instructions", "prompt"},
+					Control: globalInstructionsControl{},
+				},
+				{
+					ID:       "row-context-guidance",
+					TitleKey: "setPageWbInjectGuidance",
+					Aliases:  []string{"项目文档", "AGENTS.md", "首条消息", "说明", "概览"},
+					Control:  toggle(ptr(func(c *config.Config) **bool { return &c.Workbench.ContextInjectsGuidance }, true)),
+				},
+				{
+					ID:       "row-context-doc-",
+					TitleKey: "setPageWbInjectDocs",
+					Aliases:  []string{"项目文档", "文档", "注入", "context", "自定义", "额外", "四篇"},
+					Visible:  contextGuidanceVisible,
+					Control:  workbenchDocsControl{},
 				},
 			},
 		},
@@ -193,12 +259,6 @@ var pageConversation = settingsPage{
 					TitleKey: "setPageConvArchivedChats",
 					Aliases:  []string{"归档", "恢复", "删除"},
 					Control:  link(archiveCountLabel, "archive"),
-				},
-				{
-					ID:       "row-confirm-delete",
-					TitleKey: "setPageConvConfirmDelete",
-					Aliases:  []string{"删除", "确认", "弹窗", "删除会话"},
-					Control:  toggle(val(func(c *config.Config) *bool { return &c.Archive.ConfirmBeforeDeleting }, true)),
 				},
 			},
 		},

@@ -8,11 +8,11 @@ import (
 	"mcode/internal/config"
 )
 
-// 界面语言切到 en 后，外观页的语言行标题与「跟随系统」选项都用英文。
+// 界面语言切到 en 后，通用页的语言行标题与「跟随系统」选项都用英文。
 func TestAppearanceLanguageRowEnglish(t *testing.T) {
 	useTestLocale(t, "en")
 	st := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	tt := ui.NewTester(func() { renderPageAppearance(st) }, 1000, 3000)
+	tt := ui.NewTester(func() { renderPageGeneral(st) }, 1000, 3000)
 	for _, want := range []string{"Language", "System", "English", "简体中文"} {
 		if !hasText(tt, want) {
 			t.Fatalf("英文界面缺少 %q: %v", want, tt.Texts())
@@ -30,7 +30,7 @@ func TestAppearanceLanguageCommit(t *testing.T) {
 	resetAppLanguageForTest(t)
 	dataDir := settingsTestDir(t)
 	st := NewSettingsState(dataDir, nil, newChatState(NewFakeClient()))
-	tt := ui.NewTester(func() { renderPageAppearance(st) }, 1000, 3000)
+	tt := ui.NewTester(func() { renderPageGeneral(st) }, 1000, 3000)
 
 	if err := tt.Click("English"); err != nil {
 		t.Fatalf("点击 English 失败: %v", err)

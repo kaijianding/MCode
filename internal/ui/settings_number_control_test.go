@@ -46,7 +46,7 @@ func TestNumberFieldAcceptsTypedDigits(t *testing.T) {
 	if got := numberFieldText(tt); got != "75" {
 		t.Fatalf("输入框没有显示正在输入的 75：%q", got)
 	}
-	if err := tt.Click("紧凑侧边栏"); err != nil {
+	if err := tt.Click("项目图标"); err != nil {
 		t.Fatalf("click elsewhere failed: %v", err)
 	}
 	waitFor(t, tt, func() bool { return st.cfg.Appearance.ContentWidthPercent == 75 })
@@ -75,7 +75,7 @@ func TestNumberFieldRevertsOutOfRangeOnBlur(t *testing.T) {
 		t.Fatalf("输入框没有显示正在输入的 900：%q", got)
 	}
 	// 点到页面上别处让输入框失焦。
-	if err := tt.Click("紧凑侧边栏"); err != nil {
+	if err := tt.Click("项目图标"); err != nil {
 		t.Fatalf("click elsewhere failed: %v", err)
 	}
 	// 一次失焦就回到原来的值，不需要再失焦第二次。

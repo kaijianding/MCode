@@ -99,24 +99,24 @@ func TestSettingsReactiveCleanRemoteProject(t *testing.T) {
 	ttArchive.Advance(50 * time.Millisecond)
 	assertReactiveClean(t, ttArchive, reactiveFiles...)
 
-	// 4. 存储页
-	st.currentPage = "storage"
+	// 4. 数据与存储页
+	st.currentPage = "data"
 	st.mu.Lock()
 	st.storagePage = &storagePageState{loaded: true}
 	st.mu.Unlock()
-	ttStorage := ui.NewTester(func() { renderSettingsTreePage(st, pageStorage) }, 1000, 1400)
+	ttStorage := ui.NewTester(func() { renderSettingsTreePage(st, pageData) }, 1000, 1400)
 	ttStorage.Frame()
 	ttStorage.Advance(50 * time.Millisecond)
 	assertReactiveClean(t, ttStorage, reactiveFiles...)
 
-	// 5. 工作台页 + 无关信号不重建节点断言
+	// 5. 会话与指令页（文档注入行）+ 无关信号不重建节点断言
 	var docsRenderCount int
 	prevHook := workbenchDocsRowRenderHook
 	workbenchDocsRowRenderHook = func() { docsRenderCount++ }
 	t.Cleanup(func() { workbenchDocsRowRenderHook = prevHook })
 
-	st.currentPage = "workbench"
-	ttWorkbench := ui.NewTester(func() { renderSettingsTreePage(st, pageWorkbench) }, 1000, 1400)
+	st.currentPage = "conversation"
+	ttWorkbench := ui.NewTester(func() { renderSettingsTreePage(st, pageConversation) }, 1000, 1400)
 	waitFor(t, ttWorkbench, func() bool { return docsRenderCount > 0 })
 	countBefore := docsRenderCount
 	commitSettingsControl(st, func(cfg *config.Config) {

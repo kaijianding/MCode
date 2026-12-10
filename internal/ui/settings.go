@@ -161,10 +161,14 @@ type SettingsState struct {
 	providerAdvancedOpen bool
 	providerAdvancedKey  string
 
-	// advancedOpen 记录各页底部「高级」折叠区是否展开（键为页 id），默认收起。
+	// advancedOpen 记录各页底部「高级」折叠区是否展开（键为页 id 或分节 id），默认收起。
 	advancedOpen map[string]bool
-	// extensionsTab 记录扩展页顶部三段切换当前选中的页签，默认技能。
+	// extensionsTab 记录扩展与记忆页顶部切换当前选中的页签，默认技能。
 	extensionsTab extensionsTab
+	// swarmTab 记录编排与总管页顶部切换当前选中的页签，默认多代理编排。
+	swarmTab swarmTab
+	// sourceControlTab 记录 Git 与看板页顶部切换当前选中的页签，默认 Git 与工作树。
+	sourceControlTab sourceControlTab
 	// extensionsScopeFilter 记录扩展页技能、MCP 与记忆列表的范围筛选（""/"all" 为全部范围、"global" 为仅全局、其余为项目 ID）。
 	extensionsScopeFilter string
 	// extensionsJumpHighlightProjectID 记录从项目页跳转过来后需要短暂边框高亮的项目 ID；seq 递增以重播动效。
@@ -658,6 +662,7 @@ func (s *SettingsState) Close() {
 	s.nowledgePage = nil
 	s.themesPage = nil
 	s.storagePage = nil
+	s.advancedOpen = nil
 	s.projectPageSelectedID = ""
 	s.projectPageSwitchSeq = 0
 	s.extensionsScopeFilter = ""
@@ -1084,6 +1089,7 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 				"permissions", "notifications", "startup", "tray", "quit",
 				"sound", "chime", "icon", "icons", "权限", "通知", "提示音", "托盘", "启动", "退出",
 				"keyboard", "keys", "快捷键", "按键",
+				"terminal", "shell", "open in", "editors", "apps", "quick ports", "终端", "打开方式", "端口",
 			},
 		},
 		{
@@ -1099,25 +1105,22 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:       "remote",
-			title:    "远程控制",
-			titleKey: "setCoreNavRemote",
+			id:       "data",
+			title:    "数据与存储",
+			titleKey: "setCoreNavData",
 			group:    "基础",
 			groupKey: "setCoreNavGroupBasic",
-			icon:     IconSmartphone(),
+			icon:     IconArchive(),
 			keywords: []string{
-				"remote", "mobile", "phone", "kanban", "pair", "qr", "qrcode", "lan",
-				"device", "devices", "rename", "revoke", "restart", "port", "access",
-				"tls", "https", "cert", "certificate", "domain", "cloudflare", "token",
-				"远程", "手机", "看板", "移动端", "配对", "二维码", "局域网",
-				"设备", "重命名", "撤销", "重启", "端口", "入口", "证书", "域名", "令牌", "安全",
+				"data", "storage", "cleanup", "trash", "backup", "restore", "dir", "directory", "logs", "retention",
+				"数据", "存储", "清理", "空间", "废纸篓", "备份", "恢复", "目录", "日志", "补丁", "会话残留",
 			},
 		},
 		{
 			id:       "models",
 			title:    "模型与供应商",
 			titleKey: "setCoreNavModels",
-			group:    "模型与代理",
+			group:    "AI 与代理",
 			groupKey: "setCoreNavGroupModelsAgents",
 			icon:     IconSlidersHorizontal(),
 			keywords: []string{
@@ -1127,14 +1130,14 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 				"coding plan", "devin", "cognition", "vibe", "mistral", "antigravity", "agy", "google", "gemini",
 				"copilot", "github", "command code", "commandcode", "cmd", "pi", "omp", "oh-my-pi",
 				"binary", "path", "sign in", "login", "api key", "usage", "limits", "limit",
-				"plan", "quota", "credits", "balance", "供应商", "模型",
+				"plan", "quota", "credits", "balance", "供应商", "模型", "commit model", "title model", "提交信息", "会话标题",
 			},
 		},
 		{
 			id:       "magpie",
 			title:    "Magpie",
 			titleKey: "setCoreNavMagpie",
-			group:    "模型与代理",
+			group:    "AI 与代理",
 			groupKey: "setCoreNavGroupModelsAgents",
 			icon:     pageMagpie.Icon,
 			keywords: []string{
@@ -1143,9 +1146,9 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 		},
 		{
 			id:       "conversation",
-			title:    "会话",
+			title:    "会话与指令",
 			titleKey: "setCoreNavConversation",
-			group:    "模型与代理",
+			group:    "AI 与代理",
 			groupKey: "setCoreNavGroupModelsAgents",
 			icon:     IconMessageSquarePlus(),
 			keywords: []string{
@@ -1155,13 +1158,14 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 				"confirm", "会话", "对话", "思考", "排队", "压缩", "限额", "完成", "删除",
 				"quick", "reply", "replies", "canned", "snippet", "template", "快捷回复", "常用语", "短语",
 				"archived", "restore", "归档", "恢复",
+				"instructions", "agents.md", "guidance", "context", "inject", "全局指令", "提示词", "项目文档", "注入",
 			},
 		},
 		{
 			id:       "swarm",
-			title:    "编排",
+			title:    "编排与总管",
 			titleKey: "setCoreNavSwarm",
-			group:    "模型与代理",
+			group:    "AI 与代理",
 			groupKey: "setCoreNavGroupModelsAgents",
 			icon:     IconSwarm(),
 			keywords: []string{
@@ -1169,25 +1173,30 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 				"orchestrator", "worker", "pair", "pairs", "parallel", "delegate", "queue",
 				"stalled", "pending",
 				"规划", "并行", "编排", "主代理", "子代理",
+				"steward", "watchdog", "triage", "escalate", "dispatcher", "follow-up",
+				"默默", "总管", "昵称", "跟进者", "总调度", "待处理", "分诊", "值守", "moco", "看门狗", "安静时段", "免打扰",
 			},
 		},
 		{
-			id:       "steward",
-			title:    "总管",
-			titleKey: "setCoreNavSteward",
-			group:    "模型与代理",
+			id:       "extensions",
+			title:    "扩展与记忆",
+			titleKey: "setCoreNavExtensions",
+			group:    "AI 与代理",
 			groupKey: "setCoreNavGroupModelsAgents",
-			icon:     pageSteward.Icon,
+			icon:     IconSparkles(),
 			keywords: []string{
-				"steward", "watchdog", "triage", "escalate", "dispatcher", "follow-up",
-				"默默", "总管", "昵称", "跟进者", "总调度", "待处理", "分诊", "值守", "moco", "看门狗", "安静时段", "免打扰",
+				"skills", "skill.md", "prompts", "rules", "instructions", "custom skills", "workflows", "技能",
+				"mcp", "model context protocol", "servers", "tools", "connect", "integrations",
+				"github", "playwright", "slack", "context7", "postgres", "browser", "上下文",
+				"nowledge", "nmem", "memory", "working memory", "threads", "sync", "记忆",
+				"artifact", "open-artifact", "node", "prewarm", "白板", "幻灯片", "交付物",
 			},
 		},
 		{
 			id:       "project",
 			title:    "项目",
 			titleKey: "setCoreNavProject",
-			group:    "能力与工作区",
+			group:    "开发与连接",
 			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
 			icon:     IconFolder(),
 			keywords: []string{
@@ -1195,49 +1204,34 @@ var settingsPages = sync.OnceValue(func() []settingsNavDef {
 			},
 		},
 		{
-			id:       "extensions",
-			title:    "扩展",
-			titleKey: "setCoreNavExtensions",
-			group:    "能力与工作区",
-			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
-			icon:     IconSparkles(),
-			keywords: []string{
-				"skills", "skill.md", "prompts", "rules", "instructions", "custom skills", "workflows", "技能",
-				"mcp", "model context protocol", "servers", "tools", "connect", "integrations",
-				"github", "playwright", "slack", "context7", "postgres", "browser", "上下文",
-				"nowledge", "nmem", "memory", "working memory", "threads", "sync", "记忆",
-			},
-		},
-		{
-			id:       "workbench",
-			title:    "工作台",
-			titleKey: "setCoreNavWorkbench",
-			group:    "能力与工作区",
-			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
-			icon:     IconLayoutDashboard(),
-			keywords: []string{
-				"workbench", "kanban", "board", "task", "tasks", "editor", "browser",
-				"preview", "console", "context", "knowledge", "inject", "injection",
-				"工作台", "看板", "任务",
-				"open in", "editors", "apps", "applications", "finder", "vscode",
-				"cursor", "zed", "xcode", "iterm", "terminal", "shell", "qspace", "打开方式", "编辑器", "应用",
-				"文件树",
-			},
-		},
-		{
 			id:       "sourceControl",
-			title:    "版本与存储",
+			title:    "Git 与看板",
 			titleKey: "setCoreNavSourceControl",
-			group:    "能力与工作区",
+			group:    "开发与连接",
 			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
 			icon:     pageSourceControl.Icon,
 			keywords: []string{
 				"git", "commit", "titles", "text generation", "clone",
 				"repository", "repositories", "repo", "版本控制", "仓库", "分支", "worktree", "工作树",
-				"存储", "清理", "空间", "storage", "cleanup", "trash", "废纸篓", "日志", "补丁", "会话残留",
+				"kanban", "board", "task", "tasks", "automation", "sleep", "看板", "任务", "自动化", "唤醒",
 			},
 		},
-		{id: "about", title: "关于", titleKey: "setCoreNavAbout", icon: IconInfo(), keywords: []string{"version", "license", "关于", "版本", "update", "changelog", "更新", "更新日志", "检查更新", "诊断", "数据目录"}},
+		{
+			id:       "remote",
+			title:    "远程控制",
+			titleKey: "setCoreNavRemote",
+			group:    "开发与连接",
+			groupKey: "setCoreNavGroupCapabilitiesWorkspace",
+			icon:     IconSmartphone(),
+			keywords: []string{
+				"remote", "mobile", "phone", "kanban", "pair", "qr", "qrcode", "lan",
+				"device", "devices", "rename", "revoke", "restart", "port", "access",
+				"tls", "https", "cert", "certificate", "domain", "cloudflare", "token",
+				"远程", "手机", "看板", "移动端", "配对", "二维码", "局域网",
+				"设备", "重命名", "撤销", "重启", "端口", "入口", "证书", "域名", "令牌", "安全",
+			},
+		},
+		{id: "about", title: "关于", titleKey: "setCoreNavAbout", icon: IconInfo(), keywords: []string{"version", "license", "关于", "版本", "update", "changelog", "更新", "更新日志", "检查更新", "诊断"}},
 	}
 })
 
@@ -1246,16 +1240,18 @@ func normalizeSettingsPageID(id string) string {
 	switch id {
 	case "providers":
 		return "models"
-	case "openIn":
-		return "workbench"
+	case "openIn", "shortcuts", "advanced":
+		return "general"
 	case "storage":
-		return "sourceControl"
+		return "data"
 	case "quickReplies", "archive":
 		return "conversation"
-	case "shortcuts", "advanced":
-		return "general"
-	case "skills", "mcp", "nowledge":
+	case "steward":
+		return "swarm"
+	case "skills", "mcp", "nowledge", "artifact":
 		return "extensions"
+	case "workbench", "kanban":
+		return "sourceControl"
 	}
 	return id
 }
@@ -1357,7 +1353,7 @@ func (s *SettingsState) selectSettingsPage(id string) {
 		disposeEditor()
 	}
 	s.loadSettingsPageData(loadProviders)
-	if target == "sourceControl" {
+	if target == "data" {
 		ensureStorageScan(s)
 	}
 	s.invalidate()
@@ -1387,7 +1383,7 @@ func (s *SettingsState) switchSettingsPageLocked(id string) (bool, func()) {
 	if s.currentPage != target && target == "magpie" {
 		loadProviders = true
 	}
-	if s.currentPage != target && target == "sourceControl" {
+	if s.currentPage != target && target == "data" {
 		resetStoragePageForEntryLocked(s)
 	}
 	if s.currentPage != target {
@@ -1403,6 +1399,16 @@ func (s *SettingsState) switchSettingsPageLocked(id string) (bool, func()) {
 	}
 	if tab, ok := extensionsTabForLegacyPage(id); ok {
 		s.extensionsTab = tab
+	}
+	switch id {
+	case "steward":
+		s.swarmTab = swarmTabSteward
+	case "swarm":
+		s.swarmTab = swarmTabOrchestration
+	case "workbench", "kanban":
+		s.sourceControlTab = sourceControlTabKanban
+	case "sourceControl":
+		s.sourceControlTab = sourceControlTabGit
 	}
 	s.currentPage = target
 	// 任何显式切页都作废渲染期攒下的请求，免得下一帧的 applyPendingPageSwitch
@@ -1423,8 +1429,9 @@ func (s *SettingsState) loadSettingsPageData(loadProviders bool) {
 // setSettingsAdvancedOpen 记录某页底部「高级」区的展开状态。
 func (s *SettingsState) setSettingsAdvancedOpen(page string, open bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.setSettingsAdvancedOpenLocked(normalizeSettingsPageID(page), open)
+	s.mu.Unlock()
+	s.publishIfBound(settingsDomainPage)
 }
 
 // setSettingsAdvancedOpenLocked 与 setSettingsAdvancedOpen 等价，调用方已持有 s.mu。
@@ -1478,9 +1485,7 @@ func (s *SettingsState) focusSettingsItem(hit settingsItemHit) {
 			uiSt.mu.Unlock()
 			hit.Item = settingsItem{Page: "extensions", Sheet: "mcp-add"}
 			goto resolved
-		case "mcp.fold":
-			hit.Item.ID = "row-mcp-fold-tools"
-		case "mcp.claude", "mcp.codex", "mcp.agy", "mcp.pi", "mcp.newThread", "block-mcp-claude", "block-mcp-codex", "block-mcp-agy", "block-mcp-pi", "block-mcp-newthread", "block-mcp-fold":
+		case "mcp.fold", "mcp.claude", "mcp.codex", "mcp.agy", "mcp.pi", "mcp.newThread", "block-mcp-claude", "block-mcp-codex", "block-mcp-agy", "block-mcp-pi", "block-mcp-newthread", "block-mcp-fold":
 			hit.Item.ID = "block-mcp-custom"
 		}
 	}
@@ -1530,6 +1535,19 @@ resolved:
 		if tab, ok := extensionsTabForTarget(hit.Item.ID, hit.Item.Sheet); ok {
 			s.extensionsTab = tab
 		}
+	}
+	if hit.Item.Page == "swarm" {
+		if tab, ok := swarmTabForTarget(hit.Item.ID, hit.Item.Section); ok {
+			s.swarmTab = tab
+		}
+	}
+	if hit.Item.Page == "sourceControl" {
+		if tab, ok := sourceControlTabForTarget(hit.Item.ID, hit.Item.Section); ok {
+			s.sourceControlTab = tab
+		}
+	}
+	if secID := settingsCollapsedSectionForRow(hit.Item.Page, hit.Item.ID); secID != "" {
+		s.setSettingsAdvancedOpenLocked(secID, true)
 	}
 	if providerID != "" {
 		s.providerRows.currentProvider = providerID
@@ -2096,6 +2114,10 @@ func renderSettingsDetail(st *SettingsState) {
 								switch page {
 								case "extensions":
 									renderPageExtensions(st)
+								case "swarm":
+									renderPageSwarm(st)
+								case "sourceControl":
+									renderPageSourceControl(st)
 								case "project":
 									renderPageProject(st)
 								default:

@@ -91,8 +91,8 @@ func TestSettingsPageAppearance_Tree(t *testing.T) {
 		texts[text] = true
 	}
 	for _, want := range []string{
-		"主题与排版", "字体",
-		"主题", "编辑主题", "界面密度", "内容宽度", "紧凑侧边栏",
+		"主题", "布局与动效", "字体",
+		"自定义主题与字号", "界面密度", "内容宽度", "项目图标", "动效",
 		"代码字体", "锁定",
 	} {
 		if !texts[want] {

@@ -40,7 +40,7 @@ func TestSettingsSearchBodySheetTargets(t *testing.T) {
 		{"工作树清理", "block-archive-worktrees", "sourceControl", "worktree"},
 		{"快捷回复", "block-quick-replies", "conversation", "quick-replies"},
 		{"已归档会话", "row-archive-", "conversation", "archive"},
-		{"打开方式", "row-openin-", "workbench", "open-in"},
+		{"打开方式", "row-openin-", "general", "open-in"},
 		{"功能快捷键", "row-shortcut-", "general", "shortcuts"},
 		{"添加服务", "block-mcp-catalog", "extensions", "mcp-add"},
 		{"Magpie 网关", "sheet-magpie-gateway", "magpie", "magpie-gateway"},

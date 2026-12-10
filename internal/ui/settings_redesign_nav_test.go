@@ -10,16 +10,15 @@ func TestSettingsRedesignNav(t *testing.T) {
 	}{
 		{"general", "基础"},
 		{"appearance", "基础"},
-		{"remote", "基础"},
-		{"models", "模型与代理"},
-		{"magpie", "模型与代理"},
-		{"conversation", "模型与代理"},
-		{"swarm", "模型与代理"},
-		{"steward", "模型与代理"},
-		{"project", "能力与工作区"},
-		{"extensions", "能力与工作区"},
-		{"workbench", "能力与工作区"},
-		{"sourceControl", "能力与工作区"},
+		{"data", "基础"},
+		{"models", "AI 与代理"},
+		{"magpie", "AI 与代理"},
+		{"conversation", "AI 与代理"},
+		{"swarm", "AI 与代理"},
+		{"extensions", "AI 与代理"},
+		{"project", "开发与连接"},
+		{"sourceControl", "开发与连接"},
+		{"remote", "开发与连接"},
 		{"about", ""},
 	}
 	if len(pages) != len(want) {
@@ -37,11 +36,11 @@ func TestSettingsRedesignNav(t *testing.T) {
 	}
 	wantRows := map[string]string{
 		"row-theme":                  "appearance",
-		"row-steward-enabled":        "steward",
+		"row-steward-enabled":        "swarm",
 		"row-swarm-format-command":   "project",
 		"row-memory-space":           "project",
 		"row-sc-generate-commit-msg": "sourceControl",
-		"row-storage-cleanup":        "sourceControl",
+		"row-storage-cleanup":        "data",
 	}
 	for id, wantPage := range wantRows {
 		if got := itemPage[id]; got != wantPage {
@@ -50,7 +49,10 @@ func TestSettingsRedesignNav(t *testing.T) {
 	}
 
 	normCases := map[string]string{
-		"storage":    "sourceControl",
+		"storage":    "data",
+		"steward":    "swarm",
+		"workbench":  "sourceControl",
+		"openIn":     "general",
 		"appearance": "appearance",
 		"shortcuts":  "general",
 	}

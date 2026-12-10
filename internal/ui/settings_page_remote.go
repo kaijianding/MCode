@@ -16,8 +16,19 @@ func remoteServiceRunning(status RemoteStatus) bool {
 	return status.State == RemoteStateRunning
 }
 
-// pageRemote 是「远程控制」页：服务、配对、局域网入口、Tailscale、HTTPS 与手机推送。
-// 停服后服务状态、设备、网络与 Tailscale 节点配置常驻，运行态区块与行由各自的 Visible 收起。
+// remoteEnabledOrRunning 判断远程服务已开启开关或处于运行中，用于主开关关闭时的渐进披露。
+func remoteEnabledOrRunning(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	st.domainSignal(settingsDomainRemote).Get()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.cfg.Remote.Enabled || remoteServiceRunning(st.remote.status)
+}
+
+// pageRemote 是「远程控制」页：服务状态、设备、局域网与推送、Tailscale、HTTPS 与高级端口配置。
 var pageRemote = settingsPage{
 	ID:       "remote",
 	Title:    "远程控制",
@@ -27,11 +38,11 @@ var pageRemote = settingsPage{
 	Load:     remotePageLoad,
 	Sections: []settingsSection{
 		{ID: "remote.status", Title: "服务状态", TitleKey: "setPageRemoteSecStatus", Rows: append(append([]setting{}, remoteStatusSection.Rows...), remoteErrorSection.Rows...)},
-		{ID: "remote.devices", Title: "设备", TitleKey: "setPageRemoteSecDevices", Rows: append(append(append([]setting{}, remotePairSection.Rows...), remotePairingSection.Rows...), remoteDeviceListSection.Rows...)},
-		{ID: "remote.network", Title: "网络", TitleKey: "setPageRemoteSecNetwork", Rows: append(append([]setting{}, remoteLANSettingsSection.Rows...), remotePortsSection.Rows...)},
+		{ID: "remote.devices", Title: "设备", TitleKey: "setPageRemoteSecDevices", Visible: remoteEnabledOrRunning, Rows: append(append(append([]setting{}, remotePairSection.Rows...), remotePairingSection.Rows...), remoteDeviceListSection.Rows...)},
+		{ID: "remote.lan", Title: "局域网与推送", TitleKey: "setPageRemoteSecLAN", Visible: remoteEnabledOrRunning, Rows: append(append([]setting{}, remoteLANSettingsSection.Rows...), remotePushSection.Rows...)},
 		remoteTailscaleSection,
 		remoteTLSSection,
-		remotePushSection,
+		{ID: "advanced.remote", Title: "高级", TitleKey: "setPageRemoteSecAdvanced", Collapsed: true, Visible: remoteEnabledOrRunning, Rows: remotePortsSection.Rows},
 	},
 }
 
@@ -162,12 +173,14 @@ var remotePushSection = settingsSection{
 	Visible:  func(st *SettingsState) bool { return remoteRunningState(st) },
 	Rows: []setting{
 		{
+			Visible:  func(st *SettingsState) bool { return remoteRunningState(st) },
 			ID:       "row-remote-push-enabled",
 			TitleKey: "setPageRemotePushEnabled",
 			Aliases:  []string{"应用关闭时也推送", "推送", "通知", "Web Push", "离线推送"},
 			Control:  remotePushToggleControl{},
 		},
 		{
+			Visible:  func(st *SettingsState) bool { return remoteRunningState(st) },
 			ID:       "row-remote-push-subscriptions",
 			TitleKey: "setPageRemotePushSubs",
 			Aliases:  []string{"订阅", "测试推送", "设备", "推送"},

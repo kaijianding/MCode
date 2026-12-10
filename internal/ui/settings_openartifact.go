@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"mcode/internal/config"
 	"mcode/internal/locale"
 	"mcode/internal/openartifact"
 	"mcode/internal/openartifact/noderuntime"
@@ -588,6 +589,86 @@ func openArtifactFeatureEnabled(st *SettingsState) bool {
 	st.cfgMu.Lock()
 	defer st.cfgMu.Unlock()
 	return st.cfg.OpenArtifact.Enabled
+}
+
+// openArtifactFeatureVisible 判断 OpenArtifact 附属设置是否显示。
+func openArtifactFeatureVisible(st *SettingsState) bool {
+	if st == nil {
+		return true
+	}
+	st.domainSignal(settingsDomainCfg).Get()
+	st.cfgMu.Lock()
+	defer st.cfgMu.Unlock()
+	return st.cfg.OpenArtifact.Enabled
+}
+
+// openArtifactSectionVisible 判断当前客户端是否支持 Artifact。
+func openArtifactSectionVisible(st *SettingsState) bool {
+	if st == nil {
+		return false
+	}
+	_, ok := openArtifactClient(st)
+	return ok
+}
+
+var artifactSections = []settingsSection{
+	{
+		ID:      "extensions.artifact",
+		Title:   "Artifact",
+		Visible: openArtifactSectionVisible,
+		Rows: []setting{
+			{
+				ID:       "row-artifact-enabled",
+				TitleKey: "setPageWbArtifactEnabled",
+				Aliases:  []string{"artifact", "open-artifact", "白板", "幻灯片", "交付物"},
+				Control:  openArtifactEnabledControl{},
+			},
+			{
+				ID:      "row-artifact-node",
+				Title:   "Node",
+				Aliases: []string{"artifact", "open-artifact", "node", "白板", "幻灯片", "交付物"},
+				Visible: openArtifactFeatureVisible,
+				Control: openArtifactNodeControl{},
+			},
+			{
+				ID:       "row-artifact-version",
+				TitleKey: "setPageWbArtifactVersion",
+				Aliases:  []string{"artifact", "open-artifact", "更新", "检查更新", "version", "白板", "幻灯片", "交付物"},
+				Visible:  openArtifactFeatureVisible,
+				Control:  openArtifactVersionControl{},
+			},
+		},
+	},
+}
+
+var advancedArtifact = settingsSection{
+	ID:        "advanced.artifact",
+	Title:     "高级",
+	TitleKey:  "setPageAdvanced",
+	Collapsed: true,
+	Visible: func(st *SettingsState) bool {
+		return openArtifactSectionVisible(st) && openArtifactFeatureVisible(st)
+	},
+	Rows: []setting{
+		{
+			ID:       "row-artifact-prewarm",
+			TitleKey: "setPageWbArtifactPrewarm",
+			Aliases:  []string{"artifact", "open-artifact", "预热", "prewarm", "白板", "幻灯片", "交付物"},
+			Control:  openArtifactPrewarmControl{},
+		},
+		{
+			ID:       "row-artifact-handover-idle",
+			TitleKey: "setPageWbHandoverIdle",
+			Aliases:  []string{"artifact", "open-artifact", "转交", "新会话", "空闲", "handover", "白板", "幻灯片", "交付物"},
+			Control:  localizedNumber(val(func(c *config.Config) *int { return &c.OpenArtifact.HandoverIdleMinutes }, config.DefaultOpenArtifactHandoverIdleMinutes), func() string { return locale.T("setPageUnitMinutes") }, 0, config.MaxOpenArtifactHandoverIdleMinutes),
+		},
+		{
+			ID:       "row-artifact-handover-context",
+			TitleKey: "setPageWbHandoverContext",
+			Aliases:  []string{"artifact", "open-artifact", "转交", "新会话", "上下文", "handover", "白板", "幻灯片", "交付物"},
+			Control:  localizedNumber(val(func(c *config.Config) *int { return &c.OpenArtifact.HandoverMinContextK }, config.DefaultOpenArtifactHandoverMinContextK), func() string { return locale.T("setPageWbUnitKToken") }, config.MinOpenArtifactHandoverMinContextK, config.MaxOpenArtifactHandoverMinContextK),
+		},
+	},
 }
 
 type openArtifactEnabledControl struct{}

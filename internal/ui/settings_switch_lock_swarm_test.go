@@ -19,6 +19,7 @@ func TestSwarmSwitchRetryFailedPersists(t *testing.T) {
 	testenv.TempHome(t)
 	st := NewSettingsState(settingsTestDir(t), nil, nil)
 	st.cfg.Orchestration.RetryFailed = false
+	setSettingsSectionExpandedFor(st, advancedOrchestration.ID, true)
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(1100)).Children(func() { renderPageSwarm(st) })
 	}, 1200, 7000)

@@ -16,6 +16,9 @@ func remoteTestRows(t *testing.T, st *SettingsState, id string) []string {
 			continue
 		}
 		found++
+		if section.Visible != nil && !section.Visible(st) {
+			return nil
+		}
 		for _, row := range visibleSettingsRows(st, section, false) {
 			ids = append(ids, row.ID)
 		}
@@ -35,8 +38,14 @@ func TestRemoteSections_VisibilityAndOrder(t *testing.T) {
 		}
 	}
 	check("remote.status", "row-remote-enabled", "row-remote-status")
+	check("remote.devices")
+	check("remote.lan")
+	check("advanced.remote")
+
+	st.cfg.Remote.Enabled = true
 	check("remote.devices", "row-remote-pair", "row-remote-devices")
-	check("remote.network", "row-remote-port", "row-remote-hosts")
+	check("remote.lan")
+	check("advanced.remote", "row-remote-port", "row-remote-hosts")
 
 	st.remote.status.State = RemoteStateError
 	check("remote.status", "row-remote-enabled", "row-remote-status", "row-remote-error")
@@ -45,7 +54,8 @@ func TestRemoteSections_VisibilityAndOrder(t *testing.T) {
 	st.remote.status.State = RemoteStateRunning
 	check("remote.status", "row-remote-enabled", "row-remote-status")
 	check("remote.devices", "row-remote-pair", "row-remote-pairing", "row-remote-devices")
-	check("remote.network", "row-remote-entry", "row-remote-port", "row-remote-hosts")
+	check("remote.lan", "row-remote-entry", "row-remote-push-enabled", "row-remote-push-subscriptions")
+	check("advanced.remote", "row-remote-port", "row-remote-hosts")
 	st.remote.pairingOpen = false
 	check("remote.devices", "row-remote-pair", "row-remote-devices")
 }

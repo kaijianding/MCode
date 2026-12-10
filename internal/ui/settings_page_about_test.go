@@ -418,7 +418,7 @@ func TestUIReview14_AboutButtonsAndChangelogA11y(t *testing.T) {
 	label := "版本 " + firstVer
 	waitFor(t, tt, func() bool {
 		_, ok := tt.AccessNamed(label)
-		return ok && hasText(tt, "检查更新") && hasText(tt, "导出…") && hasText(tt, "更改…")
+		return ok && hasText(tt, "检查更新") && hasText(tt, "导出…")
 	})
 	if _, ok := tt.AccessNamed("about-changelog-header-" + firstVer); ok {
 		t.Fatal("更新日志行无障碍标签不应暴露内部 key")
