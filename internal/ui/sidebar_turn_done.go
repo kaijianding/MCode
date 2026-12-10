@@ -72,11 +72,12 @@ func (s *chatState) threadTurnFinished(threadID string) string {
 }
 
 // turnDoneColor 返回完成角标与标题的颜色：正常完成用强调色，报错的回合才用红色。
+// 强调色取字面色而不是 Palette.Accent：后者在窗口失焦时会被换成灰色，完成标记要一直醒目。
 func turnDoneColor(kind string) style.Color {
 	if kind == turnDoneKindFailed {
 		return style.Palette.Danger
 	}
-	return style.Palette.Accent
+	return ThemeAccent()
 }
 
 // renderProviderIconDone 渲染会话行的供应商图标，并在右上角叠一个完成小圆点（颜色按结束状态取）。
@@ -84,17 +85,20 @@ func turnDoneColor(kind string) style.Color {
 // 否则图标本身的鲜艳颜色会和圆点糊在一起。
 func renderProviderIconDone(key, provider string, size float32, kind string) {
 	ringColor := style.Palette.Background
-	dotColor := turnDoneColor(kind)
 	ui.Row().Key(key).
 		Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Align(style.Center)).
 		Children(func() {
 			renderProviderIcon(provider, size)
-			ui.Box().Key(key+"-dot").
+			dot := ui.Box().Key(key+"-dot").
 				Style(style.Width(turnDoneDotSize), style.Height(turnDoneDotSize), style.Attach(
 					style.AnchorTopRight, style.AnchorTopRight)).
 				Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Fill(r, ringColor, 3.5)
-					p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 5, H: 5}, dotColor, 2.5)
+					p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 5, H: 5}, turnDoneColor(kind), 2.5)
 				})
+			ui.Effect(func() {
+				_ = turnDoneColor(kind)
+				dot.Repaint()
+			})
 		})
 }

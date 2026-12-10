@@ -155,7 +155,7 @@ func stewardSelected(s *chatState, threadID string) bool {
 var stewardPendingBadgeStyle = style.Of(
 	style.Padding(Space0, Space2),
 	style.Radius(RadiusPill),
-	style.Background(style.Palette.Accent),
+	style.Background(ThemeAccent),
 	style.Align(style.Center),
 	style.NoShrink(true),
 )
@@ -215,7 +215,7 @@ func renderSidebarStewardRow(s *chatState, threadID, nickname, avatar string) {
 			return s.stewardRowBusy(threadID)
 		})
 		ui.Show(busyMemo, func() {
-			renderStewardSectionAvatarBusy("sidebar-steward-avatar-busy", avatar, style.Palette.Accent)
+			renderStewardSectionAvatarBusy("sidebar-steward-avatar-busy", avatar, ThemeAccent)
 		}, func() {
 			renderStewardSectionAvatar("sidebar-steward-avatar", avatar)
 		})
@@ -228,7 +228,7 @@ func renderSidebarStewardRow(s *chatState, threadID, nickname, avatar string) {
 			return !selected.Get() && s.stewardThreadUnread(threadID)
 		}, func() {
 			StatusDot("unread-dot-"+threadID, StatusIdle, locale.T("sideStewardUnreadMsg")).
-				Style(style.Background(style.Palette.Accent), style.Margin(0, Space0, 0, Space0))
+				Style(style.Background(ThemeAccent), style.Margin(0, Space0, 0, Space0))
 		})
 		// 决策数与待处理数来源不同、互不重叠，合并成一个实心胶囊：悬停与读屏都说「N 件事等你处理」。
 		pendingMemo := ui.NewMemo(func() int {
@@ -399,7 +399,7 @@ func (s *chatState) stewardRowBusy(threadID string) bool {
 // renderStewardSectionAvatarBusy 在头像右上角叠一颗呼吸圆点，表示总管这一轮仍在工作。
 // 普通会话行用行首 3×3 点阵表示运行中，但总管行行首是识别用的头像，
 // 换成点阵会丢掉识别点，所以改成角标叠加、不动布局。
-func renderStewardSectionAvatarBusy(key, avatar string, color style.Color) {
+func renderStewardSectionAvatarBusy(key, avatar string, color func() style.Color) {
 	ui.Row().Key(key).
 		Style(style.Width(stewardSectionAvatarSize), style.Height(stewardSectionAvatarSize), style.NoShrink(true)).
 		Children(func() {
@@ -417,11 +417,12 @@ func renderStewardSectionAvatarBusy(key, avatar string, color style.Color) {
 						alpha = 0.35 + 0.65*(1-float32(ms)/period)
 					}
 					p.Fill(r, ThemeWindowBg(), 4.5)
-					p.Fill(ui.Rect{X: r.X + 1.5, Y: r.Y + 1.5, W: 6, H: 6}, color.Alpha(alpha), 3)
+					p.Fill(ui.Rect{X: r.X + 1.5, Y: r.Y + 1.5, W: 6, H: 6}, color().Alpha(alpha), 3)
 				})
 			ui.Effect(func() {
 				_ = reduceMotion()
 				_ = activeTheme()
+				_ = color()
 				dot.Repaint()
 			})
 		})

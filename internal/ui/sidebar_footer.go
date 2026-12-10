@@ -92,7 +92,7 @@ func sidebarKanbanCountReader(s *chatState, fs *sidebarFooterState) func() int {
 // renderUnreadDot 渲染 6x6 的强调色圆点；样式与侧边栏会话行的未读点一致，返回元素以便调用方继续定位。
 func renderUnreadDot(key string) ui.Element {
 	return ui.Box().Key(key).
-		Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusXS), style.Background(style.Palette.Accent))
+		Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusXS), style.Background(ThemeAccent))
 }
 
 // renderSidebarBottomBar 渲染底部常驻工具栏：
@@ -160,7 +160,7 @@ func renderSidebarBottomBar(s *chatState) {
 								return readKanbanCount() > 0
 							}, func() {
 								ui.Row().Key("sidebar-kanban-review-dot").
-									Style(style.Height(IconSM), style.MinWidth(IconSM), style.Padding(0, Space1), style.Radius(RadiusPill), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Accent), style.Attach(
+									Style(style.Height(IconSM), style.MinWidth(IconSM), style.Padding(0, Space1), style.Radius(RadiusPill), style.Align(style.Center), style.Justify(style.Center), style.Background(ThemeAccent), style.Attach(
 
 										style.AnchorTopRight, style.AnchorCenter)).
 									Children(func() {

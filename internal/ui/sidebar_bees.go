@@ -651,6 +651,11 @@ func resetBeeThreadsRefresh(s *chatState) {
 // renderRunningGlyph 渲染「进行中」动态图标：3×3 点阵，亮度沿对角线循环扫过（约 1.2s 一圈）。
 // 只重绘该图形，不触发整个视图重建。
 func renderRunningGlyph(key string, size float32, color style.Color) {
+	renderRunningGlyphFn(key, size, func() style.Color { return color })
+}
+
+// renderRunningGlyphFn 的颜色在绘制时取，主题或系统强调色变化会重画；传 ThemeAccent 可让图标不随窗口失焦变灰。
+func renderRunningGlyphFn(key string, size float32, color func() style.Color) {
 	box := ui.Box().Key(key).
 		Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -679,12 +684,13 @@ func renderRunningGlyph(key string, size float32, color style.Color) {
 				}
 				x := r.X + float32(col)*cell + (cell-dot)/2
 				y := r.Y + float32(row)*cell + (cell-dot)/2
-				p.Fill(ui.Rect{X: x, Y: y, W: dot, H: dot}, color.Alpha(alpha), dot*0.25)
+				p.Fill(ui.Rect{X: x, Y: y, W: dot, H: dot}, color().Alpha(alpha), dot*0.25)
 			}
 		}
 	})
 	ui.Effect(func() {
 		_ = reduceMotion()
+		_ = color()
 		box.Repaint()
 	})
 }
@@ -747,7 +753,7 @@ func renderSidebarBeeSummaryLine(s *chatState, o sidebarThreadRowOptions, keyPre
 				ui.Text(label).
 					Style(style.FontSize(sidebarFontBind(FontSizeProjectName)), style.TextColor(secondaryText), style.SingleLine(true))
 				if hasRunning {
-					renderRunningGlyph(keyPrefix+"-run-"+o.projectID+"-"+parentID, 10, style.Palette.Accent)
+					renderRunningGlyphFn(keyPrefix+"-run-"+o.projectID+"-"+parentID, 10, ThemeAccent)
 				}
 			})
 	})
@@ -957,9 +963,9 @@ func renderSidebarSingleBeeAvatar(s *chatState, parentID string, bee Thread, sta
 	if isSelected {
 		btnStyle = style.Of(
 			btnStyle,
-			style.Background(style.Palette.Accent.Alpha(0.24)),
+			style.Background(func() style.Color { return ThemeAccent().Alpha(0.24) }),
 			style.BorderWidth(1.2),
-			style.BorderColor(style.Palette.Accent),
+			style.BorderColor(ThemeAccent),
 		)
 	} else {
 		btnStyle = style.Of(btnStyle, style.Hover(style.Background(persona.Color.Alpha(0.20))))
@@ -1026,7 +1032,7 @@ func renderSidebarBeeBadge(keyPrefix string, status string) {
 		// 运行中：深色底与描边，内部点阵动画（自绘，200ms 一帧，不用 ui.Spinner）
 		st = style.Of(st, style.Background(style.Palette.Surface))
 		ui.Box().Key(badgeKey).Style(st).Children(func() {
-			renderRunningGlyph(badgeKey+"-run", badgeSize-1, style.Palette.Accent)
+			renderRunningGlyphFn(badgeKey+"-run", badgeSize-1, ThemeAccent)
 		})
 	case swarmStatusCompleted:
 		// 绿底白勾表示完成

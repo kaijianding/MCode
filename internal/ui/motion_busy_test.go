@@ -19,7 +19,7 @@ func TestMotionBusyLoops(t *testing.T) {
 		view  func()
 	}{
 		{"总管角标", "", func() {
-			renderStewardSectionAvatarBusy("steward", "管", ui.Untrack(ThemeAccent))
+			renderStewardSectionAvatarBusy("steward", "管", ThemeAccent)
 		}},
 		{"子代理运行状态", "", func() {
 			renderRunningGlyph("bee", IconMD, ui.Untrack(ThemeAccent))

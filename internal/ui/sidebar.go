@@ -3085,7 +3085,7 @@ func renderSidebarProjectBlock(s *chatState, frameMemo *ui.Memo[*sidebarFrameDat
 
 				titleArea.Children(func() {
 					ui.Show(runningMemo, func() {
-						renderRunningGlyph(keyPrefix+"proj-run-"+projectID, 12, style.Palette.Accent)
+						renderRunningGlyphFn(keyPrefix+"proj-run-"+projectID, 12, ThemeAccent)
 					})
 					ui.Show(customIconMemo, func() {
 						ui.Image(func() ui.ImageSource {
@@ -3658,7 +3658,7 @@ func renderSidebarThreadRow(s *chatState, o sidebarThreadRowOptions) {
 		})
 		ui.DynamicOn(prefixMemo.Get, func(p prefixKey) {
 			if p.busy {
-				renderRunningGlyph(o.keyPrefix+"th-run-"+o.projectID+"-"+thID, 14, style.Palette.Accent)
+				renderRunningGlyphFn(o.keyPrefix+"th-run-"+o.projectID+"-"+thID, 14, ThemeAccent)
 			} else if p.turnDone != "" {
 				renderProviderIconDone(o.keyPrefix+"th-done-"+o.projectID+"-"+thID, p.provider, 14, p.turnDone)
 			} else {
@@ -3760,7 +3760,7 @@ func renderSidebarThreadRow(s *chatState, o sidebarThreadRowOptions) {
 			return selectedMemo.Get() && swarmPanelEnabled(s)
 		}, func() {
 			ui.Icon(IconSwarm()).
-				Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(style.Palette.Accent))
+				Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(ThemeAccent))
 		})
 
 		// AI 自建 worktree 标识：会话实际写在一个自己建的 worktree 里，悬停可看路径
@@ -3771,7 +3771,7 @@ func renderSidebarThreadRow(s *chatState, o sidebarThreadRowOptions) {
 		})
 		ui.Show(func() bool { return worktreeMemo.Get() != "" }, func() {
 			ui.Icon(IconGitBranch()).
-				Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(style.Palette.Accent)).
+				Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(ThemeAccent)).
 				Tooltip(func() string { return "AI Worktree\n" + worktreeMemo.Get() })
 		})
 
@@ -3779,7 +3779,7 @@ func renderSidebarThreadRow(s *chatState, o sidebarThreadRowOptions) {
 		if stewardID := s.stewardThreadID(); stewardID != "" && stewardID == thID {
 			nickname, _ := s.stewardIdentity()
 			ui.Icon(IconSparkles()).
-				Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(style.Palette.Accent)).
+				Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(ThemeAccent)).
 				Tooltip(stewardName(nickname))
 		}
 
@@ -3800,7 +3800,7 @@ func renderSidebarThreadRow(s *chatState, o sidebarThreadRowOptions) {
 			return !selected && !s.sidebarThreadBusy(f, live) && hasDraft
 		}, func() {
 			ui.Icon(IconSquarePen()).
-				Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(style.Palette.Accent.Alpha(0.75))).
+				Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(func() style.Color { return ThemeAccent().Alpha(0.75) })).
 				Label(locale.T("sideThreadDraft")).
 				Tooltip(locale.T("sideThreadDraftTooltip"))
 		})
@@ -3950,13 +3950,13 @@ func renderSidebarStatusSlotFromKey(keyPrefix, thID string, sk sidebarStatusSlot
 			Tooltip(locale.T("sideThreadWaitingBgTip", "count", sk.backgroundTasks)).
 			Children(func() {
 				ui.Icon(IconClock()).
-					Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(style.Palette.Accent))
+					Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(ThemeAccent))
 				ui.Text(label).
-					Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.TextColor(style.Palette.Accent), style.MaxLines(1))
+					Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.TextColor(ThemeAccent), style.MaxLines(1))
 			})
 	case sidebarStatusUnread:
 		ui.Box().Key(keyPrefix+"unread-dot-"+thID).
-			Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(style.Palette.Accent), style.Margin(0, 2, 0, 2))
+			Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(ThemeAccent), style.Margin(0, 2, 0, 2))
 	case sidebarStatusPinned:
 		ui.Icon(IconPin()).
 			Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(secondaryText), style.Margin(0, 2, 0, 0))
@@ -4067,14 +4067,14 @@ func renderSidebarStatusSlot(s *chatState, thVal Thread, secondaryText style.Col
 			Tooltip(locale.T("sideThreadWaitingBgTip", "count", thVal.BackgroundTasks)).
 			Children(func() {
 				ui.Icon(IconClock()).
-					Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(style.Palette.Accent))
+					Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(ThemeAccent))
 				ui.Text(label).
-					Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.TextColor(style.Palette.Accent), style.SingleLine(true))
+					Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.TextColor(ThemeAccent), style.SingleLine(true))
 			})
 	case sidebarStatusUnread:
 		// 仍在忙的会话不算未读，见 hasThreadUnread。
 		ui.Box().Key("unread-dot-"+thVal.ID).
-			Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(style.Palette.Accent), style.Margin(0, 2, 0, 2))
+			Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(ThemeAccent), style.Margin(0, 2, 0, 2))
 	case sidebarStatusPinned:
 		ui.Icon(IconPin()).
 			Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(secondaryText), style.Margin(0, 2, 0, 0))
