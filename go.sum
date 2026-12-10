@@ -78,10 +78,8 @@ github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkp
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-github.com/egoist/mygo v1.0.0-beta.6.0.20261208104101-ee0320947f01 h1:q7ddZm0RNPzq7/v9AeZ/1cGUoWvZQ9NBvBQf3rscaTk=
-github.com/egoist/mygo v1.0.0-beta.6.0.20261208104101-ee0320947f01/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
-github.com/egoist/mygo v1.0.0-beta.9.0.20261209110417-efe472bbdf4b h1:IzUy8kN6T6NAx6Tu8Cq6XptAUN8uYiyw2k3lm+auw2E=
-github.com/egoist/mygo v1.0.0-beta.9.0.20261209110417-efe472bbdf4b/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
+github.com/egoist/mygo v1.0.0-beta.10.0.20261210050525-2c2bfcac59c9 h1:7ktujqyo92qKxeWCoH6P2nJ34aQtpH/bvPWdwnonP6Y=
+github.com/egoist/mygo v1.0.0-beta.10.0.20261210050525-2c2bfcac59c9/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
 github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=
 github.com/frankban/quicktest v1.14.6/go.mod h1:4ptaffx2x8+WTWXmUCuVU6aPUX1/Mz7zb5vbUoiM6w0=
 github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=
