@@ -6,6 +6,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# 检查期间禁止 gostash 自动 GC，避免并发 go 构建/测试中途删除缓存文件。
+export GOSTASH_GC_ENABLED=false
+
 RACE=0
 CHANGED=0
 for arg in "$@"; do

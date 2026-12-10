@@ -15,6 +15,9 @@ import (
 // 假工具链：把每次调用记到 CHECK_LOG，行为由环境变量控制。
 const fakeGo = `#!/usr/bin/env bash
 printf '%s %s\n' "$(basename "$0")" "$*" >> "$CHECK_LOG"
+if [[ "${CHECK_RECORD_GOSTASH_ENV:-0}" == "1" ]]; then
+    printf 'env GOSTASH_GC_ENABLED=%s\n' "${GOSTASH_GC_ENABLED:-}" >> "$CHECK_LOG"
+fi
 if [[ "${1:-}" == "list" ]]; then
     if [[ "$*" == *"-f "* ]]; then
         printf 'mcode/internal/a 1\nmcode/internal/ui 1\nmcode/scripts 0\nmcode/build.noindex/stage0/seed 1\nmcode/dist/darwin-arm64/mcode.app/Contents/Resources 1\n'
@@ -1333,5 +1336,30 @@ func TestCheckScriptReclaimsStaleLock(t *testing.T) {
 	}
 	if _, err := os.Stat(f.lockDir()); !os.IsNotExist(err) {
 		t.Fatalf("脚本结束后锁目录应已清掉: %v", err)
+	}
+}
+
+func TestCheckScriptDisablesGostashGC(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture(t)
+	output, lines, err := f.run(t, map[string]string{
+		"CHECK_RECORD_GOSTASH_ENV": "1",
+		"GOSTASH_GC_ENABLED":       "true",
+	})
+	if err != nil {
+		t.Fatalf("check.sh 应当成功退出: %v\n%s\n%s", err, output, strings.Join(lines, "\n"))
+	}
+	var sawEnv bool
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "env ") {
+			continue
+		}
+		if line != "env GOSTASH_GC_ENABLED=false" {
+			t.Fatalf("check.sh 应强制设置 GOSTASH_GC_ENABLED=false，实际得到 %q", line)
+		}
+		sawEnv = true
+	}
+	if !sawEnv {
+		t.Fatalf("未记录到 go 调用时的 GOSTASH_GC_ENABLED 环境变量:\n%s", strings.Join(lines, "\n"))
 	}
 }
