@@ -25,6 +25,12 @@ var (
 	ErrNoQuotaProcess = errors.New("agy: no active quota process")
 	// ErrQuotaAuth 表示本地 agy 进程认证失败，需重新登录。
 	ErrQuotaAuth = errors.New("agy: 登录凭证失效，请重新登录")
+	// ErrUsageUnsupported 表示 agy 不认识 usage 子命令（旧版本）。
+	ErrUsageUnsupported = errors.New("agy: usage command unsupported")
+	// ErrNotLoggedIn 表示 agy login --status 报告未登录。
+	ErrNotLoggedIn = errors.New("agy: not logged in")
+	// ErrLoginStatusUnsupported 表示 agy 不认识 login --status（旧版本）。
+	ErrLoginStatusUnsupported = errors.New("agy: login --status unsupported")
 )
 
 // DefaultAccountID 返回当前索引中的默认账号 ID（线程安全）。
@@ -347,7 +353,7 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (er
 		return m.handleRefreshFailure(id, err, false), false
 	}
 
-	res, err := m.opts.QuotaProbe(ctx, id, env, args, spawn)
+	res, err := m.probeQuota(ctx, id, env, args, spawn)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr, false
 	}
@@ -381,6 +387,23 @@ func (m *Manager) refreshQuota(ctx context.Context, acc Account, spawn bool) (er
 	m.mu.Unlock()
 
 	return nil, false
+}
+
+// probeQuota 刷新场景：先复用存活 ACP 进程（spawn=false），没有可用进程时改跑 `agy usage`，
+// 旧版 agy 不支持 usage 才回退到拉起 acp。登录不走这里，保持 QuotaProbe(spawn=true)。
+func (m *Manager) probeQuota(ctx context.Context, id string, env, args []string, spawn bool) (quota.Result, error) {
+	if !spawn || m.opts.UsageProbe == nil {
+		return m.opts.QuotaProbe(ctx, id, env, args, spawn)
+	}
+	res, err := m.opts.QuotaProbe(ctx, id, env, args, false)
+	if err == nil || errors.Is(err, quota.ErrForbidden) {
+		return res, err
+	}
+	res, err = m.opts.UsageProbe(ctx, env, args)
+	if errors.Is(err, ErrUsageUnsupported) {
+		return m.opts.QuotaProbe(ctx, id, env, args, true)
+	}
+	return res, err
 }
 
 func (m *Manager) findAccountIndexLocked(id string) int {

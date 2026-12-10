@@ -1731,8 +1731,8 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if turn.SessionID != "" && strings.Contains(err.Error(), "Failed to read session") {
-			return errors.New(locale.T("provAcpSessionDataMissing", "sessionId", turn.SessionID))
+		if turn.SessionID != "" && isSessionDataMissing(err) {
+			return sessionDataMissingError{locale.T("provAcpSessionDataMissing", "sessionId", turn.SessionID)}
 		}
 		tail := strings.TrimSpace(stderrBuf.String())
 		if tail != "" {
@@ -2803,4 +2803,21 @@ func configureAgy(ctx context.Context, conn *Conn, sid string, turn harness.Turn
 		}
 	}
 	return nil
+}
+
+// ErrSessionDataMissing 表示要恢复的会话在当前 Agent 里不存在，调用方可用 errors.Is 识别后改开新会话。
+var ErrSessionDataMissing = errors.New("acp: session data missing")
+
+type sessionDataMissingError struct{ msg string }
+
+func (e sessionDataMissingError) Error() string        { return e.msg }
+func (e sessionDataMissingError) Is(target error) bool { return target == ErrSessionDataMissing }
+
+// isSessionDataMissing：session/load 对未知会话或其他应用的会话返回 -32002，旧版以 "Failed to read session" 报错。
+func isSessionDataMissing(err error) bool {
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == -32002 {
+		return true
+	}
+	return strings.Contains(err.Error(), "Failed to read session")
 }

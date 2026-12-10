@@ -2362,6 +2362,12 @@ func registerExtraProviders(backend *remote.MemoryBackend, cfg config.Config, da
 			agyOpts.QuotaProbe = func(ctx context.Context, accountID string, env, args []string, spawn bool) (quota.Result, error) {
 				return agy.ProbeQuota(ctx, agyHarnessPtr.Load(), bin, accountID, env, args, spawn)
 			}
+			agyOpts.UsageProbe = func(ctx context.Context, env, args []string) (quota.Result, error) {
+				return agy.ProbeUsage(ctx, bin, env, args)
+			}
+			agyOpts.LoginStatus = func(ctx context.Context, env, args []string) (string, error) {
+				return agy.RunLoginStatus(ctx, bin, env, args)
+			}
 		}
 		mgr, err := accounts.NewManager(agyOpts)
 		if err != nil {

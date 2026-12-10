@@ -126,6 +126,21 @@ func (m *Manager) AdoptTerminalLogin(ctx context.Context, id string) (Account, e
 		return Account{}, fmt.Errorf("build terminal login env for %s: %w", id, err)
 	}
 
+	var statusEmail string
+	if m.opts.LoginStatus != nil {
+		email, err := m.opts.LoginStatus(ctx, env, args)
+		switch {
+		case err == nil:
+			statusEmail = email
+		case errors.Is(err, ErrNotLoggedIn):
+			return Account{}, errors.New(locale.T("provAgyTerminalLoginNotDetected"))
+		case errors.Is(err, ErrLoginStatusUnsupported):
+			// 旧版 agy 没有 --status，沿用探针核验。
+		default:
+			return Account{}, fmt.Errorf("check agy login status for %s: %w", id, err)
+		}
+	}
+
 	probeCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 
@@ -135,6 +150,9 @@ func (m *Manager) AdoptTerminalLogin(ctx context.Context, id string) (Account, e
 			return Account{}, fmt.Errorf("%s: %w", locale.T("provAgyLoginNotDetected"), err)
 		}
 		return Account{}, fmt.Errorf("probe terminal login account %s: %w", id, err)
+	}
+	if strings.TrimSpace(res.Email) == "" {
+		res.Email = statusEmail
 	}
 	if strings.TrimSpace(res.Email) == "" {
 		return Account{}, errors.New("no email found for terminal login account")

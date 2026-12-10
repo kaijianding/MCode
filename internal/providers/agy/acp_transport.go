@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"mcode/internal/harness"
 	"mcode/internal/locale"
+	"mcode/internal/providers/acp"
 	"mcode/internal/providers/agy/accounts"
 	"mcode/internal/providers/cliupdate"
 	"mcode/internal/providers/loginenv"
@@ -126,6 +128,7 @@ func (h *Harness) runACP(ctx context.Context, turn harness.Turn, emit func(harne
 	sessionID := turn.SessionID
 	var exclude []string
 	fresh := false
+	sessionMissingRetried := false
 	var unknownModelErr error
 	for retryCount := 0; ; retryCount++ {
 		routeKey := ""
@@ -217,6 +220,22 @@ func (h *Harness) runACP(ctx context.Context, turn harness.Turn, emit func(harne
 					h.acpAccounts.Delete(turn.ThreadID)
 				}
 				exclude = append(exclude, accountID)
+				sessionID = ""
+				fresh = true
+				continue
+			}
+			return err
+		}
+		// 会话在当前账号里不存在（限流换号或路由换号把旧会话带过来）：放弃旧会话，同账号开新会话，只试一次。
+		if errors.Is(err, acp.ErrSessionDataMissing) {
+			if !sessionMissingRetried && !streamed && !turn.Attach && sessionID != "" {
+				sessionMissingRetried = true
+				retryCount--
+				log.Printf("agy: acp session %s not found on account %s, starting a fresh session", sessionID, accountID)
+				if h.acp.HasResidentProcess(turn.ThreadID) {
+					h.acp.EvictThread(turn.ThreadID)
+					h.acpAccounts.Delete(turn.ThreadID)
+				}
 				sessionID = ""
 				fresh = true
 				continue

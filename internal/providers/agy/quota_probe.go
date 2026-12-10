@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
+	"strings"
 	"time"
 
+	"mcode/internal/procattr"
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/agy/accounts"
 	"mcode/internal/providers/agy/quota"
@@ -15,6 +18,8 @@ import (
 const (
 	localQuotaPortPollInterval = 200 * time.Millisecond
 	localQuotaPortWaitTimeout  = 15 * time.Second
+	usageTimeout               = 30 * time.Second
+	loginStatusTimeout         = 10 * time.Second
 )
 
 // ProbeQuota 查询指定账号的额度：优先复用该账号当前存活的 ACP 进程监听端口；
@@ -54,14 +59,7 @@ func ProbeQuota(ctx context.Context, h *Harness, binary, accountID string, env, 
 		return quota.Result{}, accounts.ErrNoQuotaProcess
 	}
 
-	bin := binary
-	if bin == "" {
-		bin = DefaultBinary
-	}
-	bin = resolveBinary(bin)
-	if path, err := loginenv.LookPath(bin); err == nil {
-		bin = path
-	}
+	bin := lookupBinary(binary)
 
 	var res quota.Result
 	err := acp.WithAgyProcess(ctx, bin, args, env, func(pid int) error {
@@ -79,6 +77,83 @@ func ProbeQuota(ctx context.Context, h *Harness, binary, accountID string, env, 
 		return quota.Result{}, err
 	}
 	return res, nil
+}
+
+func lookupBinary(binary string) string {
+	if binary == "" {
+		binary = DefaultBinary
+	}
+	bin := resolveBinary(binary)
+	if path, err := loginenv.LookPath(bin); err == nil {
+		bin = path
+	}
+	return bin
+}
+
+// runAgyCommand 运行 agy 子命令：stdin 不接终端，带超时；--gemini_dir 等全局参数在 args 里，必须排在子命令前。
+func runAgyCommand(ctx context.Context, binary string, env, args []string, timeout time.Duration) ([]byte, error) {
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := procattr.HideWindow(exec.CommandContext(cmdCtx, lookupBinary(binary), args...))
+	cmd.Env = append(loginenv.Environ(), env...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+	}
+	return out, err
+}
+
+func exitCode(err error) (int, bool) {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode(), true
+	}
+	return 0, false
+}
+
+// ProbeUsage 用官方 `agy usage --output-format json` 读取额度，不拉起 acp。
+// 旧版 agy 不认识 usage（退出码 2 或超时）时返回 accounts.ErrUsageUnsupported。
+func ProbeUsage(ctx context.Context, binary string, env, args []string) (quota.Result, error) {
+	out, err := runAgyCommand(ctx, binary, env, append(append([]string(nil), args...), "usage", "--output-format", "json"), usageTimeout)
+	if err != nil {
+		if code, ok := exitCode(err); ok && code == 2 {
+			return quota.Result{}, accounts.ErrUsageUnsupported
+		}
+		return quota.Result{}, fmt.Errorf("agy usage: %w", err)
+	}
+	return quota.ParseUsageJSON(out)
+}
+
+// ParseLoginStatus 从 `Signed in as <email> (Google OAuth).` 中取邮箱。
+func ParseLoginStatus(out string) string {
+	_, rest, ok := strings.Cut(out, "Signed in as ")
+	if !ok {
+		return ""
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
+// RunLoginStatus 运行 `agy login --status`：退出码 0 已登录，1 未登录；
+// 其他结果（旧版报未知参数、进入交互被超时杀掉）按不支持处理。
+func RunLoginStatus(ctx context.Context, binary string, env, args []string) (string, error) {
+	out, err := runAgyCommand(ctx, binary, env, append(append([]string(nil), args...), "login", "--status"), loginStatusTimeout)
+	if err == nil {
+		return ParseLoginStatus(string(out)), nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if code, ok := exitCode(err); ok && code == 1 {
+		return "", accounts.ErrNotLoggedIn
+	}
+	return "", accounts.ErrLoginStatusUnsupported
 }
 
 func waitLocalQuotaPorts(ctx context.Context, pid int) ([]int, error) {

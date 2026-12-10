@@ -109,9 +109,9 @@ func (m *Manager) setupAccountLayout(id string) error {
 		filepath.Join(".gemini", "config"),
 		filepath.Join(".gemini", "skills"),
 		filepath.Join(".gemini", "hooks"),
-		filepath.Join(".gemini", "conversations"),
 		filepath.Join(".gemini", "brain"),
 		filepath.Join(".gemini", "annotations"),
+		".agents", // agy 1.5.16 起从 ~/.agents/skills 发现技能
 		".gitconfig",
 		".ssh",
 		".config",

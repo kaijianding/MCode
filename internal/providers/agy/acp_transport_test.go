@@ -151,7 +151,7 @@ func runFakeAgyACP() {
 	reader := bufio.NewReader(os.Stdin)
 	var setup map[string]any
 	failure := os.Getenv("MCODE_TEST_ACP_FAILURE")
-	limited := failure != "" && (os.Getenv("MCODE_TEST_ROUTED_ACCOUNT") == "account-0" || failure == "always")
+	limited := failure != "" && failure != "session_missing" && (os.Getenv("MCODE_TEST_ROUTED_ACCOUNT") == "account-0" || failure == "always")
 	promptCount := 0
 	currentMode := ""
 	rateLimit := func(id any) {
@@ -170,6 +170,10 @@ func runFakeAgyACP() {
 		case "initialize":
 			result["agentCapabilities"] = map[string]any{"loadSession": true, "mcpCapabilities": map[string]any{"http": true}, "sessionCapabilities": map[string]any{"resume": map[string]any{}, "close": map[string]any{}}}
 		case "session/new", "session/resume":
+			if failure == "session_missing" && msg["method"] == "session/resume" {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "error": map[string]any{"code": -32002, "message": "Resource not found"}})
+				continue
+			}
 			if limited && failure == "setup" {
 				rateLimit(msg["id"])
 				return
@@ -998,5 +1002,36 @@ func TestAgyStopBackgroundTask(t *testing.T) {
 	}
 	if _, ok := h.acpLiveAccounts.Load(threadID); ok {
 		t.Fatal("StopBackgroundTask 后 acpLiveAccounts 未清理")
+	}
+}
+
+func TestAgyACPSessionNotFoundStartsFresh(t *testing.T) {
+	h, router := newACPRetryHarness(t, multiaccount.AffinityStrict)
+	turn := acpRetryTurn(t, "session_missing")
+	turn.SessionID = "foreign-session"
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var text strings.Builder
+	if err := h.runACP(ctx, turn, func(event harness.Event) {
+		if event.Type == harness.EventText {
+			text.WriteString(event.Text)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 同一账号开新会话：不换号，不进 exclude，第二次路由不带旧会话键。
+	if !reflect.DeepEqual(router.routes, []string{"foreign-session", ""}) ||
+		!reflect.DeepEqual(router.excludes, [][]string{nil, nil}) ||
+		!reflect.DeepEqual(router.uses, []string{"account-0", "account-0"}) {
+		t.Fatalf("routes %v, excludes %v, uses %v", router.routes, router.excludes, router.uses)
+	}
+	var payload struct {
+		Setup map[string]any `json:"setup"`
+	}
+	if err := json.Unmarshal([]byte(text.String()), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Setup == nil || payload.Setup["sessionId"] != nil {
+		t.Fatalf("retry should use session/new without sessionId: %+v", payload.Setup)
 	}
 }

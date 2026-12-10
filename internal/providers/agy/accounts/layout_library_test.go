@@ -183,3 +183,24 @@ func TestIsolateLibraryPreparesKeychain(t *testing.T) {
 		t.Fatalf("prepareKeychain 应被调用 1 次，实际=%d", len(calls))
 	}
 }
+
+func TestAccountLayoutLinksAgentsDir(t *testing.T) {
+	hostHome := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(hostHome, ".agents", "skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(Options{DataDir: t.TempDir(), HostHome: hostHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.setupAccountLayout("acc"); err != nil {
+		t.Fatal(err)
+	}
+	home := mgr.accountHomeDir("acc")
+	if dest, err := os.Readlink(filepath.Join(home, ".agents")); err != nil || dest != filepath.Join(hostHome, ".agents") {
+		t.Fatalf(".agents link = %q, %v", dest, err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".gemini", "conversations")); !os.IsNotExist(err) {
+		t.Fatalf(".gemini/conversations should not be linked: %v", err)
+	}
+}

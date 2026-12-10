@@ -392,6 +392,11 @@ var rateLimitKeywords = []string{
 	"too many requests",
 }
 
+// isConversationNotFound 判断 agy 是否报告了该会话 ID 不存在。
+func isConversationNotFound(text, conversationID string) bool {
+	return strings.Contains(text, fmt.Sprintf("conversation %q not found", conversationID))
+}
+
 func isRateLimited(text string) bool {
 	lower := strings.ToLower(text)
 	for _, kw := range rateLimitKeywords {
@@ -652,6 +657,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	var exclude []string
 	var invalidArgRetried bool
 	var networkRetried bool
+	var convNotFoundRetried bool
 
 	// 本轮每次模型请求的输出速度样本：重试仍属同一轮，样本继续累积。
 	// 计时器与样本以零值起步（未计时、空样本）。
@@ -1179,6 +1185,16 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			retrySuffix := ""
 			if invalidArgRetried || networkRetried {
 				retrySuffix = locale.T("provAgyAutoRetriedOnceSuffix")
+			}
+
+			// agy 1.5.20 起，隔离账号里不存在的 --conversation 会直接报错（以前静默开新会话）：
+			// 限流换号或路由换号把旧会话 ID 带到别的账号时触发。放弃旧 ID，在当前账号开新会话，只试一次，不占换号配额。
+			if !convNotFoundRetried && !streamedText && conversationID != "" && isConversationNotFound(combinedErr, conversationID) {
+				convNotFoundRetried = true
+				retryCount--
+				log.Printf("agy: conversation %s not found on account %s, starting a fresh conversation", conversationID, accountID)
+				conversationID = ""
+				continue
 			}
 
 			// 匹配限流关键词

@@ -120,6 +120,29 @@ func runFakeAgy(mode string) {
 		_, _ = os.Stdout.Write(out)
 		os.Exit(0)
 	}
+	if mode == "usage_cmd" {
+		_ = recordFakeInvocation(os.Getenv("MCODE_TEST_AGY_RECORD_FILE"), os.Args[1:], "")
+		args := os.Args[1:]
+		switch {
+		case slices.Contains(args, "usage"):
+			if os.Getenv("MCODE_TEST_USAGE_OLD") != "" {
+				os.Exit(2)
+			}
+			fmt.Println(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.25}]}]}}}`)
+		case slices.Contains(args, "--status"):
+			switch os.Getenv("MCODE_TEST_LOGIN_STATUS") {
+			case "in":
+				fmt.Println("Signed in as user@example.com (Google OAuth).")
+			case "out":
+				os.Exit(1)
+			default:
+				os.Exit(2)
+			}
+		default:
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
 	if mode == "acp_transport" {
 		runFakeAgyACP()
 		return
@@ -628,6 +651,24 @@ func runFakeAgy(mode string) {
 			},
 		})
 		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+
+	case "conversation_not_found":
+		callIndex := recordFakeInvocation(os.Getenv("MCODE_TEST_AGY_RECORD_FILE"), os.Args, string(firstLine))
+		if callIndex == 1 {
+			writeMsg(map[string]any{
+				"event":  "result",
+				"result": map[string]any{"status": "ERROR", "error": `conversation "gone-conv" not found`},
+			})
+			_, _ = fmt.Fprintln(os.Stderr, `Error: conversation "gone-conv" not found`)
+			os.Exit(1)
+		}
+		writeMsg(map[string]any{"event": "init", "conversation_id": "fresh-conv"})
+		writeMsg(map[string]any{
+			"event":       "step_update",
+			"step_update": map[string]any{"step_index": 0, "step_type": "agent_response", "text_delta": "fresh ok"},
+		})
+		writeMsg(map[string]any{"event": "result", "result": map[string]any{"status": "SUCCESS", "conversation_id": "fresh-conv"}})
 		os.Exit(0)
 
 	case "transient_400_retry":
@@ -2413,5 +2454,57 @@ func TestModelFacingTextIsEnglish(t *testing.T) {
 				t.Fatalf("model-facing text contains Han character %q: %q", r, s)
 			}
 		}
+	}
+}
+
+func TestAgyConversationNotFoundStartsFresh(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordFile := filepath.Join(t.TempDir(), "records.json")
+	h := newPrintModeTestHarness(exe, Options{})
+	var mu sync.Mutex
+	var texts []string
+	var sessions []string
+	turn := harness.Turn{
+		Prompt:    "hi",
+		SessionID: "gone-conv",
+		Mode:      harness.ModeSupervised,
+		Env:       []string{fakeAgyEnv + "=conversation_not_found", "MCODE_TEST_AGY_RECORD_FILE=" + recordFile},
+	}
+	if err := h.Run(context.Background(), turn, func(e harness.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch e.Type {
+		case harness.EventText:
+			texts = append(texts, e.Text)
+		case harness.EventSession:
+			sessions = append(sessions, e.SessionID)
+		}
+	}); err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	data, err := os.ReadFile(recordFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records []fakeInvocationRecord
+	if err := json.Unmarshal(data, &records); err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("invocations = %d, want 2", len(records))
+	}
+	if !slices.Contains(records[0].Args, "--conversation") {
+		t.Errorf("first call should carry --conversation: %v", records[0].Args)
+	}
+	if slices.Contains(records[1].Args, "--conversation") {
+		t.Errorf("retry must drop --conversation: %v", records[1].Args)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(texts, "") != "fresh ok" || !slices.Contains(sessions, "fresh-conv") {
+		t.Errorf("texts=%v sessions=%v", texts, sessions)
 	}
 }
