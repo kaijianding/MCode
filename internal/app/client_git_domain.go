@@ -386,6 +386,9 @@ func (c *Client) CleanSafeWorktrees(ctx context.Context) (int, error) {
 	var firstErr error
 	for _, root := range roots {
 		removed, err := c.gitRunner().CleanSafeWorktrees(ctx, root, guard)
+		for _, p := range removed {
+			c.backend.ClearRemovedWorktree(ctx, p)
+		}
 		total += len(removed)
 		if err != nil && firstErr == nil {
 			firstErr = err

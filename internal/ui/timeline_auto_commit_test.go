@@ -178,3 +178,42 @@ func TestApplyThreadUpdateAutoCommitRefreshesGit(t *testing.T) {
 	})
 	waitHits(3)
 }
+
+func TestApplyThreadUpdateWorktreeToggleInvalidatesInspectorAndCache(t *testing.T) {
+	testenv.TempHome(t)
+	clearLocalFileExistCache()
+	t.Cleanup(clearLocalFileExistCache)
+
+	client := &autoCommitFakeClient{FakeClient: NewFakeClient()}
+	client.SetThreadWorkDir("/tmp/main-repo")
+	s := newChatState(client)
+	s.mu.Lock()
+	s.selectedThreadID = "t1"
+	s.threads = []Thread{{ID: "t1", ProjectID: "p1", WorktreeRequested: false}}
+	s.mu.Unlock()
+	t.Cleanup(s.close)
+
+	inspectorValidateWorkspace(s)
+	st := inspectorSession(s)
+	oldFiles := st.Files
+
+	localFileExistCache.mu.Lock()
+	localFileExistCache.m["/tmp/wt-1/.mcode/design/a.html"] = localFileExistNo
+	localFileExistCache.mu.Unlock()
+
+	client.SetThreadWorkDir("/tmp/wt-1")
+	s.onWatchUpdate(ThreadUpdate{
+		ThreadID: "t1",
+		Thread:   Thread{ID: "t1", ProjectID: "p1", WorktreeRequested: true},
+	})
+
+	if st.Files == oldFiles {
+		t.Fatal("WorktreeRequested 变化后应触发 inspectorValidateWorkspace 重置文件缓存")
+	}
+	localFileExistCache.mu.Lock()
+	_, staleKept := localFileExistCache.m["/tmp/wt-1/.mcode/design/a.html"]
+	localFileExistCache.mu.Unlock()
+	if staleKept {
+		t.Fatal("WorktreeRequested 变化后应清空本地文件存在性缓存")
+	}
+}

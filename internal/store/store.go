@@ -607,6 +607,8 @@ var migrations = []string{
 	  AND kind NOT IN ('reasoning', 'thinking', 'tool', 'error', 'notice', 'info')
 	  AND text <> '';
 	`,
+	// 单代理并发自动切换 worktree 的恢复元数据（JSON 文本），非自动 worktree 时为空串。
+	`ALTER TABLE threads ADD COLUMN auto_worktree_meta TEXT NOT NULL DEFAULT '';`,
 }
 
 // Store 封装 SQLite 数据库操作。
@@ -1316,7 +1318,8 @@ const threadSelectCols = `
 	worktree_requested, COALESCE(hydra_pair_id, ''), COALESCE(head_tiers, ''), COALESCE(hydra_mode, 'inherited'),
 	COALESCE(parent_thread_id, ''), is_helper, has_unread, COALESCE(last_status, ''),
 	COALESCE(provider_resume_at, ''), COALESCE(provider_anchor, ''), COALESCE(last_user_message_at, ''),
-	COALESCE(forked_from_thread_id, ''), COALESCE(forked_from_message_id, ''), persona, COALESCE(mcp_disabled, ''), account, bees_account
+	COALESCE(forked_from_thread_id, ''), COALESCE(forked_from_message_id, ''), persona, COALESCE(mcp_disabled, ''), account, bees_account,
+	COALESCE(auto_worktree_meta, '')
 `
 
 func scanThread(s rowScanner) (Thread, error) {
@@ -1373,6 +1376,7 @@ func scanThread(s rowScanner) (Thread, error) {
 		&mcpDisabledStr,
 		&t.Account,
 		&t.BeesAccount,
+		&t.AutoWorktreeMeta,
 	)
 	if err != nil {
 		return Thread{}, err
@@ -1777,7 +1781,7 @@ func (s *Store) UpdateThreadWorktreePath(ctx context.Context, id, workDir string
 	return nil
 }
 
-// UpdateThreadWorkDir 更新线程的工作目录（worktree_path）与 worktree_requested 标记，并清空 session。
+// UpdateThreadWorkDir 更新线程的工作目录（worktree_path）与 worktree_requested 标记，并清空 session 与自动 worktree 元数据。
 // 若线程不存在返回 ErrNotFound。
 func (s *Store) UpdateThreadWorkDir(ctx context.Context, id, workDir string, worktreeRequested bool) error {
 	requested := 0
@@ -1785,7 +1789,7 @@ func (s *Store) UpdateThreadWorkDir(ctx context.Context, id, workDir string, wor
 		requested = 1
 	}
 	res, err := s.db.ExecContext(ctx,
-		"UPDATE threads SET worktree_path = NULLIF(?, ''), worktree_requested = ?, session_id = '' WHERE id = ?",
+		"UPDATE threads SET worktree_path = NULLIF(?, ''), worktree_requested = ?, session_id = '', auto_worktree_meta = '' WHERE id = ?",
 		workDir, requested, id)
 	if err != nil {
 		return fmt.Errorf("update thread workdir %s: %w", id, err)
@@ -1800,8 +1804,50 @@ func (s *Store) UpdateThreadWorkDir(ctx context.Context, id, workDir string, wor
 	return nil
 }
 
+// UpdateThreadAutoWorktree 原子更新自动 worktree 的工作目录、标记、清空 session 并写入恢复元数据。
+// 若线程不存在返回 ErrNotFound。
+func (s *Store) UpdateThreadAutoWorktree(ctx context.Context, id, workDir string, worktreeRequested bool, metaJSON string) error {
+	requested := 0
+	if worktreeRequested {
+		requested = 1
+	}
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE threads SET worktree_path = NULLIF(?, ''), worktree_requested = ?, session_id = '', auto_worktree_meta = ? WHERE id = ?",
+		workDir, requested, metaJSON, id)
+	if err != nil {
+		return fmt.Errorf("update thread auto worktree %s: %w", id, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateThreadAutoWorktreeMeta 仅更新自动 worktree 恢复元数据，保留现有 session_id。
+// 若线程不存在返回 ErrNotFound。
+func (s *Store) UpdateThreadAutoWorktreeMeta(ctx context.Context, id, metaJSON string) error {
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE threads SET auto_worktree_meta = ? WHERE id = ?",
+		metaJSON, id)
+	if err != nil {
+		return fmt.Errorf("update thread auto worktree meta %s: %w", id, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // UpdateThreadFamilyProject 在同一事务中将线程组移入指定项目。
-// resetIDs 中的线程清空 worktree_path、worktree_requested 与 session_id；
+// resetIDs 中的线程清空 worktree_path、worktree_requested、session_id 与 auto_worktree_meta；
 // keepIDs 中的线程只更新 project_id，保留独立工作目录与 session_id。
 // 任一行受影响数为 0 时回滚并返回包装了 id 的 ErrNotFound。
 func (s *Store) UpdateThreadFamilyProject(ctx context.Context, projectID string, resetIDs, keepIDs []string) error {
@@ -1818,7 +1864,7 @@ func (s *Store) UpdateThreadFamilyProject(ctx context.Context, projectID string,
 		query string
 		ids   []string
 	}{
-		{"UPDATE threads SET project_id = ?, worktree_path = NULL, worktree_requested = 0, session_id = '' WHERE id = ?", resetIDs},
+		{"UPDATE threads SET project_id = ?, worktree_path = NULL, worktree_requested = 0, session_id = '', auto_worktree_meta = '' WHERE id = ?", resetIDs},
 		{"UPDATE threads SET project_id = ? WHERE id = ?", keepIDs},
 	}
 	for _, g := range groups {

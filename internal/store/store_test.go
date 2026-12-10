@@ -502,6 +502,60 @@ func TestUpdateThreadWorktreePathPreservesSessionAndRequest(t *testing.T) {
 	}
 }
 
+func TestUpdateThreadAutoWorktreeAndClearOnSwitch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := seedCorruptTestData(t, "t1")
+	defer s.Close()
+
+	if err := s.UpdateThreadSession(ctx, "t1", "session-1"); err != nil {
+		t.Fatal(err)
+	}
+	const meta1 = `{"target_root":"/repo","branch":"mcode/auto-t1","landed_sha":"abc"}`
+	if err := s.UpdateThreadAutoWorktree(ctx, "t1", "/wt/t1", true, meta1); err != nil {
+		t.Fatalf("UpdateThreadAutoWorktree: %v", err)
+	}
+	got, err := s.GetThread(ctx, "t1")
+	if err != nil {
+		t.Fatalf("GetThread: %v", err)
+	}
+	if got.WorktreePath != "/wt/t1" || !got.WorktreeRequested || got.SessionID != "" || got.AutoWorktreeMeta != meta1 {
+		t.Fatalf("UpdateThreadAutoWorktree 结果不符: %+v", got)
+	}
+
+	if err := s.UpdateThreadSession(ctx, "t1", "session-2"); err != nil {
+		t.Fatal(err)
+	}
+	const meta2 = `{"target_root":"/repo","branch":"mcode/auto-t1","landed_sha":"def","artifacts":[".mcode/design/a.html"]}`
+	if err := s.UpdateThreadAutoWorktreeMeta(ctx, "t1", meta2); err != nil {
+		t.Fatalf("UpdateThreadAutoWorktreeMeta: %v", err)
+	}
+	got, err = s.GetThread(ctx, "t1")
+	if err != nil {
+		t.Fatalf("GetThread after meta update: %v", err)
+	}
+	if got.SessionID != "session-2" || got.AutoWorktreeMeta != meta2 {
+		t.Fatalf("UpdateThreadAutoWorktreeMeta 不应清空 session_id: %+v", got)
+	}
+
+	if err := s.UpdateThreadWorkDir(ctx, "t1", "", false); err != nil {
+		t.Fatalf("UpdateThreadWorkDir: %v", err)
+	}
+	got, err = s.GetThread(ctx, "t1")
+	if err != nil {
+		t.Fatalf("GetThread after clear: %v", err)
+	}
+	if got.WorktreePath != "" || got.WorktreeRequested || got.SessionID != "" || got.AutoWorktreeMeta != "" {
+		t.Fatalf("UpdateThreadWorkDir 应同步清空 auto_worktree_meta: %+v", got)
+	}
+	if err := s.UpdateThreadAutoWorktree(ctx, "missing", "/wt", true, meta1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("UpdateThreadAutoWorktree 不存在线程应返回 ErrNotFound: %v", err)
+	}
+	if err := s.UpdateThreadAutoWorktreeMeta(ctx, "missing", meta1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("UpdateThreadAutoWorktreeMeta 不存在线程应返回 ErrNotFound: %v", err)
+	}
+}
+
 func TestThreadSortOrderRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

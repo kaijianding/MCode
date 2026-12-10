@@ -932,12 +932,15 @@ func Open(opts Options) (*App, error) {
 			}
 			return out
 		},
+		// ThreadWorkDir 供线程作用域 MCP 工具解析当前工作目录（含自动切换的 worktree）。
+		ThreadWorkDir: backend.ThreadWorkDir,
 		OpenPreview: func(threadID, target string) error {
-			if swarmMgr != nil {
-				if workDir, ok := backend.ThreadWorkDir(threadID); ok {
-					if relPath, ok := resolveDesignPreviewRelPath(workDir, target); ok {
+			if workDir, ok := backend.ThreadWorkDir(threadID); ok {
+				if relPath, ok := resolveDesignPreviewRelPath(workDir, target); ok {
+					if swarmMgr != nil {
 						swarmMgr.RecordBeeDesignFile(threadID, relPath)
 					}
+					backend.RecordAutoWorktreeArtifact(threadID, relPath)
 				}
 			}
 			return mcodeui.OpenPreviewForThread(threadID, target)

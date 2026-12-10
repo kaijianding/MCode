@@ -312,15 +312,18 @@ func (b *MemoryBackend) setThreadWorkDir(ctx context.Context, threadID, dir stri
 
 	td.workDir = dir
 	td.summary.WorktreeRequested = requested
+	clearAutoWorktreeLocked(td)
 	// store 会清空 session_id，内存必须同步丢掉旧 session，否则旧 provider 会话会在新目录下被续接。
 	td.sessionID = ""
 	td.sessionEpoch++
 	td.continuationSent = false
 	td.needsHandoff = true
+	td.reinjectGuidance = true
 	b.mu.Unlock()
 
 	// persistThreadWorkDir 自己会加 b.mu，必须在释放锁之后调用。
 	b.persistThreadWorkDir(threadID, storePath, requested)
+	b.RevokeInspectorPreviews(threadID)
 	return nil
 }
 

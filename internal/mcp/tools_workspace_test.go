@@ -275,6 +275,62 @@ func TestWorkspaceReadOnlyTool(t *testing.T) {
 	}
 }
 
+func TestWorkspaceThreadEndpointResolvesThreadWorkDir(t *testing.T) {
+	t.Parallel()
+	wtDir := t.TempDir()
+	srv, st, projDir := setupTestMCPWithOptions(t, func(o *Options) {
+		o.ThreadWorkDir = func(threadID string) (string, bool) {
+			if threadID == "thread-wt" {
+				return wtDir, true
+			}
+			return "", false
+		}
+	})
+	registerThread(t, st, "thread-wt", "proj-test-1")
+
+	writeTestFile(t, filepath.Join(projDir, "target.go"), "package demo\n\nfunc MainRepoOnly() {}\n")
+	writeTestFile(t, filepath.Join(wtDir, "target.go"), "package demo\n\nfunc WorktreeOnly() {}\n")
+
+	callThread := func(id int, toolName string, args map[string]any) (string, bool) {
+		t.Helper()
+		status, res := postThreadRPC(t, srv, "thread-wt", map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      toolName,
+				"arguments": args,
+			},
+		})
+		if status != 200 {
+			t.Fatalf("%s status = %d, want 200", toolName, status)
+		}
+		text, isErr, _ := parseToolText(t, res)
+		return text, isErr
+	}
+
+	searchText, isErr := callThread(1, "workspace_search", map[string]any{
+		"queries": []any{map[string]any{"pattern": "WorktreeOnly"}},
+	})
+	if isErr || !strings.Contains(searchText, "WorktreeOnly") {
+		t.Fatalf("线程端点 workspace_search 应检索 worktree 内容, isErr=%v text=%q", isErr, searchText)
+	}
+
+	mainText, isErr := callThread(2, "workspace_search", map[string]any{
+		"queries": []any{map[string]any{"pattern": "MainRepoOnly"}},
+	})
+	if isErr || !strings.Contains(mainText, "0 matches") || strings.Contains(mainText, "target.go") {
+		t.Fatalf("线程端点 workspace_search 不应回退到主仓库, isErr=%v text=%q", isErr, mainText)
+	}
+
+	outlineText, isErr := callThread(3, "workspace_outline", map[string]any{
+		"paths": []any{"target.go"},
+	})
+	if isErr || !strings.Contains(outlineText, "WorktreeOnly") || strings.Contains(outlineText, "MainRepoOnly") {
+		t.Fatalf("线程端点 workspace_outline 应读取 worktree 文件, isErr=%v text=%q", isErr, outlineText)
+	}
+}
+
 func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
 	writeTestFileBytes(t, path, []byte(content))

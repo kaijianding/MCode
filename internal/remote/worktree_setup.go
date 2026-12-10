@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,6 +38,45 @@ func (b *MemoryBackend) RunWorktreeSetupScripts(ctx context.Context, projectID, 
 		}
 		log.Printf("worktree 初始化脚本「%s」%s（%s）", res.Name, status, worktreePath)
 	}
+}
+
+func (b *MemoryBackend) startWorktreeSetupScripts(ctx context.Context, projectID, projectRoot, worktreePath string) {
+	cleanWT := filepath.Clean(strings.TrimSpace(worktreePath))
+	if cleanWT == "" {
+		return
+	}
+	b.mu.Lock()
+	if b.setupScriptsActive == nil {
+		b.setupScriptsActive = make(map[string]int)
+	}
+	b.setupScriptsActive[cleanWT]++
+	b.mu.Unlock()
+
+	go func() {
+		defer func() {
+			b.mu.Lock()
+			if cur := b.setupScriptsActive[cleanWT]; cur <= 1 {
+				delete(b.setupScriptsActive, cleanWT)
+			} else {
+				b.setupScriptsActive[cleanWT] = cur - 1
+			}
+			b.mu.Unlock()
+			if projectRoot != "" && b.hasAutoWorktreesForMain(projectRoot) {
+				b.spawnAutoCommitTask(func(taskCtx context.Context) {
+					b.tryCleanupAutoWorktrees(taskCtx, projectRoot)
+				})
+			}
+		}()
+		b.RunWorktreeSetupScripts(ctx, projectID, projectRoot, worktreePath)
+	}()
+}
+
+func (b *MemoryBackend) isSetupScriptActiveLocked(wtPath string) bool {
+	if len(b.setupScriptsActive) == 0 {
+		return false
+	}
+	cleanWT := filepath.Clean(strings.TrimSpace(wtPath))
+	return b.setupScriptsActive[cleanWT] > 0
 }
 
 // runWorktreeSetupScriptsForProject 读取项目脚本、筛选出需要在新 worktree 里运行的脚本并依次执行。

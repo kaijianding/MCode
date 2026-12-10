@@ -538,6 +538,7 @@ func inspectorValidateWorkspace(s *chatState) {
 	changed := st.workspaceKnown && st.workspace != identity
 	s.mu.Unlock()
 	if changed {
+		clearLocalFileExistCache()
 		s.mu.Lock()
 		oldGit := st.Git
 		st.Git = nil
@@ -560,6 +561,7 @@ func inspectorValidateWorkspace(s *chatState) {
 		st.Review.requestGen++
 		st.Review = &diffPanelState{owner: s, collapsed: make(map[string]bool)}
 		diffPanelMu.Unlock()
+		refreshLocalPreviewTabsAfterWorkspaceChange(s, st.Browser)
 	}
 	s.mu.Lock()
 	if !st.workspaceKnown || st.workspace != identity {

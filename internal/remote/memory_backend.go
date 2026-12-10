@@ -226,12 +226,13 @@ type memoryThread struct {
 	activeText   activeStreamText
 	activeReason activeStreamText
 
-	// 单代理自动提交（方案 1）与并发自动升级 worktree（方案 2）运行状态（仅内存态）。
+	// 单代理自动提交（方案 1）与并发自动升级 worktree（方案 2）运行状态（autoWorktree* 同步落库以便重启恢复）。
 	activeCheckoutRoot     string
 	autoWorktree           bool
 	autoWorktreeTargetRoot string
 	autoWorktreeBranch     string
 	autoWorktreeLandedSHA  string
+	autoWorktreeArtifacts  []string
 	liveCommitSHA          string
 	liveCommitMsgID        string
 	autoCommitRecords      map[string]autoCommitRecord
@@ -497,10 +498,11 @@ type MemoryBackend struct {
 	bulk bulkUndoState
 
 	// 子会话工具读取文件路径记录（供 Swarm 报告可信度比对）
-	readPathsMu       sync.Mutex
-	readPaths         map[string]map[string]struct{}
-	dirtyStreamCount  atomic.Int64
-	removeBeforeFlush func()
+	readPathsMu        sync.Mutex
+	readPaths          map[string]map[string]struct{}
+	dirtyStreamCount   atomic.Int64
+	removeBeforeFlush  func()
+	setupScriptsActive map[string]int
 }
 
 // SetDataDir 设置数据存储根目录。
@@ -1361,7 +1363,7 @@ func touchedPathsFromToolEvent(toolName string, input json.RawMessage) []string 
 	walk = func(v any, key string) {
 		switch val := v.(type) {
 		case string:
-			if writeTool && (key == "file_path" || key == "filePath" || key == "path" || key == "notebook_path") {
+			if writeTool && (strings.EqualFold(key, "file_path") || strings.EqualFold(key, "filePath") || strings.EqualFold(key, "path") || strings.EqualFold(key, "notebook_path")) {
 				if strings.TrimSpace(val) != "" {
 					paths = append(paths, val)
 				}

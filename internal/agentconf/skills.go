@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"mcode/internal/builtinskills"
+	"mcode/internal/projctx"
 )
 
 type skillSource struct {
@@ -90,20 +91,18 @@ func legacyProjectSkillsConfigPath(opts Options) string {
 	if opts.ProjectDir == "" {
 		return ""
 	}
-	return filepath.Join(opts.ProjectDir, ".mcode", "skills.json")
+	return filepath.Join(projctx.MainCheckout(opts.ProjectDir), ".mcode", "skills.json")
 }
 
 // projectSkillsConfigPath 返回项目级技能配置路径：<dataDir>/skills-projects/<hash>.json。
-// 按项目绝对路径的 sha256 前 16 位 hex 命名，同一项目在不同工作副本里共用一份开关状态，
+// 按主仓库绝对路径的 sha256 前 16 位 hex 命名，同一项目在不同工作副本（含 worktree）里共用一份开关状态，
 // 且不会往用户仓库里写文件。dataDir 解析为空时回退 <home>/.mcode，与全局路径回退一致。
 func projectSkillsConfigPath(opts Options) string {
 	projectDir := opts.ProjectDir
 	if projectDir == "" {
 		return ""
 	}
-	if absProj, err := filepath.Abs(projectDir); err == nil {
-		projectDir = absProj
-	}
+	projectDir = projctx.MainCheckout(projectDir)
 	sum := sha256.Sum256([]byte(projectDir))
 	dataDir := resolveDataDir(opts)
 	if dataDir == "" {

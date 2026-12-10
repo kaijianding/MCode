@@ -2217,7 +2217,8 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 			}
 		}
 	}
-	if hasPrevThread && prevWorktreeRequested != update.Thread.WorktreeRequested {
+	worktreeChanged := hasPrevThread && prevWorktreeRequested != update.Thread.WorktreeRequested
+	if worktreeChanged {
 		refreshGit = true
 	}
 	prevBusy := s.threadBusySnapshotLocked()
@@ -2282,6 +2283,28 @@ func (s *chatState) onWatchUpdate(update ThreadUpdate) {
 		s.reloadMessagesAfterResync(resyncThreadID)
 	}
 
+	if worktreeChanged {
+		clearLocalFileExistCache()
+		if update.ThreadID == s.chatSelectedThreadID() {
+			if c := s.uiContext(); c != nil {
+				tid := update.ThreadID
+				c.Post(func() {
+					if s.isClosed() || s.chatSelectedThreadID() != tid {
+						return
+					}
+					inspectorValidateWorkspace(s)
+					if isFileManagerOpen(s) {
+						s.prepareFileManagerTree(tid)
+					}
+				})
+			} else {
+				inspectorValidateWorkspace(s)
+				if isFileManagerOpen(s) {
+					s.prepareFileManagerTree(update.ThreadID)
+				}
+			}
+		}
+	}
 	if refreshGit && update.ThreadID != "" {
 		s.gitChanged(update.ThreadID)
 	}

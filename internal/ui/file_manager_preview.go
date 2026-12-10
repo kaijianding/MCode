@@ -75,6 +75,7 @@ func (s *chatState) openInspectorPreview(threadID, filePath string) bool {
 	previewMu.Lock()
 	var existingID uint64
 	var existingTab *browserTab
+	var needsResign bool
 	for _, tab := range active.owner.tabs {
 		if tab.localPreview && tab.previewThreadID == threadID && tab.localPath == filePath {
 			existingID = tab.tabID
@@ -83,7 +84,13 @@ func (s *chatState) openInspectorPreview(threadID, filePath string) bool {
 		}
 	}
 	key := threadID + "\x00" + filePath
-	if existingID == 0 && inspectorPreviewInflight[s][key] {
+	if (existingID == 0 || (existingTab != nil && existingTab.localPreviewURL == "")) && inspectorPreviewInflight[s][key] {
+		if existingID != 0 {
+			previewMu.Unlock()
+			browserActivateTab(s, active.owner, existingID)
+			inspectorSelect(s, sidePanePreviewID, false)
+			return true
+		}
 		previewMu.Unlock()
 		return true
 	}
@@ -94,24 +101,37 @@ func (s *chatState) openInspectorPreview(threadID, filePath string) bool {
 		inspectorPreviewInflight[s][key] = true
 	} else if existingTab != nil {
 		existingTab.webFailed = false
-		if existingTab.localPreviewURL != "" && existingTab.url != existingTab.localPreviewURL {
-			existingTab.url = existingTab.localPreviewURL
-			if !existingTab.addressEditing {
-				existingTab.addr = existingTab.localPreviewURL
+		if existingTab.localPreviewURL != "" {
+			if existingTab.url != existingTab.localPreviewURL {
+				existingTab.url = existingTab.localPreviewURL
+				if !existingTab.addressEditing {
+					existingTab.addr = existingTab.localPreviewURL
+				}
 			}
+		} else {
+			needsResign = true
+			if inspectorPreviewInflight[s] == nil {
+				inspectorPreviewInflight[s] = make(map[string]bool)
+			}
+			inspectorPreviewInflight[s][key] = true
 		}
 	}
 	previewMu.Unlock()
 	if existingID != 0 {
 		browserActivateTab(s, active.owner, existingID)
 		inspectorSelect(s, sidePanePreviewID, false)
-		if existingTab != nil {
+		if !needsResign && existingTab != nil {
 			if !ensureWebView(s, existingTab) {
 				loadPreviewPage(s, existingTab)
 			}
 			s.previewInvalidate()
+			return true
 		}
-		return true
+		if needsResign {
+			s.previewInvalidate()
+			resignExistingPreviewTab(s, client, existingTab, existingID, threadID, filePath, key)
+			return true
+		}
 	}
 	s.previewInvalidate()
 	go func() {
@@ -258,4 +278,136 @@ func renderFileManagerSVGToggle(s *chatState, tab fileManagerTabSnapshot, keyPre
 	renderFileManagerPreviewToggle(keyPrefix+"file-manager-svg-toggle", tab.svgPreview, func(preview bool) {
 		s.setFileManagerTabSVGPreview(tab.path, preview)
 	})
+}
+
+func resignExistingPreviewTab(s *chatState, client inspectorPreviewClient, tab *browserTab, tabID uint64, threadID, filePath, key string) {
+	if s == nil || client == nil || tab == nil || tabID == 0 || threadID == "" || filePath == "" {
+		return
+	}
+	go func() {
+		defer func() {
+			previewMu.Lock()
+			if inspectorPreviewInflight[s] != nil {
+				delete(inspectorPreviewInflight[s], key)
+				if len(inspectorPreviewInflight[s]) == 0 {
+					delete(inspectorPreviewInflight, s)
+				}
+			}
+			previewMu.Unlock()
+			s.previewInvalidate()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), fileManagerPreviewTimeout)
+		defer cancel()
+		rawTarget, err := client.InspectorPreviewURL(ctx, threadID, filePath)
+		if err != nil {
+			s.setToast(err.Error())
+			return
+		}
+		target := normalizePreviewURL(rawTarget)
+		if target == "" {
+			return
+		}
+		previewMu.Lock()
+		var matched *browserTab
+		if tab.owner != nil {
+			for _, cur := range tab.owner.tabs {
+				if cur.tabID == tabID && cur.localPreview && cur.localPath == filePath {
+					matched = cur
+					break
+				}
+			}
+		}
+		if matched == nil {
+			previewMu.Unlock()
+			return
+		}
+		previewAdvanceGenerationLocked(matched)
+		matched.url = target
+		matched.addr = target
+		matched.addressEditing = false
+		matched.localPreviewURL = target
+		matched.previewThreadID = threadID
+		matched.webFailed = false
+		visible := matched.visible
+		active := matched.owner != nil && matched.owner.activeTabID == matched.tabID
+		previewMu.Unlock()
+		if visible && active {
+			if !ensureWebView(s, matched) {
+				loadPreviewPage(s, matched)
+			}
+		}
+		s.previewInvalidate()
+	}()
+}
+
+// refreshLocalPreviewTabsAfterWorkspaceChange 在工作目录切换后作废旧本地预览 URL 并按需重签活动标签。
+func refreshLocalPreviewTabsAfterWorkspaceChange(s *chatState, ps *previewState) {
+	if s == nil || ps == nil {
+		return
+	}
+	type resignReq struct {
+		tab      *browserTab
+		tabID    uint64
+		threadID string
+		path     string
+		key      string
+	}
+	var oldURLs []string
+	var toResign []resignReq
+
+	previewMu.Lock()
+	activeID := ps.activeTabID
+	visible := ps.visible
+	for _, tab := range ps.tabs {
+		if tab == nil || !tab.localPreview || tab.localPath == "" {
+			continue
+		}
+		if tab.localPreviewURL != "" {
+			oldURLs = append(oldURLs, tab.localPreviewURL)
+			tab.localPreviewURL = ""
+		}
+		if visible && tab.tabID == activeID && tab.previewThreadID != "" {
+			key := tab.previewThreadID + "\x00" + tab.localPath
+			if !inspectorPreviewInflight[s][key] {
+				if inspectorPreviewInflight[s] == nil {
+					inspectorPreviewInflight[s] = make(map[string]bool)
+				}
+				inspectorPreviewInflight[s][key] = true
+				toResign = append(toResign, resignReq{
+					tab:      tab,
+					tabID:    tab.tabID,
+					threadID: tab.previewThreadID,
+					path:     tab.localPath,
+					key:      key,
+				})
+			}
+		}
+	}
+	previewMu.Unlock()
+
+	if revoker, ok := s.client.(inspectorPreviewURLRevoker); ok {
+		for _, u := range oldURLs {
+			revoker.RevokeInspectorPreviewURL(u)
+		}
+	}
+	if len(toResign) == 0 {
+		return
+	}
+	client, ok := s.client.(inspectorPreviewClient)
+	if !ok {
+		previewMu.Lock()
+		for _, req := range toResign {
+			if inspectorPreviewInflight[s] != nil {
+				delete(inspectorPreviewInflight[s], req.key)
+				if len(inspectorPreviewInflight[s]) == 0 {
+					delete(inspectorPreviewInflight, s)
+				}
+			}
+		}
+		previewMu.Unlock()
+		return
+	}
+	for _, req := range toResign {
+		resignExistingPreviewTab(s, client, req.tab, req.tabID, req.threadID, req.path, req.key)
+	}
 }

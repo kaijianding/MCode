@@ -3,11 +3,14 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -30,6 +33,222 @@ type autoCommitRecord struct {
 	TargetRoot string
 	Subject    string
 	Folded     bool
+}
+
+type persistedAutoWorktreeMeta struct {
+	TargetRoot string   `json:"target_root,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	LandedSHA  string   `json:"landed_sha,omitempty"`
+	Artifacts  []string `json:"artifacts,omitempty"`
+}
+
+func encodeAutoWorktreeMetaLocked(td *memoryThread) string {
+	if td == nil || !td.autoWorktree || td.autoWorktreeTargetRoot == "" {
+		return ""
+	}
+	meta := persistedAutoWorktreeMeta{
+		TargetRoot: td.autoWorktreeTargetRoot,
+		Branch:     td.autoWorktreeBranch,
+		LandedSHA:  td.autoWorktreeLandedSHA,
+		Artifacts:  append([]string(nil), td.autoWorktreeArtifacts...),
+	}
+	data, err := json.Marshal(meta)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func decodeAutoWorktreeMeta(raw string) (persistedAutoWorktreeMeta, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return persistedAutoWorktreeMeta{}, false
+	}
+	var meta persistedAutoWorktreeMeta
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil || strings.TrimSpace(meta.TargetRoot) == "" {
+		return persistedAutoWorktreeMeta{}, false
+	}
+	return meta, true
+}
+
+func clearAutoWorktreeLocked(td *memoryThread) {
+	if td == nil {
+		return
+	}
+	td.autoWorktree = false
+	td.autoWorktreeTargetRoot = ""
+	td.autoWorktreeBranch = ""
+	td.autoWorktreeLandedSHA = ""
+	td.autoWorktreeArtifacts = nil
+	td.liveCommitSHA = ""
+	td.liveCommitMsgID = ""
+}
+
+func (b *MemoryBackend) persistAutoWorktreeUpgrade(threadID, wtPath, metaJSON string) {
+	b.mu.Lock()
+	s := b.store
+	b.mu.Unlock()
+	if s == nil {
+		return
+	}
+	ctx, cancel := persistCtx()
+	defer cancel()
+	if err := s.UpdateThreadAutoWorktree(ctx, threadID, wtPath, true, metaJSON); err != nil {
+		log.Printf("store update thread auto worktree error (thread %s): %v", threadID, err)
+	}
+}
+
+func (b *MemoryBackend) persistAutoWorktreeMeta(threadID, metaJSON string) {
+	b.mu.Lock()
+	s := b.store
+	b.mu.Unlock()
+	if s == nil {
+		return
+	}
+	ctx, cancel := persistCtx()
+	defer cancel()
+	if err := s.UpdateThreadAutoWorktreeMeta(ctx, threadID, metaJSON); err != nil {
+		log.Printf("store update thread auto worktree meta error (thread %s): %v", threadID, err)
+	}
+}
+
+func (b *MemoryBackend) hasAutoWorktreesForMain(mainRoot string) bool {
+	if mainRoot == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, td := range b.threads {
+		if td != nil && td.autoWorktree && td.autoWorktreeTargetRoot != "" && samePath(td.autoWorktreeTargetRoot, mainRoot) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWithinOrEqualPath(root, target string) bool {
+	if root == "" || target == "" {
+		return false
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanTarget := filepath.Clean(target)
+	if samePath(cleanRoot, cleanTarget) {
+		return true
+	}
+	if realRoot, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+		cleanRoot = realRoot
+	}
+	if realTarget, err := filepath.EvalSymlinks(cleanTarget); err == nil {
+		cleanTarget = realTarget
+	}
+	rel, err := filepath.Rel(cleanRoot, cleanTarget)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+func isStrictSubPath(base, target string) bool {
+	if base == "" || target == "" || !filepath.IsAbs(base) || !filepath.IsAbs(target) {
+		return false
+	}
+	cleanBase := filepath.Clean(base)
+	cleanTarget := filepath.Clean(target)
+	if realBase, err := filepath.EvalSymlinks(cleanBase); err == nil {
+		cleanBase = realBase
+	}
+	if realTarget, err := filepath.EvalSymlinks(cleanTarget); err == nil {
+		cleanTarget = realTarget
+	}
+	if cleanBase == cleanTarget {
+		return false
+	}
+	rel, err := filepath.Rel(cleanBase, cleanTarget)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func (b *MemoryBackend) isManagedAutoWorktreePathLocked(wtPath, mainRoot string) bool {
+	if wtPath == "" || !filepath.IsAbs(wtPath) {
+		return false
+	}
+	if mainRoot != "" && isWithinOrEqualPath(wtPath, mainRoot) {
+		return false
+	}
+	if b.dataDir != "" && isStrictSubPath(filepath.Join(b.dataDir, "worktrees"), wtPath) {
+		return true
+	}
+	if mainRoot != "" && isStrictSubPath(filepath.Join(mainRoot, ".mcode", "worktrees"), wtPath) {
+		return true
+	}
+	return git.IsManagedWorktreePath(wtPath)
+}
+
+func (b *MemoryBackend) isManagedAutoWorktreePath(wtPath, mainRoot string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.isManagedAutoWorktreePathLocked(wtPath, mainRoot)
+}
+
+func normalizeSafeArtifactRelPath(relPath string) (string, bool) {
+	relPath = strings.TrimSpace(relPath)
+	if relPath == "" {
+		return "", false
+	}
+	native := filepath.FromSlash(relPath)
+	if filepath.IsAbs(relPath) || filepath.IsAbs(native) || filepath.VolumeName(native) != "" ||
+		strings.HasPrefix(relPath, "/") || strings.HasPrefix(relPath, "\\") {
+		return "", false
+	}
+	cleaned := filepath.ToSlash(filepath.Clean(native))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", false
+	}
+	if cleaned == ".git" || strings.HasPrefix(cleaned, ".git/") {
+		return "", false
+	}
+	return cleaned, true
+}
+
+func appendUniqueAutoArtifacts(dst []string, add ...string) ([]string, bool) {
+	changed := false
+	for _, raw := range add {
+		rel, ok := normalizeSafeArtifactRelPath(raw)
+		if !ok {
+			continue
+		}
+		if !slices.Contains(dst, rel) {
+			dst = append(dst, rel)
+			changed = true
+		}
+	}
+	return dst, changed
+}
+
+// RecordAutoWorktreeArtifact 记录处于自动 worktree 中的会话产出的工作区内相对路径（如预览打开的设计稿），
+// 供回合结束与自动清理时同步回主仓库，防止被 .gitignore 忽略的产出随 worktree 删除而丢失。
+func (b *MemoryBackend) RecordAutoWorktreeArtifact(threadID, relPath string) {
+	rel, ok := normalizeSafeArtifactRelPath(relPath)
+	if !ok || threadID == "" {
+		return
+	}
+	b.mu.Lock()
+	td := b.threads[threadID]
+	if td == nil || !td.autoWorktree {
+		b.mu.Unlock()
+		return
+	}
+	var changed bool
+	td.autoWorktreeArtifacts, changed = appendUniqueAutoArtifacts(td.autoWorktreeArtifacts, rel)
+	metaJSON := ""
+	if changed {
+		metaJSON = encodeAutoWorktreeMetaLocked(td)
+	}
+	b.mu.Unlock()
+	if changed && metaJSON != "" {
+		b.persistAutoWorktreeMeta(threadID, metaJSON)
+	}
 }
 
 func (b *MemoryBackend) spawnAutoCommitTask(fn func(ctx context.Context)) {
@@ -131,7 +350,8 @@ func (b *MemoryBackend) prepareSingleAgentWorkspace(
 	recordedEpoch int,
 	workDir string,
 	priorHistoryLen int,
-) (newWorkDir string, newEpoch int, sessionID string, needsHandoff bool, claimedMainRoot string, upgraded bool) {
+	userText string,
+) (newWorkDir string, newEpoch int, sessionID string, needsHandoff bool, reinjectGuidance bool, claimedMainRoot string, upgraded bool) {
 	newWorkDir = workDir
 	newEpoch = recordedEpoch
 
@@ -141,6 +361,7 @@ func (b *MemoryBackend) prepareSingleAgentWorkspace(
 	if ok {
 		sessionID = td.sessionID
 		needsHandoff = td.needsHandoff
+		reinjectGuidance = td.reinjectGuidance
 	}
 	b.mu.Unlock()
 	if !ok || gitRunner == nil || workDir == "" {
@@ -177,6 +398,12 @@ func (b *MemoryBackend) prepareSingleAgentWorkspace(
 			occupied = true
 			break
 		}
+		if (other.summary.IsRunning || other.runTurnID != "") && !other.autoWorktree {
+			if otherDir, hasDir := b.threadWorkDirLocked(otherID); hasDir && otherDir != "" && samePath(otherDir, mainRoot) {
+				occupied = true
+				break
+			}
+		}
 	}
 	if !occupied {
 		td.activeCheckoutRoot = mainRoot
@@ -194,22 +421,25 @@ func (b *MemoryBackend) prepareSingleAgentWorkspace(
 		return
 	}
 
-	wtPath, branch, err := b.createConcurrentAutoWorktree(runCtx, gitRunner, projectName, mainRoot, threadID)
+	wtPath, branch, err := b.createConcurrentAutoWorktree(runCtx, gitRunner, projectName, mainRoot, threadID, userText)
 	if err != nil {
 		_ = b.AppendNotice(threadID, locale.T("rpcNoticeAutoWorktreeFailed", "err", err.Error()))
 		return
 	}
 
-	go b.RunWorktreeSetupScripts(context.WithoutCancel(runCtx), projectID, mainRoot, wtPath)
+	b.startWorktreeSetupScripts(context.WithoutCancel(runCtx), projectID, mainRoot, wtPath)
 
 	b.mu.Lock()
 	td, ok = b.threads[threadID]
 	if !ok || td.runTurnID != turnID || td.sessionEpoch != recordedEpoch {
 		b.mu.Unlock()
 		cleanCtx, cancel := context.WithTimeout(context.Background(), autoCommitGitTimeout)
-		_ = gitRunner.WorktreeRemove(cleanCtx, mainRoot, wtPath, true)
-		_ = gitRunner.BranchDelete(cleanCtx, mainRoot, branch, true)
-		_ = os.RemoveAll(wtPath)
+		if rmErr := gitRunner.WorktreeRemove(cleanCtx, mainRoot, wtPath, true); rmErr == nil {
+			_ = gitRunner.BranchDelete(cleanCtx, mainRoot, branch, true)
+			_ = os.RemoveAll(wtPath)
+		} else {
+			log.Printf("auto-worktree rollback WorktreeRemove failed (%s): %v", wtPath, rmErr)
+		}
 		cancel()
 		return
 	}
@@ -220,6 +450,7 @@ func (b *MemoryBackend) prepareSingleAgentWorkspace(
 	td.autoWorktreeTargetRoot = mainRoot
 	td.autoWorktreeBranch = branch
 	td.autoWorktreeLandedSHA = headSHA
+	td.autoWorktreeArtifacts = nil
 	td.liveCommitSHA = ""
 	td.liveCommitMsgID = ""
 	if td.sessionID != "" {
@@ -227,16 +458,20 @@ func (b *MemoryBackend) prepareSingleAgentWorkspace(
 		td.sessionEpoch++
 		td.continuationSent = false
 		td.needsHandoff = priorHistoryLen > 0
+		td.reinjectGuidance = true
 	}
 	newEpoch = td.sessionEpoch
 	sessionID = td.sessionID
 	needsHandoff = td.needsHandoff
+	reinjectGuidance = td.reinjectGuidance
+	metaJSON := encodeAutoWorktreeMetaLocked(td)
 	td.summary.UpdatedAt = b.nowLocked().Format(time.RFC3339Nano)
 	summary := b.summaryForPublishLocked(td)
 	hook := b.threadsChangedHook
 	b.mu.Unlock()
 
-	b.persistThreadWorkDir(threadID, wtPath, true)
+	b.persistAutoWorktreeUpgrade(threadID, wtPath, metaJSON)
+	b.RevokeInspectorPreviews(threadID)
 	b.hub.Publish(threadID, nil, nil, summary)
 	if hook != nil {
 		hook(wire.ThreadsChanged{Threads: []wire.ThreadSummary{summary}})
@@ -248,7 +483,7 @@ func (b *MemoryBackend) prepareSingleAgentWorkspace(
 	return
 }
 
-func (b *MemoryBackend) createConcurrentAutoWorktree(ctx context.Context, runner *git.Runner, projectName, mainRoot, threadID string) (wtPath, branch string, err error) {
+func (b *MemoryBackend) createConcurrentAutoWorktree(ctx context.Context, runner *git.Runner, projectName, mainRoot, threadID, userText string) (wtPath, branch string, err error) {
 	basePath, err := b.worktreeMovePath(ctx, projectName, mainRoot, threadID)
 	if err != nil {
 		return "", "", err
@@ -290,7 +525,7 @@ func (b *MemoryBackend) createConcurrentAutoWorktree(ctx context.Context, runner
 		if _, refErr := runner.RevParse(ctx, mainRoot, "refs/heads/"+candBranch); refErr == nil {
 			continue
 		}
-		if addErr := runner.WorktreeAdd(ctx, mainRoot, candPath, candBranch, "HEAD"); addErr != nil {
+		if addErr := runner.WorktreeAdd(ctx, mainRoot, candPath, candBranch, "HEAD", git.WithCloneReferenced(userText)); addErr != nil {
 			err = addErr
 			continue
 		}
@@ -302,8 +537,172 @@ func (b *MemoryBackend) createConcurrentAutoWorktree(ctx context.Context, runner
 	return "", "", errors.New("unable to allocate concurrent worktree path or branch")
 }
 
+func isSyncCandidateSkipped(relSlash string) bool {
+	if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") ||
+		relSlash == ".DS_Store" || strings.HasSuffix(relSlash, "/.DS_Store") ||
+		strings.HasSuffix(relSlash, ".test") ||
+		relSlash == "node_modules" || strings.HasPrefix(relSlash, "node_modules/") ||
+		strings.Contains(relSlash, "/node_modules/") {
+		return true
+	}
+	return false
+}
+
+// syncAutoWorktreeIgnoredFiles 把自动 worktree 内产出的受忽略文件（如 .mcode/design 下的设计稿
+// 与工具触碰/预览过的被忽略文件）安全同步回主仓库，保证目录清理后产出不丢失。
+func syncAutoWorktreeIgnoredFiles(ctx context.Context, runner *git.Runner, wtPath, mainRoot string, extraRelPaths []string) (int, error) {
+	if wtPath == "" || mainRoot == "" || samePath(wtPath, mainRoot) {
+		return 0, nil
+	}
+	realWT, err := filepath.EvalSymlinks(wtPath)
+	if err != nil {
+		return 0, fmt.Errorf("resolve worktree root %s: %w", wtPath, err)
+	}
+	realMain, err := filepath.EvalSymlinks(mainRoot)
+	if err != nil {
+		return 0, fmt.Errorf("resolve main root %s: %w", mainRoot, err)
+	}
+
+	candidates := make([]string, 0, len(extraRelPaths))
+	seen := make(map[string]bool)
+	addCand := func(rel string) {
+		norm, ok := normalizeSafeArtifactRelPath(rel)
+		if !ok || seen[norm] || isSyncCandidateSkipped(norm) {
+			return
+		}
+		seen[norm] = true
+		candidates = append(candidates, norm)
+	}
+
+	designRoot := filepath.Join(realWT, ".mcode", "design")
+	if info, statErr := os.Lstat(designRoot); statErr == nil && info.IsDir() {
+		walkErr := filepath.WalkDir(designRoot, func(p string, d fs.DirEntry, werr error) error {
+			if werr != nil {
+				return werr
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			rel, rerr := filepath.Rel(realWT, p)
+			if rerr == nil {
+				addCand(filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		if walkErr != nil {
+			return 0, fmt.Errorf("walk .mcode/design in %s: %w", wtPath, walkErr)
+		}
+	}
+
+	for _, raw := range extraRelPaths {
+		norm, ok := normalizeSafeArtifactRelPath(raw)
+		if !ok || seen[norm] || isSyncCandidateSkipped(norm) {
+			continue
+		}
+		src := filepath.Join(realWT, filepath.FromSlash(norm))
+		info, lerr := os.Lstat(src)
+		if lerr != nil {
+			if errors.Is(lerr, os.ErrNotExist) {
+				continue
+			}
+			return 0, lerr
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			continue
+		}
+		if runner != nil {
+			ignored, ierr := runner.IsIgnored(ctx, realWT, norm)
+			if ierr != nil {
+				return 0, fmt.Errorf("check-ignore %s: %w", norm, ierr)
+			}
+			if !ignored {
+				continue
+			}
+		}
+		addCand(norm)
+	}
+
+	synced := 0
+	for _, rel := range candidates {
+		src := filepath.Join(realWT, filepath.FromSlash(rel))
+		info, lerr := os.Lstat(src)
+		if lerr != nil {
+			if errors.Is(lerr, os.ErrNotExist) {
+				continue
+			}
+			return synced, lerr
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			continue
+		}
+		realSrc, rerr := filepath.EvalSymlinks(src)
+		if rerr != nil || !isStrictSubPath(realWT, realSrc) {
+			continue
+		}
+		data, rerr := os.ReadFile(realSrc)
+		if rerr != nil {
+			return synced, fmt.Errorf("read %s: %w", rel, rerr)
+		}
+
+		dst := filepath.Join(realMain, filepath.FromSlash(rel))
+		dstDir := filepath.Dir(dst)
+		if err := os.MkdirAll(dstDir, 0o755); err != nil {
+			return synced, fmt.Errorf("mkdir for %s: %w", rel, err)
+		}
+		realDstDir, derr := filepath.EvalSymlinks(dstDir)
+		if derr != nil || !isWithinOrEqualPath(realMain, realDstDir) {
+			return synced, fmt.Errorf("destination escapes main root: %s", rel)
+		}
+		if dstLstat, lerr := os.Lstat(dst); lerr == nil {
+			if dstLstat.Mode()&os.ModeSymlink != 0 {
+				return synced, fmt.Errorf("destination is symlink: %s", rel)
+			}
+			if existing, rerr := os.ReadFile(dst); rerr == nil && bytes.Equal(existing, data) {
+				continue
+			}
+		} else if !errors.Is(lerr, os.ErrNotExist) {
+			return synced, lerr
+		}
+
+		tmp, terr := os.CreateTemp(realDstDir, ".mcode-sync-*")
+		if terr != nil {
+			return synced, fmt.Errorf("create temp for %s: %w", rel, terr)
+		}
+		tmpName := tmp.Name()
+		writeErr := func() error {
+			if _, werr := tmp.Write(data); werr != nil {
+				return werr
+			}
+			if cerr := tmp.Chmod(info.Mode().Perm()); cerr != nil {
+				return cerr
+			}
+			return tmp.Close()
+		}()
+		if writeErr != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+			return synced, fmt.Errorf("write temp for %s: %w", rel, writeErr)
+		}
+		if rerr := os.Rename(tmpName, filepath.Join(realDstDir, filepath.Base(dst))); rerr != nil {
+			_ = os.Remove(tmpName)
+			return synced, fmt.Errorf("rename %s: %w", rel, rerr)
+		}
+		synced++
+	}
+	return synced, nil
+}
+
 // autoCommitSingleAgentTurn 在单代理正常完成回合后，将本轮改动自动提交到本地分支（并在需要时折叠活提交或合回主分支）。
-func (b *MemoryBackend) autoCommitSingleAgentTurn(ctx context.Context, threadID, repoRoot, startRef, endRef, userPrompt string) bool {
+func (b *MemoryBackend) autoCommitSingleAgentTurn(ctx context.Context, threadID, repoRoot, startRef, endRef, userPrompt string, touchedPaths []string) bool {
 	if repoRoot == "" {
 		return false
 	}
@@ -464,6 +863,35 @@ func (b *MemoryBackend) autoCommitSingleAgentTurn(ctx context.Context, threadID,
 	}
 
 	if isAutoWT && targetMainRoot != "" {
+		// 本回合触碰的受忽略文件先在无锁状态判重并过滤，再写入元数据并同步回主仓库，避免持锁调用 git 子进程。
+		turnTouched := normalizeTouchedFiles(repoRoot, repoRoot, touchedPaths)
+		var ignoredTouched []string
+		for _, rel := range turnTouched {
+			if ignored, ierr := gitRunner.IsIgnored(gitCtx, repoRoot, rel); ierr == nil && ignored {
+				ignoredTouched = append(ignoredTouched, rel)
+			}
+		}
+		var extraArtifacts []string
+		var artifactsMeta string
+		var artifactsChanged bool
+		b.mu.Lock()
+		if cur := b.threads[threadID]; cur != nil && cur.autoWorktree {
+			if len(ignoredTouched) > 0 {
+				cur.autoWorktreeArtifacts, artifactsChanged = appendUniqueAutoArtifacts(cur.autoWorktreeArtifacts, ignoredTouched...)
+			}
+			extraArtifacts = append([]string(nil), cur.autoWorktreeArtifacts...)
+			if artifactsChanged {
+				artifactsMeta = encodeAutoWorktreeMetaLocked(cur)
+			}
+		}
+		b.mu.Unlock()
+		if artifactsChanged && artifactsMeta != "" {
+			b.persistAutoWorktreeMeta(threadID, artifactsMeta)
+		}
+		if _, syncErr := syncAutoWorktreeIgnoredFiles(gitCtx, gitRunner, repoRoot, targetMainRoot, extraArtifacts); syncErr != nil {
+			log.Printf("auto-worktree sync ignored files error (thread %s): %v", threadID, syncErr)
+		}
+
 		wtHead, err := gitRunner.RevParse(gitCtx, repoRoot, "HEAD")
 		if err != nil || wtHead == "" || wtHead == wtBaseSHA {
 			return false
@@ -491,11 +919,16 @@ func (b *MemoryBackend) autoCommitSingleAgentTurn(ctx context.Context, threadID,
 			_ = b.AppendNotice(threadID, locale.T("rpcNoticeAutoWorktreeLandConflict", "branch", wtBranch, "files", strings.Join(landed.conflicts, "、")))
 			return false
 		}
+		var metaJSON string
 		b.mu.Lock()
 		if cur := b.threads[threadID]; cur != nil {
 			cur.autoWorktreeLandedSHA = wtHead
+			metaJSON = encodeAutoWorktreeMetaLocked(cur)
 		}
 		b.mu.Unlock()
+		if metaJSON != "" {
+			b.persistAutoWorktreeMeta(threadID, metaJSON)
+		}
 		landedWT = true
 		if landed.reverted {
 			b.handleFoldedRevert(threadID, liveMsgID)
@@ -910,8 +1343,8 @@ func (b *MemoryBackend) landAutoWorktreeToMain(
 	return autoLandResult{sha: newSHA, parent: parent, folded: folded}, nil
 }
 
-// tryCleanupAutoWorktrees 在主检出不再被任何单代理占用且并发临时工作树均已安全落地时，
-// 清理临时 worktree 与分支并切回主工作目录。
+// tryCleanupAutoWorktrees 在主检出不再被任何会话占用且并发临时工作树均已安全落地时，
+// 同步受忽略产物回主仓库后，再清理临时 worktree 与分支并切回主工作目录。
 func (b *MemoryBackend) tryCleanupAutoWorktrees(ctx context.Context, mainRoot string) {
 	if mainRoot == "" || !b.generalSettings().SourceControl.AutoCleanupMergedWorktreesEnabled() {
 		return
@@ -924,6 +1357,7 @@ func (b *MemoryBackend) tryCleanupAutoWorktrees(ctx context.Context, mainRoot st
 		wtPath    string
 		branch    string
 		landedSHA string
+		artifacts []string
 	}
 
 	b.mu.Lock()
@@ -933,6 +1367,7 @@ func (b *MemoryBackend) tryCleanupAutoWorktrees(ctx context.Context, mainRoot st
 		return
 	}
 	var list []candidate
+	var unmanagedIDs []string
 	for id, td := range b.threads {
 		if td == nil {
 			continue
@@ -941,7 +1376,7 @@ func (b *MemoryBackend) tryCleanupAutoWorktrees(ctx context.Context, mainRoot st
 			b.mu.Unlock()
 			return
 		}
-		if td.summary.IsRunning && !td.autoWorktree {
+		if (td.summary.IsRunning || td.runTurnID != "") && !td.autoWorktree {
 			dir := td.workDir
 			if dir == "" {
 				dir = b.projectWorkDirLocked(td)
@@ -955,17 +1390,33 @@ func (b *MemoryBackend) tryCleanupAutoWorktrees(ctx context.Context, mainRoot st
 			!td.summary.IsRunning && td.runTurnID == "" &&
 			len(td.followUps) == 0 && td.pendingSend == nil &&
 			td.workDir != "" && td.autoWorktreeLandedSHA != "" {
+			if !b.isManagedAutoWorktreePathLocked(td.workDir, mainRoot) {
+				clearAutoWorktreeLocked(td)
+				unmanagedIDs = append(unmanagedIDs, id)
+				continue
+			}
+			if b.isSetupScriptActiveLocked(td.workDir) {
+				continue
+			}
 			list = append(list, candidate{
 				threadID:  id,
 				wtPath:    td.workDir,
 				branch:    td.autoWorktreeBranch,
 				landedSHA: td.autoWorktreeLandedSHA,
+				artifacts: append([]string(nil), td.autoWorktreeArtifacts...),
 			})
 		}
 	}
 	b.mu.Unlock()
 
+	for _, id := range unmanagedIDs {
+		b.persistAutoWorktreeMeta(id, "")
+	}
+
 	for _, item := range list {
+		if !b.isManagedAutoWorktreePath(item.wtPath, mainRoot) {
+			continue
+		}
 		entries, err := runner.Status(gitCtx, item.wtPath)
 		if err != nil || len(entries) > 0 {
 			continue
@@ -974,35 +1425,47 @@ func (b *MemoryBackend) tryCleanupAutoWorktrees(ctx context.Context, mainRoot st
 		if err != nil || wtHead != item.landedSHA {
 			continue
 		}
+		if _, syncErr := syncAutoWorktreeIgnoredFiles(gitCtx, runner, item.wtPath, mainRoot, item.artifacts); syncErr != nil {
+			log.Printf("auto-worktree cleanup sync ignored files failed (thread %s, wt %s): %v", item.threadID, item.wtPath, syncErr)
+			continue
+		}
 
 		b.mu.Lock()
 		// 二次核对主检出仍空闲且目标会话状态未变。
 		busy := false
-		for _, td := range b.threads {
-			if td != nil && td.activeCheckoutRoot != "" && samePath(td.activeCheckoutRoot, mainRoot) {
+		for otherID, td := range b.threads {
+			if td == nil {
+				continue
+			}
+			if td.activeCheckoutRoot != "" && samePath(td.activeCheckoutRoot, mainRoot) {
 				busy = true
 				break
+			}
+			if (td.summary.IsRunning || td.runTurnID != "") && !td.autoWorktree {
+				if dir, hasDir := b.threadWorkDirLocked(otherID); hasDir && dir != "" && samePath(dir, mainRoot) {
+					busy = true
+					break
+				}
 			}
 		}
 		td := b.threads[item.threadID]
 		if busy || td == nil || !td.autoWorktree || td.summary.IsRunning || td.runTurnID != "" ||
 			len(td.followUps) > 0 || td.pendingSend != nil ||
-			!samePath(td.workDir, item.wtPath) || td.autoWorktreeLandedSHA != item.landedSHA {
+			!samePath(td.workDir, item.wtPath) || td.autoWorktreeLandedSHA != item.landedSHA ||
+			b.isSetupScriptActiveLocked(item.wtPath) || !b.isManagedAutoWorktreePathLocked(item.wtPath, mainRoot) {
 			b.mu.Unlock()
 			continue
 		}
 		td.workDir = ""
 		td.summary.WorktreeRequested = false
-		td.autoWorktree = false
-		td.autoWorktreeTargetRoot = ""
-		td.autoWorktreeBranch = ""
-		td.autoWorktreeLandedSHA = ""
+		clearAutoWorktreeLocked(td)
 		if td.sessionID != "" {
 			td.sessionID = ""
 			td.sessionEpoch++
 			td.continuationSent = false
 			b.ensureMessagesLoadedLocked(td)
 			td.needsHandoff = len(td.messages) > 0
+			td.reinjectGuidance = true
 		}
 		td.summary.UpdatedAt = b.nowLocked().Format(time.RFC3339Nano)
 		summary := b.summaryForPublishLocked(td)
@@ -1010,16 +1473,77 @@ func (b *MemoryBackend) tryCleanupAutoWorktrees(ctx context.Context, mainRoot st
 		b.mu.Unlock()
 
 		b.persistThreadWorkDir(item.threadID, "", false)
+		b.RevokeInspectorPreviews(item.threadID)
 		b.hub.Publish(item.threadID, nil, nil, summary)
 		if hook != nil {
 			hook(wire.ThreadsChanged{Threads: []wire.ThreadSummary{summary}})
 		}
 
-		_ = runner.WorktreeRemove(gitCtx, mainRoot, item.wtPath, true)
+		rmErr := runner.WorktreeRemove(gitCtx, mainRoot, item.wtPath, true)
+		if rmErr != nil {
+			if _, statErr := os.Stat(item.wtPath); statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
+				log.Printf("auto-worktree remove failed (thread %s, wt %s): %v", item.threadID, item.wtPath, rmErr)
+				continue
+			}
+		}
 		if item.branch != "" {
 			_ = runner.BranchDelete(gitCtx, mainRoot, item.branch, true)
 		}
-		_ = os.RemoveAll(item.wtPath)
+		if b.isManagedAutoWorktreePath(item.wtPath, mainRoot) {
+			_ = os.RemoveAll(item.wtPath)
+		}
+	}
+}
+
+// ClearRemovedWorktree 在外部或定时清理删掉指定 worktree 后，同步复位指向该目录的空闲会话，避免悬空路径。
+func (b *MemoryBackend) ClearRemovedWorktree(ctx context.Context, wtPath string) {
+	wtPath = strings.TrimSpace(wtPath)
+	if wtPath == "" {
+		return
+	}
+	type resetTarget struct {
+		id      string
+		summary wire.ThreadSummary
+	}
+
+	b.mu.Lock()
+	var targets []resetTarget
+	for id, td := range b.threads {
+		if td == nil || td.summary.IsRunning || td.runTurnID != "" || td.workDir == "" {
+			continue
+		}
+		if !samePath(td.workDir, wtPath) {
+			continue
+		}
+		td.workDir = ""
+		td.summary.WorktreeRequested = false
+		clearAutoWorktreeLocked(td)
+		if td.sessionID != "" {
+			td.sessionID = ""
+			td.sessionEpoch++
+			td.continuationSent = false
+			b.ensureMessagesLoadedLocked(td)
+			td.needsHandoff = len(td.messages) > 0
+			td.reinjectGuidance = true
+		}
+		td.summary.UpdatedAt = b.nowLocked().Format(time.RFC3339Nano)
+		targets = append(targets, resetTarget{id: id, summary: b.summaryForPublishLocked(td)})
+	}
+	hook := b.threadsChangedHook
+	b.mu.Unlock()
+
+	if len(targets) == 0 {
+		return
+	}
+	summaries := make([]wire.ThreadSummary, 0, len(targets))
+	for _, tgt := range targets {
+		b.persistThreadWorkDir(tgt.id, "", false)
+		b.RevokeInspectorPreviews(tgt.id)
+		b.hub.Publish(tgt.id, nil, nil, tgt.summary)
+		summaries = append(summaries, tgt.summary)
+	}
+	if hook != nil {
+		hook(wire.ThreadsChanged{Threads: summaries})
 	}
 }
 

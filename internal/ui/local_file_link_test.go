@@ -527,4 +527,43 @@ func TestMissingLocalLinkColor(t *testing.T) {
 			t.Fatalf("https 链接 LinkColor = (%v, %v)，期望 false", col, ok)
 		}
 	})
+
+	t.Run("已清理worktree链接回退到主仓库", func(t *testing.T) {
+		clearLocalFileExistCache()
+		t.Cleanup(clearLocalFileExistCache)
+		mainDir := t.TempDir()
+		designRel := filepath.Join(".mcode", "design", "settings-reorg.html")
+		mainDesign := filepath.Join(mainDir, designRel)
+		if err := os.MkdirAll(filepath.Dir(mainDesign), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mainDesign, []byte("<html></html>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		goneWTLink := filepath.Join(t.TempDir(), ".mcode", "worktrees", "mcode-df719689", designRel)
+		got, ok := localFileLinkPathWithBase(goneWTLink, mainDir)
+		if !ok || filepath.Clean(got) != filepath.Clean(mainDesign) {
+			t.Fatalf("已清理 worktree 路径应回退到主仓库: got=%q ok=%v", got, ok)
+		}
+
+		// 若旧 worktree 目录仍在且有自己的文件，优先命中原路径。
+		liveWT := filepath.Join(t.TempDir(), "worktrees", "mcode-live")
+		liveWTFile := filepath.Join(liveWT, designRel)
+		if err := os.MkdirAll(filepath.Dir(liveWTFile), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(liveWTFile, []byte("<html>live</html>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gotLive, okLive := localFileLinkPathWithBase(liveWTFile, mainDir)
+		if !okLive || filepath.Clean(gotLive) != filepath.Clean(liveWTFile) {
+			t.Fatalf("仍存在的 worktree 文件应优先命中原路径: got=%q ok=%v", gotLive, okLive)
+		}
+
+		// 越出 baseDir 的非法路径不得回退。
+		if _, escapeOK := managedWorktreeFallbackPath(filepath.Join(t.TempDir(), "worktrees", "wt1", "..", "..", "etc", "passwd"), mainDir); escapeOK {
+			t.Fatal("包含 .. 越出 baseDir 的路径应被拒绝")
+		}
+	})
 }

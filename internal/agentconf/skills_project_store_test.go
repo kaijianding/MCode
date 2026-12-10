@@ -2,6 +2,7 @@ package agentconf
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -219,5 +220,56 @@ func TestParseFrontmatterBlockAndQuoteUnchanged(t *testing.T) {
 	plain := "---\nname: p\ndescription: 说明 # 注释\n---\n"
 	if _, desc := parseFrontmatter(plain, "fallback"); desc != "说明" {
 		t.Fatalf("未加引号值的行尾注释应剥离：%q", desc)
+	}
+}
+
+func TestProjectSkillDisabledSharedWithLinkedWorktree(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git executable not found")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	dataDir := filepath.Join(base, "data")
+	repoDir := filepath.Join(base, "repo")
+	wtDir := filepath.Join(base, "wt")
+	writeSkillTestDir(t, filepath.Join(repoDir, ".claude", "skills"), "shared-proj-skill")
+
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Tester",
+			"GIT_AUTHOR_EMAIL=tester@example.com",
+			"GIT_COMMITTER_NAME=Tester",
+			"GIT_COMMITTER_EMAIL=tester@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit(repoDir, "init", "-q")
+	runGit(repoDir, "add", ".")
+	runGit(repoDir, "commit", "-q", "-m", "init")
+	runGit(repoDir, "worktree", "add", "-q", "-b", "wt-branch", wtDir)
+
+	mainOpts := Options{Home: home, ProjectDir: repoDir, DataDir: dataDir}
+	wtOpts := Options{Home: home, ProjectDir: wtDir, DataDir: dataDir}
+
+	if gotMain, gotWT := getSkillsConfigPath(mainOpts, "project"), getSkillsConfigPath(wtOpts, "project"); gotMain == "" || gotMain != gotWT {
+		t.Fatalf("worktree 与主仓库应解析到同一技能配置路径: main=%q wt=%q", gotMain, gotWT)
+	}
+	if err := SetSkillEnabled(mainOpts, Skill{Agent: "claude", Scope: "project", Name: "shared-proj-skill"}, false); err != nil {
+		t.Fatalf("主仓库停用技能失败: %v", err)
+	}
+	skills, err := ScanSkills(wtOpts)
+	if err != nil {
+		t.Fatalf("worktree 扫描技能失败: %v", err)
+	}
+	if len(skills) != 1 || !skills[0].Disabled {
+		t.Fatalf("worktree 中主仓库停用的项目技能应保持 Disabled=true: %+v", skills)
 	}
 }

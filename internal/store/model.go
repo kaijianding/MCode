@@ -60,6 +60,8 @@ type Thread struct {
 	ForkedFromMessageID string `json:"forked_from_message_id,omitempty"`
 	// MCPDisabled 是会话级外部 MCP 禁用名单（服务器名列表）；为空表示沿用全局设置。
 	MCPDisabled []string `json:"mcp_disabled,omitempty"`
+	// AutoWorktreeMeta 记录单代理并发自动切换 worktree 的恢复元数据（JSON）；手动切目录或清理时清空。
+	AutoWorktreeMeta string `json:"auto_worktree_meta,omitempty"`
 }
 
 // FollowUpAttachment 表示跟进项的附件元数据。

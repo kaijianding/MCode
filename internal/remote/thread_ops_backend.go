@@ -3530,7 +3530,7 @@ func (b *MemoryBackend) WorktreeMoveExecute(ctx context.Context, p wire.ThreadsW
 	}
 
 	// worktree 已就绪：异步执行项目里勾选了「新建工作树时运行」的脚本，不阻塞会话切换。
-	go b.RunWorktreeSetupScripts(context.WithoutCancel(ctx), projectID, projectPath, wtPath)
+	b.startWorktreeSetupScripts(context.WithoutCancel(ctx), projectID, projectPath, wtPath)
 
 	b.mu.Lock()
 	td, ok = b.threads[p.ThreadID]
@@ -3540,6 +3540,7 @@ func (b *MemoryBackend) WorktreeMoveExecute(ctx context.Context, p wire.ThreadsW
 	}
 	td.workDir = wtPath
 	td.summary.WorktreeRequested = true
+	clearAutoWorktreeLocked(td)
 	td.sessionID = ""
 	td.sessionEpoch++
 	if err := b.ensureMessagesLocked(td, p.ThreadID); err != nil {
@@ -3550,12 +3551,14 @@ func (b *MemoryBackend) WorktreeMoveExecute(ctx context.Context, p wire.ThreadsW
 	// 会话被替换，转发上下文需要在新会话里重新送达。
 	td.continuationSent = false
 	td.needsHandoff = len(td.messages) > 0
+	td.reinjectGuidance = true
 	td.summary.UpdatedAt = b.nowLocked().Format(time.RFC3339Nano)
 	summary := b.summaryForPublishLocked(td)
 	hook := b.threadsChangedHook
 	b.mu.Unlock()
 
 	b.persistThreadWorkDir(p.ThreadID, wtPath, true)
+	b.RevokeInspectorPreviews(p.ThreadID)
 	b.hub.Publish(p.ThreadID, nil, nil, summary)
 	if hook != nil {
 		hook(wire.ThreadsChanged{Threads: []wire.ThreadSummary{summary}})

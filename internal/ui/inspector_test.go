@@ -239,6 +239,80 @@ func TestInspectorWorkspaceInvalidatesCaches(t *testing.T) {
 	}
 }
 
+func TestInspectorWorkspaceChangeRevokesAndResignsLocalPreview(t *testing.T) {
+	const wantResigned = "http://127.0.0.1:4321/p/new-token/.mcode/design/settings.html"
+	client := &inspectorPreviewTestClient{
+		FakeClient: NewFakeClient(),
+		target:     wantResigned,
+	}
+	client.SetThreadWorkDir("/tmp/wt-old")
+	s := newInspectorPreviewState(t, client)
+	inspectorValidateWorkspace(s)
+
+	openPreviewLocalURL(s, "t1", "http://127.0.0.1:4321/p/old-token/.mcode/design/settings.html")
+	tab := getPreviewState(s)
+	previewMu.Lock()
+	tab.localPath = ".mcode/design/settings.html"
+	previewMu.Unlock()
+	page := inspectorAttachPage(s)
+
+	client.SetThreadWorkDir("/tmp/main-repo")
+	inspectorValidateWorkspace(s)
+
+	if page.destroyed.Load() != 0 {
+		t.Fatal("作废工作区缓存时不得销毁 WebView page")
+	}
+	client.mu.Lock()
+	revoked := append([]string(nil), client.revokedURLs...)
+	client.mu.Unlock()
+	if len(revoked) != 1 || revoked[0] != "http://127.0.0.1:4321/p/old-token/.mcode/design/settings.html" {
+		t.Fatalf("切换工作区后应撤销旧本地预览 URL，实得 %v", revoked)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		previewMu.Lock()
+		curURL := tab.localPreviewURL
+		previewMu.Unlock()
+		if curURL == wantResigned {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	previewMu.Lock()
+	gotURL := tab.localPreviewURL
+	previewMu.Unlock()
+	if gotURL != wantResigned {
+		t.Fatalf("工作区切换后应为可见本地预览标签重签新 URL，实得 %q", gotURL)
+	}
+
+	// 若标签在后台时被作废（localPreviewURL 清空），再次点击 openInspectorPreview 应重签而不是复复用空地址。
+	previewMu.Lock()
+	tab.localPreviewURL = ""
+	previewMu.Unlock()
+	client.mu.Lock()
+	client.target = "http://127.0.0.1:4321/p/reopened-token/.mcode/design/settings.html"
+	client.mu.Unlock()
+	if !s.openInspectorPreview("t1", ".mcode/design/settings.html") {
+		t.Fatal("openInspectorPreview 返回 false")
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		previewMu.Lock()
+		curURL := tab.localPreviewURL
+		previewMu.Unlock()
+		if curURL == "http://127.0.0.1:4321/p/reopened-token/.mcode/design/settings.html" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	previewMu.Lock()
+	reopenedURL := tab.localPreviewURL
+	previewMu.Unlock()
+	if reopenedURL != "http://127.0.0.1:4321/p/reopened-token/.mcode/design/settings.html" {
+		t.Fatalf("失效的本地预览标签再次打开时应重签新 URL，实得 %q", reopenedURL)
+	}
+}
+
 func TestInspectorWorktreeResolveKeepsReviewState(t *testing.T) {
 	t.Setenv("MCODE_DATA", t.TempDir())
 	s := sidePaneTestState(t)

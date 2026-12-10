@@ -44,8 +44,30 @@ func (r *Runner) IsRealRepo(ctx context.Context, dir string) bool {
 	// 副本共用同一把并发信号量，仅清空 ShadowRoot，使 run 不再注入影子仓库环境。
 	plain := *r
 	plain.ShadowRoot = ""
-	_, err := plain.RepoRoot(ctx, dir)
-	return err == nil
+	if _, err := plain.RepoRoot(ctx, dir); err != nil {
+		return false
+	}
+	return true
+}
+
+// IsIgnored 判断 relPath 在 root 内是否匹配 .gitignore 规则。
+func (r *Runner) IsIgnored(ctx context.Context, root, relPath string) (bool, error) {
+	if r == nil {
+		return false, errors.New("git runner is nil")
+	}
+	relPath = strings.TrimSpace(relPath)
+	if relPath == "" {
+		return false, nil
+	}
+	_, err := r.run(ctx, root, nil, "check-ignore", "-q", "--", relPath)
+	if err == nil {
+		return true, nil
+	}
+	var exitErr interface{ ExitCode() int }
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
 }
 
 // CurrentBranch 获取指定仓库根目录当前所在的分支名称。

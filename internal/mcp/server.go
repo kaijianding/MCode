@@ -42,6 +42,8 @@ type Options struct {
 	WorktreeDir string
 	// ResolveProjectID 用于通过工作目录解析所属项目 ID 回调。
 	ResolveProjectID func(ctx context.Context, workDir string) (projectID string, ok bool)
+	// ThreadWorkDir 返回会话当前实际工作目录（含 worktree），供不带 X-Mcode-Workdir 头的线程端点回填 ToolContext.WorkDir。
+	ThreadWorkDir func(threadID string) (string, bool)
 	// KanbanEnabled 返回是否注册看板 MCP 工具；nil 时视为开启。
 	KanbanEnabled func() bool
 	// KanbanEntryOrdinary 返回普通会话的 tools/list 是否暴露 `kanban` 入口工具；nil 时视为开启。
@@ -595,10 +597,19 @@ func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request, reqID *j
 		}
 	}
 
+	workDir := strings.TrimSpace(r.Header.Get(WorkDirHeader))
+	if workDir == "" && s.opts.ThreadWorkDir != nil {
+		if tid := scopeThreadID(r.Context()); tid != "" {
+			if dir, ok := s.opts.ThreadWorkDir(tid); ok {
+				workDir = strings.TrimSpace(dir)
+			}
+		}
+	}
+
 	tc := ToolContext{
 		Context: r.Context(),
 		Project: project,
-		WorkDir: strings.TrimSpace(r.Header.Get(WorkDirHeader)),
+		WorkDir: workDir,
 		Server:  s,
 	}
 

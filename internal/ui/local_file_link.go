@@ -119,15 +119,52 @@ func isNonFileURIScheme(raw string) bool {
 	return ok && len(scheme) > 1 && !strings.ContainsAny(scheme, `/\.`) && rest != ""
 }
 
+// managedWorktreeFallbackPath 把已清理或迁移过的受管 worktree 绝对路径
+// （.../(worktrees|swarm-worktrees|hydra-worktrees)/<wtDir>/<rel>）回退映射到当前工作区 baseDir 下的 <rel>。
+func managedWorktreeFallbackPath(absPath, baseDir string) (string, bool) {
+	baseDir = strings.TrimSpace(baseDir)
+	if absPath == "" || baseDir == "" || !filepath.IsAbs(absPath) {
+		return "", false
+	}
+	cleanAbs := filepath.Clean(absPath)
+	slash := filepath.ToSlash(cleanAbs)
+	for _, marker := range []string{"/worktrees/", "/swarm-worktrees/", "/hydra-worktrees/"} {
+		idx := strings.Index(slash, marker)
+		if idx < 0 {
+			continue
+		}
+		rest := slash[idx+len(marker):]
+		_, rel, ok := strings.Cut(rest, "/")
+		if !ok || rel == "" {
+			continue
+		}
+		cleanRel := filepath.Clean(filepath.FromSlash(rel))
+		if cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) || filepath.IsAbs(cleanRel) {
+			return "", false
+		}
+		cleanBase := cleanAbsCandidate(baseDir)
+		joined := cleanAbsCandidate(filepath.Join(cleanBase, cleanRel))
+		r, err := filepath.Rel(cleanBase, joined)
+		if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || filepath.IsAbs(r) {
+			return "", false
+		}
+		return joined, true
+	}
+	return "", false
+}
+
 // localFileLinkCandidatesWithBase 在 localFileLinkCandidates 基础上支持相对路径按 baseDir 解析为绝对路径。
 // 外链、锚点、其他 URI scheme 与无 baseDir 的相对路径返回 nil；纯字符串解析，不访问文件系统。
 func localFileLinkCandidatesWithBase(dest, baseDir string) []string {
 	if abs := localFileLinkCandidates(dest); len(abs) > 0 {
-		out := make([]string, 0, len(abs))
+		out := make([]string, 0, len(abs)*2)
 		for _, p := range abs {
 			cp := cleanAbsCandidate(p)
 			if !slices.Contains(out, cp) {
 				out = append(out, cp)
+			}
+			if fb, ok := managedWorktreeFallbackPath(cp, baseDir); ok && !slices.Contains(out, fb) {
+				out = append(out, fb)
 			}
 		}
 		return out
@@ -184,6 +221,13 @@ var localFileExistCache = struct {
 	mu sync.Mutex
 	m  map[string]localFileExistState
 }{m: make(map[string]localFileExistState)}
+
+// clearLocalFileExistCache 在会话工作区切换时清空存在性缓存，避免旧工作树或旧缓存残留误判。
+func clearLocalFileExistCache() {
+	localFileExistCache.mu.Lock()
+	localFileExistCache.m = make(map[string]localFileExistState)
+	localFileExistCache.mu.Unlock()
+}
 
 // lookupLocalFileMissing 查询链接目标是否确定为“不存在的本地文件”；
 // 未命中缓存时异步执行 stat，写回缓存并触发 onDone，本次先返回 false。

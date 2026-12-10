@@ -579,3 +579,389 @@ func (a *atomicBool) get() bool {
 	defer a.mu.Unlock()
 	return a.v
 }
+
+// 回归测试 P0-1：空闲自动 worktree 会话切回主仓库，或指向非受管目录时，自动清理绝不可删除主仓库或非受管目录。
+func TestAutoCommit_SwitchBackToMainDoesNotDeleteMainOrUnmanaged(t *testing.T) {
+	ctx := context.Background()
+	aEntered := make(chan struct{})
+	aRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseA := func() { releaseOnce.Do(func() { close(aRelease) }) }
+	t.Cleanup(releaseA)
+
+	h := &customRunHarness{runFn: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+		if strings.Contains(turn.Prompt, "HOLD_A") {
+			close(aEntered)
+			<-aRelease
+		}
+		emit(harness.Event{Type: harness.EventText, Text: "ok"})
+		return nil
+	}}
+	b, repoDir := newAutoCommitEnv(t, h, true)
+
+	tA, _ := b.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	tB, _ := b.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+
+	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tA.ThreadID, Text: "HOLD_A"}); err != nil {
+		t.Fatalf("SendMessage A: %v", err)
+	}
+	<-aEntered
+
+	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tB.ThreadID, Text: "UPGRADE_B"}); err != nil {
+		t.Fatalf("SendMessage B: %v", err)
+	}
+	waitThreadIdle(t, b, ctx, tB.ThreadID)
+
+	// 手动将 B 切回主仓库后，清理逻辑不得删除主仓库，且应清除 autoWorktree 状态。
+	if err := b.SetThreadWorkDir(tB.ThreadID, repoDir); err != nil {
+		t.Fatalf("SetThreadWorkDir(main): %v", err)
+	}
+	b.mu.Lock()
+	if tdB := b.threads[tB.ThreadID]; tdB == nil || tdB.autoWorktree {
+		b.mu.Unlock()
+		t.Fatalf("手动切目录后应清除 autoWorktree 状态: %+v", tdB)
+	}
+	b.mu.Unlock()
+
+	releaseA()
+	waitThreadIdle(t, b, ctx, tA.ThreadID)
+	b.tryCleanupAutoWorktrees(ctx, repoDir)
+
+	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
+		t.Fatalf("主仓库 .git 被破坏或删除: %v", err)
+	}
+	if got := readRepoFile(t, repoDir, "a.txt"); !strings.Contains(got, "line 1: base") {
+		t.Fatalf("主仓库文件丢失: %q", got)
+	}
+
+	// 即便异常状态下 td.autoWorktree 为 true 且 td.workDir 指向非受管目录，tryCleanupAutoWorktrees 也必须拒绝删除。
+	unmanagedDir := filepath.Join(t.TempDir(), "user-manual-dir")
+	if err := os.MkdirAll(unmanagedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeRepoFile(t, unmanagedDir, "keep.txt", "important\n")
+	headSHA := runAutoGit(t, repoDir, "rev-parse", "HEAD")
+
+	b.mu.Lock()
+	tdB := b.threads[tB.ThreadID]
+	tdB.workDir = unmanagedDir
+	tdB.autoWorktree = true
+	tdB.autoWorktreeTargetRoot = repoDir
+	tdB.autoWorktreeLandedSHA = headSHA
+	b.mu.Unlock()
+
+	b.tryCleanupAutoWorktrees(ctx, repoDir)
+
+	if got := readRepoFile(t, unmanagedDir, "keep.txt"); got != "important\n" {
+		t.Fatalf("非受管目录不得被自动清理删除: %q", got)
+	}
+	b.mu.Lock()
+	stillAuto := b.threads[tB.ThreadID].autoWorktree
+	b.mu.Unlock()
+	if stillAuto {
+		t.Fatal("检测到非受管目录后应清除 autoWorktree 标记")
+	}
+}
+
+// 回归测试 P0-2（复现 df719689）：自动 worktree 仅写入 .gitignore 忽略的 .mcode/design 设计稿时，
+// 回合结束与自动清理都必须先同步回主仓库，确保工作树删除后主仓库设计稿完整保留。
+func TestAutoCommit_SyncsIgnoredDesignArtifactsBeforeCleanup(t *testing.T) {
+	ctx := context.Background()
+	aEntered := make(chan struct{})
+	aRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseA := func() { releaseOnce.Do(func() { close(aRelease) }) }
+	t.Cleanup(releaseA)
+
+	writeWTFile := func(dir, rel, content string) error {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(p, []byte(content), 0o644)
+	}
+	h := &customRunHarness{runFn: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+		switch {
+		case strings.Contains(turn.Prompt, "HOLD_A"):
+			close(aEntered)
+			<-aRelease
+		case strings.Contains(turn.Prompt, "DESIGN_ONLY"):
+			if err := writeWTFile(turn.WorkDir, ".mcode/design/settings-reorg.html", "<html><body>reorg</body></html>\n"); err != nil {
+				return err
+			}
+		case strings.Contains(turn.Prompt, "TRACKED_AND_IGNORED"):
+			if err := writeWTFile(turn.WorkDir, "a.txt", "line 1: base\nline 2: edited\nline 3: base\n"); err != nil {
+				return err
+			}
+			if err := writeWTFile(turn.WorkDir, "ignored_local.txt", "local ignored note\n"); err != nil {
+				return err
+			}
+			emit(harness.Event{
+				Type:     harness.EventToolStart,
+				ToolID:   "w1",
+				ToolName: "write_file",
+				Input:    []byte(`{"Path":"ignored_local.txt"}`),
+			})
+		}
+		emit(harness.Event{Type: harness.EventText, Text: "done"})
+		return nil
+	}}
+	b, repoDir := newAutoCommitEnv(t, h, true)
+	writeRepoFile(t, repoDir, ".gitignore", ".mcode/\nignored_local.txt\n")
+	runAutoGit(t, repoDir, "add", ".gitignore")
+	runAutoGit(t, repoDir, "commit", "-q", "-m", "add gitignore")
+
+	tA, _ := b.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	tB, _ := b.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tA.ThreadID, Text: "HOLD_A"}); err != nil {
+		t.Fatalf("SendMessage A: %v", err)
+	}
+	<-aEntered
+
+	// 1. B 仅产出 .mcode/design/settings-reorg.html（无 Git 跟踪提交）。
+	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tB.ThreadID, Text: "DESIGN_ONLY"}); err != nil {
+		t.Fatalf("SendMessage B1: %v", err)
+	}
+	waitThreadIdle(t, b, ctx, tB.ThreadID)
+	wtB, _ := b.ThreadWorkDir(tB.ThreadID)
+	if samePath(wtB, repoDir) {
+		t.Fatalf("B 应已升级到自动 worktree，实得 %q", wtB)
+	}
+	b.RecordAutoWorktreeArtifact(tB.ThreadID, ".mcode/design/settings-reorg.html")
+
+	// 2. B 第二轮既有跟踪改动，又有通过工具触碰的任意忽略文件 ignored_local.txt。
+	if _, err := b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tB.ThreadID, Text: "TRACKED_AND_IGNORED"}); err != nil {
+		t.Fatalf("SendMessage B2: %v", err)
+	}
+	waitThreadIdle(t, b, ctx, tB.ThreadID)
+
+	releaseA()
+	waitThreadIdle(t, b, ctx, tA.ThreadID)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		wd, _ := b.ThreadWorkDir(tB.ThreadID)
+		if samePath(wd, repoDir) {
+			if _, statErr := os.Stat(wtB); os.IsNotExist(statErr) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	wdB, _ := b.ThreadWorkDir(tB.ThreadID)
+	if !samePath(wdB, repoDir) {
+		t.Fatalf("B 应已切回主仓库，实得 %q", wdB)
+	}
+	if got := readRepoFile(t, repoDir, ".mcode/design/settings-reorg.html"); !strings.Contains(got, "reorg") {
+		t.Fatalf("主仓库缺少同步的设计稿: %q", got)
+	}
+	if got := readRepoFile(t, repoDir, "ignored_local.txt"); got != "local ignored note\n" {
+		t.Fatalf("主仓库缺少同步的触碰忽略文件: %q", got)
+	}
+	if got := readRepoFile(t, repoDir, "a.txt"); !strings.Contains(got, "line 2: edited") {
+		t.Fatalf("主仓库缺少跟踪改动: %q", got)
+	}
+}
+
+// 回归测试 P1-4：自动 worktree 元数据落库并在重启重建 MemoryBackend 后恢复，仍可正常合回并清理。
+func TestAutoCommit_PersistsMetaAcrossRestart(t *testing.T) {
+	testenv.TempHome(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git executable not found")
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	repoDir := filepath.Join(root, "repo")
+	dataDir := filepath.Join(root, "data")
+	_ = os.MkdirAll(repoDir, 0o755)
+	_ = os.MkdirAll(dataDir, 0o755)
+	runAutoGit(t, repoDir, "init", "-q")
+	runAutoGit(t, repoDir, "config", "user.name", "Tester")
+	runAutoGit(t, repoDir, "config", "user.email", "tester@example.com")
+	writeRepoFile(t, repoDir, "a.txt", "base\n")
+	runAutoGit(t, repoDir, "add", ".")
+	runAutoGit(t, repoDir, "commit", "-q", "-m", "initial")
+
+	dbPath := filepath.Join(root, "persist.db")
+	newBackend := func(fn func(context.Context, harness.Turn, func(harness.Event)) error) (*MemoryBackend, *store.Store, *StreamHub) {
+		hub := NewStreamHub(StreamHubOptions{Interval: time.Hour})
+		st, err := store.OpenTestPath(dbPath)
+		if err != nil {
+			t.Fatalf("OpenTestPath: %v", err)
+		}
+		b := NewMemoryBackend(hub)
+		if err := b.AttachStore(ctx, st); err != nil {
+			t.Fatalf("AttachStore: %v", err)
+		}
+		b.SetDataDir(dataDir)
+		b.SetGitRunner(git.NewRunner("", 4))
+		b.SetHarness(&customRunHarness{runFn: fn}, repoDir, harness.ModeAgent)
+		b.SetGeneralSettingsFunc(func() config.Config { return config.Defaults() })
+		b.SetAutoCommit(true, nil)
+		b.AddProject(wire.ProjectSummary{ID: "p1", Name: "Proj", Path: repoDir})
+		return b, st, hub
+	}
+
+	// tB2 升级并停留在自动 worktree 时关闭后端，再在重启后的 b3 中恢复并合回清理。
+	a2Entered := make(chan struct{})
+	a2Release := make(chan struct{})
+	var release2Once sync.Once
+	releaseA2 := func() { release2Once.Do(func() { close(a2Release) }) }
+	t.Cleanup(releaseA2)
+
+	b2, st2, hub2 := newBackend(func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+		if strings.Contains(turn.Prompt, "HOLD_A") {
+			close(a2Entered)
+			<-a2Release
+		} else {
+			writeRepoFile(t, turn.WorkDir, "from_b.txt", "turn1\n")
+		}
+		emit(harness.Event{Type: harness.EventText, Text: "ok"})
+		return nil
+	})
+	tA2, _ := b2.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	tB2, _ := b2.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	_, _ = b2.SendMessage(ctx, wire.SendMessageParams{ThreadID: tA2.ThreadID, Text: "HOLD_A"})
+	<-a2Entered
+	_, _ = b2.SendMessage(ctx, wire.SendMessageParams{ThreadID: tB2.ThreadID, Text: "B_TURN1"})
+	waitThreadIdle(t, b2, ctx, tB2.ThreadID)
+	wtB, _ := b2.ThreadWorkDir(tB2.ThreadID)
+	if samePath(wtB, repoDir) {
+		t.Fatalf("tB2 应停留在自动 worktree，实得 %q", wtB)
+	}
+	releaseA2()
+	// 立即关闭 b2，在重启后的 b3 中继续跑 B_TURN2 并触发清理。
+	b2.Close()
+	hub2.Close()
+	_ = st2.Close()
+
+	b3, st3, hub3 := newBackend(func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+		writeRepoFile(t, turn.WorkDir, "after_restart.txt", "recovered\n")
+		emit(harness.Event{Type: harness.EventText, Text: "ok"})
+		return nil
+	})
+	t.Cleanup(func() { b3.Close(); hub3.Close(); _ = st3.Close() })
+
+	b3.mu.Lock()
+	restored := b3.threads[tB2.ThreadID]
+	isAuto := restored != nil && restored.autoWorktree && samePath(restored.autoWorktreeTargetRoot, repoDir)
+	b3.mu.Unlock()
+	if !isAuto {
+		t.Fatalf("重启后应恢复 autoWorktree 元数据: %+v", restored)
+	}
+	_, _ = b3.SendMessage(ctx, wire.SendMessageParams{ThreadID: tB2.ThreadID, Text: "B_TURN2"})
+	waitThreadIdle(t, b3, ctx, tB2.ThreadID)
+
+	if got := readRepoFile(t, repoDir, "after_restart.txt"); got != "recovered\n" {
+		t.Fatalf("重启后自动 worktree 的新改动未合回主仓库: %q", got)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		wd, _ := b3.ThreadWorkDir(tB2.ThreadID)
+		if samePath(wd, repoDir) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if wd, _ := b3.ThreadWorkDir(tB2.ThreadID); !samePath(wd, repoDir) {
+		t.Fatalf("重启后自动 worktree 结束后应切回主仓库，实得 %q", wd)
+	}
+}
+
+// 回归测试 P1-5 / P1-8 / P2-10：
+// 1) 主仓库运行「编排开启」会话时，并发单代理同样应升级到独立 worktree；
+// 2) 切换 worktree 清空 sessionID 后应重注首轮指导词；
+// 3) 初始化脚本运行期间跳过清理，脚本完成后补清。
+func TestAutoCommit_OccupiedBySwarmReinjectGuidanceAndSetupScriptGuard(t *testing.T) {
+	ctx := context.Background()
+	aEntered := make(chan struct{})
+	aRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseA := func() { releaseOnce.Do(func() { close(aRelease) }) }
+	t.Cleanup(releaseA)
+
+	var mu sync.Mutex
+	var prompts []string
+	var dirs []string
+	h := &customRunHarness{runFn: func(ctx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+		mu.Lock()
+		prompts = append(prompts, turn.Prompt)
+		dirs = append(dirs, turn.WorkDir)
+		mu.Unlock()
+		if strings.Contains(turn.Prompt, "SWARM_HOLD") {
+			close(aEntered)
+			<-aRelease
+		} else {
+			writeRepoFile(t, turn.WorkDir, "b.txt", "b\n")
+		}
+		emit(harness.Event{Type: harness.EventSession, SessionID: "sess-" + turn.ID})
+		emit(harness.Event{Type: harness.EventText, Text: "done"})
+		return nil
+	}}
+	b, repoDir := newAutoCommitEnv(t, h, true)
+	b.SetGuidanceBuilder(func(workDir string) string {
+		return "GUIDANCE_DIR=" + workDir
+	})
+
+	tSwarm, _ := b.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	tSingle, _ := b.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	b.SetSwarm(true, func(id string) bool { return id == tSwarm.ThreadID })
+
+	// tSingle 先在主仓库跑第 1 轮拿到 sessionID 与已交付的指导词。
+	_, _ = b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tSingle.ThreadID, Text: "SINGLE_1"})
+	waitThreadIdle(t, b, ctx, tSingle.ThreadID)
+
+	// tSwarm 在主仓库占住运行。
+	_, _ = b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tSwarm.ThreadID, Text: "SWARM_HOLD"})
+	<-aEntered
+
+	// tSingle 第 2 轮并发启动，必须检测到 tSwarm 占用主仓库并升级到 worktree，同时重注指导词。
+	_, _ = b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tSingle.ThreadID, Text: "SINGLE_2"})
+	waitThreadIdle(t, b, ctx, tSingle.ThreadID)
+
+	wtSingle, _ := b.ThreadWorkDir(tSingle.ThreadID)
+	if samePath(wtSingle, repoDir) {
+		t.Fatalf("主仓库被编排会话占用时并发单代理应升级到 worktree，实得 %q", wtSingle)
+	}
+	mu.Lock()
+	lastPrompt := prompts[len(prompts)-1]
+	mu.Unlock()
+	if !strings.Contains(lastPrompt, "GUIDANCE_DIR="+wtSingle) {
+		t.Fatalf("升级到 worktree 并清空 sessionID 后应重注新目录指导词，实得:\n%s", lastPrompt)
+	}
+
+	// 模拟初始化脚本仍活跃：即使 tSwarm 完成，也必须跳过清理。
+	cleanWT := filepath.Clean(wtSingle)
+	b.mu.Lock()
+	if b.setupScriptsActive == nil {
+		b.setupScriptsActive = make(map[string]int)
+	}
+	b.setupScriptsActive[cleanWT] = 1
+	b.mu.Unlock()
+
+	releaseA()
+	waitThreadIdle(t, b, ctx, tSwarm.ThreadID)
+	b.tryCleanupAutoWorktrees(ctx, repoDir)
+	if wd, _ := b.ThreadWorkDir(tSingle.ThreadID); !samePath(wd, wtSingle) {
+		t.Fatalf("初始化脚本活跃期间不得清理自动 worktree，实得 %q", wd)
+	}
+
+	// 初始化脚本结束后再次清理：切回主仓库，并置 reinjectGuidance=true，第 3 轮重新注入主仓库指导词。
+	b.mu.Lock()
+	delete(b.setupScriptsActive, cleanWT)
+	b.mu.Unlock()
+	b.tryCleanupAutoWorktrees(ctx, repoDir)
+
+	if wd, _ := b.ThreadWorkDir(tSingle.ThreadID); !samePath(wd, repoDir) {
+		t.Fatalf("脚本完成后应切回主仓库，实得 %q", wd)
+	}
+	_, _ = b.SendMessage(ctx, wire.SendMessageParams{ThreadID: tSingle.ThreadID, Text: "SINGLE_3"})
+	waitThreadIdle(t, b, ctx, tSingle.ThreadID)
+
+	mu.Lock()
+	p3 := prompts[len(prompts)-1]
+	mu.Unlock()
+	if !strings.Contains(p3, "GUIDANCE_DIR="+repoDir) {
+		t.Fatalf("切回主仓库后应重注主仓库指导词，实得:\n%s", p3)
+	}
+}

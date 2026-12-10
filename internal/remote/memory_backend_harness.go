@@ -335,9 +335,11 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		}
 	}()
 	if b.isSingleAgentAutoCommitEligible(runCtx, threadID, interactionMode, turnMode, compactOnly) && workDir != "" {
-		workDir, recordedEpoch, sessionID, needsHandoff, claimedMainRoot, _ = b.prepareSingleAgentWorkspace(
-			runCtx, threadID, turnID, recordedEpoch, workDir, len(priorHistory),
+		var upgradedReinject bool
+		workDir, recordedEpoch, sessionID, needsHandoff, upgradedReinject, claimedMainRoot, _ = b.prepareSingleAgentWorkspace(
+			runCtx, threadID, turnID, recordedEpoch, workDir, len(priorHistory), userText,
 		)
+		reinjectGuidance = reinjectGuidance || upgradedReinject
 	}
 	if gitRunner != nil && workDir != "" {
 		if root, err := gitRunner.RepoRoot(runCtx, workDir); err == nil && root != "" {
@@ -1792,18 +1794,19 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 
 	var (
 		autoWTMainRoot string
-		landedAutoWT   bool
 	)
 	{
 		isNormalTurn := runCtx.Err() == nil && finalErrText == ""
 		var (
 			turnValid       bool
 			waitingQuestion bool
+			touchedCopy     []string
 		)
 		b.mu.Lock()
 		if curTd, curOK := b.threads[threadID]; curOK && curTd == td && curTd.sessionEpoch == recordedEpoch && curTd.runTurnID == turnID {
 			turnValid = true
 			waitingQuestion = curTd.hasWaitingQuestionLocked() || len(curTd.pending) > 0
+			touchedCopy = append([]string(nil), curTd.touchedPaths...)
 			if curTd.autoWorktree {
 				autoWTMainRoot = curTd.autoWorktreeTargetRoot
 			}
@@ -1811,7 +1814,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 		b.mu.Unlock()
 		if turnValid && isNormalTurn && !waitingQuestion && repoRoot != "" && startRef != "" && endRef != "" && !b.hasWorkingSwarmBees(threadID) {
 			if b.isSingleAgentAutoCommitEligible(context.WithoutCancel(b.ctx), threadID, b.TurnInteractionMode(threadID), turnMode, compactOnly) {
-				landedAutoWT = b.autoCommitSingleAgentTurn(context.WithoutCancel(b.ctx), threadID, repoRoot, startRef, endRef, userText)
+				b.autoCommitSingleAgentTurn(context.WithoutCancel(b.ctx), threadID, repoRoot, startRef, endRef, userText, touchedCopy)
 			}
 		}
 	}
@@ -1930,10 +1933,12 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 	} else {
 		b.hub.Publish(threadID, nil, nil, finalSummary)
 		cleanupRoot := ""
-		if landedAutoWT && autoWTMainRoot != "" {
+		if autoWTMainRoot != "" {
 			cleanupRoot = autoWTMainRoot
 		} else if releasedMainRoot != "" {
 			cleanupRoot = releasedMainRoot
+		} else if repoRoot != "" && b.hasAutoWorktreesForMain(repoRoot) {
+			cleanupRoot = repoRoot
 		}
 		if cleanupRoot != "" {
 			b.spawnAutoCommitTask(func(taskCtx context.Context) {
