@@ -237,6 +237,25 @@ func selectSubtreeRoots(table, descendants []Proc, since time.Time) []Proc {
 	return roots
 }
 
+// filterRootsBefore 过滤启动时间不早于上界的子树根，保留窗口内的目标任务。
+// 当 before 与 since 间隔大于 startSlack 时扣减 startSlack，避免误杀下一个任务在前置容差内启动的子树。
+func filterRootsBefore(roots []Proc, since, before time.Time) []Proc {
+	if before.IsZero() || len(roots) == 0 {
+		return roots
+	}
+	upper := before
+	if before.Sub(since) > startSlack {
+		upper = before.Add(-startSlack)
+	}
+	out := make([]Proc, 0, len(roots))
+	for _, r := range roots {
+		if r.StartTime.Before(upper) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // subtreeLeafFirst 返回以 root 为根的子树，按「子先于父」的顺序排列，用于从叶到根发信号。
 func subtreeLeafFirst(root Proc, descendants []Proc) []Proc {
 	children := make(map[int][]Proc, len(descendants))

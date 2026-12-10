@@ -5,11 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"mcode/internal/harness"
+	"mcode/internal/locale"
 )
 
 type agyCancelApprover struct{ cancel context.CancelFunc }
@@ -382,4 +387,226 @@ func TestACPHoldClose(t *testing.T) {
 	if err := fixture.h.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func runACPHoldWithRelease(t *testing.T, f acpHoldFixture) []harness.Event {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var events []harness.Event
+	started := make(chan harness.Event, 4)
+	result := make(chan error, 1)
+	go func() {
+		result <- f.h.Run(ctx, f.turn, func(event harness.Event) {
+			mu.Lock()
+			events = append(events, event)
+			mu.Unlock()
+			if event.Type == harness.EventBackgroundTaskStart {
+				started <- event
+			}
+		})
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("session/prompt 在后台任务开始前返回: %v", err)
+	case <-ctx.Done():
+		t.Fatal("等待后台任务开始事件超时")
+	}
+	if err := os.WriteFile(f.control+".release", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("等待 session/prompt 结束超时")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]harness.Event(nil), events...)
+}
+
+func TestACPHoldMultilineAndIgnoresSchedule(t *testing.T) {
+	f := newACPHoldFixture(t, "feature_hold_multiline_schedule")
+	f.h.opts.AttachIdleTimeout = 40 * time.Millisecond
+	f.h.opts.BackgroundPollInterval = 20 * time.Millisecond
+	calls := make(chan string, 4)
+	f.h.SetUnsolicitedTurnHandler(func(threadID string) { calls <- threadID })
+
+	events := runACPHoldWithRelease(t, f)
+	var starts []harness.Event
+	for _, ev := range events {
+		if ev.Type == harness.EventBackgroundTaskStart {
+			starts = append(starts, ev)
+		}
+	}
+	if len(starts) != 1 || starts[0].ToolID != "cmd-multi" || starts[0].TaskID != fakeHoldSession+"/task-1" {
+		t.Fatalf("background starts = %+v", starts)
+	}
+	f.h.residentMu.Lock()
+	proc := f.h.residents[f.turn.ThreadID]
+	var taskCount int
+	var hasSchedule bool
+	if proc != nil {
+		taskCount = len(proc.tasks)
+		_, hasSchedule = proc.tasks[fakeHoldSession+"/task-2"]
+	}
+	f.h.residentMu.Unlock()
+	if proc == nil || taskCount != 1 || hasSchedule {
+		t.Fatalf("unexpected resident tasks: proc=%v count=%d hasSchedule=%t", proc != nil, taskCount, hasSchedule)
+	}
+
+	f.complete(t, 1, "finished")
+	waitACPHold(t, func() bool { return len(calls) > 0 })
+	attach := f.turn
+	attach.Attach, attach.SessionID = true, fakeHoldSession
+	attachEvents := f.run(t, attach)
+	if len(attachEvents) == 0 || attachEvents[0].Type != harness.EventBackgroundTaskEnd || attachEvents[0].TaskID != fakeHoldSession+"/task-1" {
+		t.Fatalf("attachEvents = %+v", attachEvents)
+	}
+	if f.h.HasResidentProcess(f.turn.ThreadID) {
+		t.Fatal("唯一真实命令结束后常驻进程仍未退出")
+	}
+}
+
+func TestACPHoldHookRewriteFallbackAndIgnoresDoneEchoAndCron(t *testing.T) {
+	f := newACPHoldFixture(t, "feature_hold_hook_rewrite_echo")
+	f.h.opts.AttachIdleTimeout = 40 * time.Millisecond
+	f.h.opts.BackgroundPollInterval = 20 * time.Millisecond
+
+	events := runACPHoldWithRelease(t, f)
+	var starts []harness.Event
+	for _, ev := range events {
+		if ev.Type == harness.EventBackgroundTaskStart {
+			starts = append(starts, ev)
+		}
+	}
+	if len(starts) != 1 || starts[0].ToolID != "cmd-hook" || starts[0].TaskID != fakeHoldSession+"/task-1" {
+		t.Fatalf("background starts = %+v", starts)
+	}
+}
+
+func TestACPHoldStopBackgroundTask(t *testing.T) {
+	var _ interface {
+		StopBackgroundTask(context.Context, string, string) error
+	} = (*Harness)(nil)
+
+	t.Run("unsupported_when_not_holding", func(t *testing.T) {
+		h := New(Options{HoldBackgroundTasks: false})
+		err := h.StopBackgroundTask(context.Background(), "t1", fakeHoldSession+"/task-1")
+		if err == nil || !strings.Contains(err.Error(), locale.T("rpcBgTaskStopUnsupported")) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("idle_single_task_exits_without_exit_handler", func(t *testing.T) {
+		f := newACPHoldFixture(t, "feature_hold_single")
+		f.h.opts.StopKillGrace = 50 * time.Millisecond
+		exits := make(chan string, 2)
+		f.h.SetProcessExitHandler(func(threadID string, _ time.Time) { exits <- threadID })
+		f.run(t, f.turn)
+		roots := f.h.ProcessRootPIDs(f.turn.ThreadID)
+		if len(roots) != 1 || !testProcessAlive(roots[0]) {
+			t.Fatalf("roots = %v", roots)
+		}
+		if err := f.h.StopBackgroundTask(context.Background(), f.turn.ThreadID, fakeHoldSession+"/task-1"); err != nil {
+			t.Fatal(err)
+		}
+		if f.h.HasResidentProcess(f.turn.ThreadID) || len(f.h.ProcessRootPIDs(f.turn.ThreadID)) != 0 || testProcessAlive(roots[0]) {
+			t.Fatal("停止唯一后台任务后常驻进程未退出")
+		}
+		select {
+		case id := <-exits:
+			t.Fatalf("正常停止不应触发 processExitHandler: %s", id)
+		case <-time.After(60 * time.Millisecond):
+		}
+	})
+
+	t.Run("idle_two_tasks_keeps_resident_until_last", func(t *testing.T) {
+		f := newACPHoldFixture(t, "feature_hold_content")
+		f.h.opts.StopKillGrace = 50 * time.Millisecond
+		exits := make(chan string, 2)
+		f.h.SetProcessExitHandler(func(threadID string, _ time.Time) { exits <- threadID })
+		f.run(t, f.turn)
+		roots := f.h.ProcessRootPIDs(f.turn.ThreadID)
+		if len(roots) != 1 || !testProcessAlive(roots[0]) {
+			t.Fatalf("roots = %v", roots)
+		}
+		if err := f.h.StopBackgroundTask(context.Background(), f.turn.ThreadID, fakeHoldSession+"/task-1"); err != nil {
+			t.Fatal(err)
+		}
+		if !f.h.HasResidentProcess(f.turn.ThreadID) || !testProcessAlive(roots[0]) {
+			t.Fatal("仍有其他后台任务时提前杀掉了常驻进程")
+		}
+		if err := f.h.StopBackgroundTask(context.Background(), f.turn.ThreadID, fakeHoldSession+"/task-2"); err != nil {
+			t.Fatal(err)
+		}
+		if f.h.HasResidentProcess(f.turn.ThreadID) || len(f.h.ProcessRootPIDs(f.turn.ThreadID)) != 0 || testProcessAlive(roots[0]) || f.h.HasUnsolicitedOutput(f.turn.ThreadID) {
+			t.Fatal("停止最后一个后台任务后常驻进程或状态未清理")
+		}
+		select {
+		case id := <-exits:
+			t.Fatalf("正常停止不应触发 processExitHandler: %s", id)
+		case <-time.After(60 * time.Millisecond):
+		}
+	})
+
+	t.Run("already_exited_clears_finished", func(t *testing.T) {
+		f := newACPHoldFixture(t, "feature_hold_content")
+		f.h.opts.BackgroundPollInterval = 20 * time.Millisecond
+		exits := make(chan string, 2)
+		f.h.SetProcessExitHandler(func(threadID string, _ time.Time) { exits <- threadID })
+		f.run(t, f.turn)
+		f.complete(t, 1, "finished")
+		waitACPHold(t, func() bool { return f.h.HasUnsolicitedOutput(f.turn.ThreadID) })
+		roots := f.h.ProcessRootPIDs(f.turn.ThreadID)
+		if err := testKillProcess(roots[0]); err != nil {
+			t.Fatal(err)
+		}
+		waitACPHold(t, func() bool { return len(exits) > 0 })
+		if err := f.h.StopBackgroundTask(context.Background(), f.turn.ThreadID, fakeHoldSession+"/task-1"); err != nil {
+			t.Fatal(err)
+		}
+		if f.h.HasUnsolicitedOutput(f.turn.ThreadID) {
+			t.Fatal("StopBackgroundTask 未清理 finishedTasks")
+		}
+	})
+
+	t.Run("stops_real_child_while_keeping_resident", func(t *testing.T) {
+		f := newACPHoldFixture(t, "feature_hold_stop_child")
+		f.h.opts.StopKillGrace = 50 * time.Millisecond
+		f.run(t, f.turn)
+		roots := f.h.ProcessRootPIDs(f.turn.ThreadID)
+		if len(roots) != 1 || !testProcessAlive(roots[0]) {
+			t.Fatalf("roots = %v", roots)
+		}
+		rawPID, err := os.ReadFile(f.control + ".childpid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		childPID, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+		if err != nil || childPID <= 0 {
+			t.Fatalf("childPID = %q, err = %v", string(rawPID), err)
+		}
+		if !testProcessAlive(childPID) {
+			t.Fatalf("child %d 未处于运行状态", childPID)
+		}
+		if err := f.h.StopBackgroundTask(context.Background(), f.turn.ThreadID, fakeHoldSession+"/task-1"); err != nil {
+			t.Fatal(err)
+		}
+		waitACPHold(t, func() bool { return !testProcessAlive(childPID) })
+		if !f.h.HasResidentProcess(f.turn.ThreadID) || !testProcessAlive(roots[0]) {
+			t.Fatal("杀掉子进程时误杀了常驻进程")
+		}
+		if err := f.h.StopBackgroundTask(context.Background(), f.turn.ThreadID, fakeHoldSession+"/task-2"); err != nil {
+			t.Fatal(err)
+		}
+		if f.h.HasResidentProcess(f.turn.ThreadID) || testProcessAlive(roots[0]) {
+			t.Fatal("停止最后一个任务后常驻进程未退出")
+		}
+	})
 }

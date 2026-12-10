@@ -30,6 +30,11 @@ func Snapshot() ([]Proc, error) {
 // 的子树：先按子先于父的顺序发 SIGTERM，grace 之后对仍存活的进程发 SIGKILL。
 // 返回被发送过信号的进程数；常驻子进程（如会话开始时就启动的 MCP server）不会被选中。
 func KillTreesStartedAfter(rootPID int, since time.Time, grace time.Duration) (int, error) {
+	return KillTreesStartedBetween(rootPID, since, time.Time{}, grace)
+}
+
+// KillTreesStartedBetween 终止 rootPID 后代中在 [since, before) 窗口内启动的子树（before 为零时不限上界）。
+func KillTreesStartedBetween(rootPID int, since, before time.Time, grace time.Duration) (int, error) {
 	if rootPID <= 0 {
 		return 0, fmt.Errorf("procs: 非法 rootPID %d", rootPID)
 	}
@@ -41,7 +46,7 @@ func KillTreesStartedAfter(rootPID int, since time.Time, grace time.Duration) (i
 		return 0, err
 	}
 	descendants := collectDescendants(rootPID, table)
-	roots := selectSubtreeRoots(table, descendants, since)
+	roots := filterRootsBefore(selectSubtreeRoots(table, descendants, since), since, before)
 	if len(roots) == 0 {
 		return 0, nil
 	}

@@ -63,6 +63,11 @@ func Descendants(rootPID int) ([]Proc, error) {
 // 的子树：先用 taskkill /T（不带 /F）请求整棵子树退出，grace 之后对仍存活的进程 TerminateProcess。
 // 返回被请求过终止的进程数；常驻子进程（如会话开始时就启动的 MCP server）不会被选中。
 func KillTreesStartedAfter(rootPID int, since time.Time, grace time.Duration) (int, error) {
+	return KillTreesStartedBetween(rootPID, since, time.Time{}, grace)
+}
+
+// KillTreesStartedBetween 终止 rootPID 后代中在 [since, before) 窗口内启动的子树（before 为零时不限上界）。
+func KillTreesStartedBetween(rootPID int, since, before time.Time, grace time.Duration) (int, error) {
 	if rootPID <= 0 {
 		return 0, fmt.Errorf("procs: 非法 rootPID %d", rootPID)
 	}
@@ -77,7 +82,7 @@ func KillTreesStartedAfter(rootPID int, since time.Time, grace time.Duration) (i
 	// 再重新收集一次后代，让返回的 Proc 带上 StartTime。
 	fillStartTimes(table, collectDescendants(rootPID, table))
 	descendants := collectDescendants(rootPID, table)
-	roots := selectSubtreeRoots(table, descendants, since)
+	roots := filterRootsBefore(selectSubtreeRoots(table, descendants, since), since, before)
 	if len(roots) == 0 {
 		return 0, nil
 	}

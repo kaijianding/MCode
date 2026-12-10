@@ -962,3 +962,41 @@ func TestRunACPUnknownModelNoAccountReturnsOriginalError(t *testing.T) {
 		t.Fatalf("routes %v, excludes %v, uses %v, limited %v", router.routes, router.excludes, router.uses, router.limited)
 	}
 }
+
+func TestAgyStopBackgroundTask(t *testing.T) {
+	h, router := newACPRetryHarness(t, multiaccount.AffinitySession)
+	var _ interface {
+		StopBackgroundTask(context.Context, string, string) error
+	} = h
+	router.geminiDir = t.TempDir()
+	const threadID = "agy-stop-bg"
+	t.Cleanup(func() { h.EvictThread(threadID) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	turn := harness.Turn{
+		ThreadID: threadID, Prompt: "start", WorkDir: t.TempDir(),
+		Env: []string{fakeAgyEnv + "=acp_transport", "MCODE_TEST_ACP_HOLD=1"},
+	}
+	if err := h.runACP(ctx, turn, func(harness.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if !h.acp.HasResidentProcess(threadID) || len(h.ProcessRootPIDs(threadID)) != 1 {
+		t.Fatal("没有保留常驻 ACP 进程")
+	}
+	if _, ok := h.acpAccounts.Load(threadID); !ok {
+		t.Fatal("acpAccounts 未记录常驻线程账号")
+	}
+	if err := h.StopBackgroundTask(ctx, threadID, "12345678-1234-1234-1234-123456789abc/task-1"); err != nil {
+		t.Fatal(err)
+	}
+	if h.acp.HasResidentProcess(threadID) || len(h.ProcessRootPIDs(threadID)) != 0 {
+		t.Fatal("StopBackgroundTask 后常驻进程未清理")
+	}
+	if _, ok := h.acpAccounts.Load(threadID); ok {
+		t.Fatal("StopBackgroundTask 后 acpAccounts 未清理")
+	}
+	if _, ok := h.acpLiveAccounts.Load(threadID); ok {
+		t.Fatal("StopBackgroundTask 后 acpLiveAccounts 未清理")
+	}
+}

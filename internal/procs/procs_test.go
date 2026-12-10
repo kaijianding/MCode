@@ -230,3 +230,56 @@ func TestTreesStartedAfterInIncludesLateDescendants(t *testing.T) {
 		t.Fatalf("子树及资源信息丢失: %+v", got)
 	}
 }
+
+func TestFilterRootsBefore(t *testing.T) {
+	since := time.Date(2025, time.October, 22, 10, 5, 10, 0, time.Local)
+	// fakeTable 中子树根为: 500(10:05:10), 600(10:05:12), 700(10:05:20), 800(10:07:00)
+	table := parseProcTable(fakeTable)
+	desc := collectDescendants(400, table)
+	roots := selectSubtreeRoots(table, desc, since)
+
+	collectPIDs := func(filtered []Proc) []int {
+		var pids []int
+		for _, r := range filtered {
+			pids = append(pids, r.PID)
+		}
+		return pids
+	}
+
+	// 1. before 为零时不裁剪。
+	if got := collectPIDs(filterRootsBefore(roots, since, time.Time{})); !slices.Equal(got, []int{500, 600, 700, 800}) {
+		t.Fatalf("zero before: %v", got)
+	}
+
+	// 2. before - since > startSlack (10:05:20 - 10:05:10 = 10s > 2s): 上界为 10:05:18，保留 500、600。
+	beforeWide := since.Add(10 * time.Second)
+	keptWide := filterRootsBefore(roots, since, beforeWide)
+	if got := collectPIDs(keptWide); !slices.Equal(got, []int{500, 600}) {
+		t.Fatalf("wide before: %v", got)
+	}
+	// 验证保留下来的根 600(10:05:12) 的后代 602(10:05:13) 仍通过 subtreeLeafFirst 被纳入。
+	var sub600 []int
+	for _, p := range subtreeLeafFirst(keptWide[1], desc) {
+		sub600 = append(sub600, p.PID)
+	}
+	sort.Ints(sub600)
+	if !slices.Equal(sub600, []int{600, 601, 602}) {
+		t.Fatalf("subtree of 600 = %v", sub600)
+	}
+	// 即使后代启动时间晚于 before，只要根在窗口内，subtreeLeafFirst 仍保留该后代。
+	lateDesc := append(append([]Proc(nil), desc...), Proc{PID: 603, PPID: 600, StartTime: since.Add(time.Minute)})
+	var sub600Late []int
+	for _, p := range subtreeLeafFirst(keptWide[1], lateDesc) {
+		sub600Late = append(sub600Late, p.PID)
+	}
+	sort.Ints(sub600Late)
+	if !slices.Equal(sub600Late, []int{600, 601, 602, 603}) {
+		t.Fatalf("subtree of 600 with late child = %v", sub600Late)
+	}
+
+	// 3. before - since <= startSlack (10:05:12 - 10:05:10 = 2s <= 2s): 上界直接取 before (10:05:12)，保留 500。
+	beforeTight := since.Add(2 * time.Second)
+	if got := collectPIDs(filterRootsBefore(roots, since, beforeTight)); !slices.Equal(got, []int{500}) {
+		t.Fatalf("tight before: %v", got)
+	}
+}

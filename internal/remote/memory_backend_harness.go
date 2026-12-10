@@ -1256,7 +1256,6 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 				if e.ToolID == "" && e.TaskID != "" {
 					e.ToolID = td.backgroundTaskTools[e.TaskID]
 				}
-				delete(td.backgroundTaskTools, e.TaskID)
 				toolMsgID, known := td.backgroundTools[e.ToolID]
 				if !known {
 					toolMsgID = toolMsgIDs[e.ToolID]
@@ -1281,6 +1280,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 					}
 				}
 				if idx < 0 {
+					delete(td.backgroundTaskTools, e.TaskID)
 					delete(td.backgroundTools, e.ToolID)
 					delete(td.backgroundPending, e.ToolID)
 					b.mu.Unlock()
@@ -1317,6 +1317,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 					current = *td.messages[idx].ToolStatus
 				}
 				if current != "background" && current != "running" {
+					delete(td.backgroundTaskTools, e.TaskID)
 					delete(td.backgroundTools, e.ToolID)
 					delete(td.backgroundPending, e.ToolID)
 					b.mu.Unlock()
@@ -1333,6 +1334,7 @@ func (b *MemoryBackend) runHarness(runCtx context.Context, threadID string, turn
 				}
 				finishBackgroundTaskLocked(td, idx, status, now)
 				durationSummaries = b.recomputeAncestorsLocked(threadID)
+				delete(td.backgroundTaskTools, e.TaskID)
 				delete(td.backgroundTools, e.ToolID)
 				delete(td.backgroundPending, e.ToolID)
 				msgToPublish = []wire.ThreadMessage{td.messages[idx]}

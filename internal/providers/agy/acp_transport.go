@@ -274,6 +274,16 @@ func (h *Harness) EvictThread(threadID string) {
 	}
 }
 
+// StopBackgroundTask 停止指定会话中正在运行的托管后台任务。
+func (h *Harness) StopBackgroundTask(ctx context.Context, threadID, taskID string) error {
+	err := h.acp.StopBackgroundTask(ctx, threadID, taskID)
+	if !h.acp.HasResidentProcess(threadID) {
+		h.acpAccounts.Delete(threadID)
+		h.acpLiveAccounts.Delete(threadID)
+	}
+	return err
+}
+
 func (h *Harness) Close() error {
 	err := h.acp.Close()
 	h.acpAccounts.Range(func(key, _ any) bool {

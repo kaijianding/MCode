@@ -19,11 +19,13 @@ import (
 
 	"mcode/internal/harness"
 	"mcode/internal/locale"
+	"mcode/internal/procs"
 	"mcode/internal/procutil"
 )
 
 var backgroundTaskPattern = regexp.MustCompile(`Tool is running as a background task with task id: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/task-\d+)`)
 var backgroundTaskEndPattern = regexp.MustCompile(`Task id "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(task-\d+))" (finished|was canceled) with result:`)
+var agyUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 const backgroundTaskLogMaxBytes = 64 * 1024
 
@@ -67,6 +69,7 @@ type acpProcess struct {
 	expectedExit bool
 	dead         bool
 	tasks        map[string]string
+	taskStarted  map[string]time.Time
 	lastUpdate   time.Time
 	idleUpdates  []json.RawMessage
 }
@@ -404,24 +407,142 @@ func (h *Harness) handleResidentNotification(p *acpProcess, method string, param
 	}
 }
 
-func (h *Harness) backgroundTaskStarts(p *acpProcess, toolID string, outputs []string, emit func(harness.Event)) bool {
-	started := false
+func (h *Harness) removeFinishedTaskLocked(threadID, taskID string) {
+	events := h.finishedTasks[threadID]
+	if len(events) == 0 {
+		return
+	}
+	kept := events[:0]
+	for _, ev := range events {
+		if ev.TaskID != taskID {
+			kept = append(kept, ev)
+		}
+	}
+	if len(kept) == 0 {
+		delete(h.finishedTasks, threadID)
+		delete(h.unsolicitedNotified, threadID)
+		return
+	}
+	h.finishedTasks[threadID] = kept
+}
+
+// StopBackgroundTask 停止指定会话中正在运行的托管后台任务。
+func (h *Harness) StopBackgroundTask(ctx context.Context, threadID, taskID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !h.opts.HoldBackgroundTasks {
+		return errors.New(locale.T("rpcBgTaskStopUnsupported"))
+	}
+	if threadID == "" || taskID == "" {
+		return errors.New(locale.T("rpcBgTaskIDNotFound"))
+	}
+
+	h.residentMu.Lock()
+	p := h.residents[threadID]
+	h.removeFinishedTaskLocked(threadID, taskID)
+	if p == nil || p.dead {
+		h.residentMu.Unlock()
+		return nil
+	}
+	prevStatus, owned := p.tasks[taskID]
+	if !owned {
+		h.residentMu.Unlock()
+		return nil
+	}
+	otherRunning := false
+	for id, status := range p.tasks {
+		if id != taskID && status == "" {
+			otherRunning = true
+			break
+		}
+	}
+	hasFinished := len(h.finishedTasks[threadID]) > 0
+	if !p.busy && !otherRunning && !hasFinished {
+		if prevStatus == "" {
+			p.tasks[taskID] = "stopped"
+		}
+		delete(h.finishedTasks, threadID)
+		delete(h.unsolicitedNotified, threadID)
+		p.expectedExit = true
+		delete(h.residents, threadID)
+		h.residentMu.Unlock()
+		h.stopAgyProcess(p)
+		return nil
+	}
+	if prevStatus != "" {
+		h.residentMu.Unlock()
+		return nil
+	}
+	pid := 0
+	if p.cmd != nil && p.cmd.Process != nil {
+		pid = p.cmd.Process.Pid
+	}
+	started := p.taskStarted[taskID]
+	var nextStarted time.Time
+	if !started.IsZero() {
+		for otherID, status := range p.tasks {
+			if otherID == taskID || status != "" {
+				continue
+			}
+			otherStart := p.taskStarted[otherID]
+			if !otherStart.IsZero() && otherStart.After(started) && (nextStarted.IsZero() || otherStart.Before(nextStarted)) {
+				nextStarted = otherStart
+			}
+		}
+	}
+	h.residentMu.Unlock()
+
+	if pid > 0 && !started.IsZero() {
+		if _, err := procs.KillTreesStartedBetween(pid, started, nextStarted, h.stopKillGrace()); err != nil && !errors.Is(err, procs.ErrNotSupported) {
+			return err
+		}
+	}
+
+	h.residentMu.Lock()
+	if p.tasks[taskID] == "" {
+		p.tasks[taskID] = "stopped"
+	}
+	h.removeFinishedTaskLocked(threadID, taskID)
+	h.residentMu.Unlock()
+	return nil
+}
+
+func (h *Harness) backgroundTaskStarts(p *acpProcess, toolID string, started time.Time, outputs []string, emit func(harness.Event)) bool {
+	startedAny := false
+	if started.IsZero() {
+		started = time.Now()
+	}
+	h.residentMu.Lock()
+	sid := p.sessionID
+	h.residentMu.Unlock()
+	checkSession := agyUUIDPattern.MatchString(sid)
 	for _, output := range outputs {
 		for _, match := range backgroundTaskPattern.FindAllStringSubmatch(output, -1) {
 			taskID := match[1]
+			if checkSession && !strings.HasPrefix(taskID, sid+"/") {
+				continue
+			}
 			h.residentMu.Lock()
 			_, seen := p.tasks[taskID]
 			if !seen {
+				if p.tasks == nil {
+					p.tasks = make(map[string]string)
+				}
 				p.tasks[taskID] = ""
+				if p.taskStarted == nil {
+					p.taskStarted = make(map[string]time.Time)
+				}
+				p.taskStarted[taskID] = started
 			}
 			h.residentMu.Unlock()
 			if !seen {
-				started = true
+				startedAny = true
 				_ = harness.Emit(emit, harness.Event{Type: harness.EventBackgroundTaskStart, ToolID: toolID, TaskID: taskID})
 			}
 		}
 	}
-	return started
+	return startedAny
 }
 
 func (h *Harness) holdProcess(p *acpProcess, threadID string, cancelled bool) bool {
@@ -472,11 +593,42 @@ func agyTranscriptPosition(p *acpProcess, sid string) (string, int64) {
 }
 
 type agyTranscriptStep struct {
+	StepIndex *int              `json:"step_index"`
 	Content   string            `json:"content"`
 	Type      string            `json:"type"`
 	Status    string            `json:"status"`
 	CreatedAt string            `json:"created_at"`
 	ToolCalls []json.RawMessage `json:"tool_calls"`
+}
+
+func extractAgyTaskDescription(content string) string {
+	const prefix = "Task Description: "
+	rest := ""
+	if strings.HasPrefix(content, prefix) {
+		rest = content[len(prefix):]
+	} else if _, after, ok := strings.Cut(content, "\n"+prefix); ok {
+		rest = after
+	} else {
+		return ""
+	}
+	if before, _, ok := strings.Cut(rest, "\nTask logs are available at:"); ok {
+		return before
+	}
+	first, _, _ := strings.Cut(rest, "\n")
+	return first
+}
+
+func isAgyCommandToolName(name string) bool {
+	switch name {
+	case "run_command", "bash", "shell_command":
+		return true
+	default:
+		return false
+	}
+}
+
+func isNonCommandAgyTaskDescription(desc string) bool {
+	return strings.HasPrefix(desc, "Timer: ") || strings.HasPrefix(desc, "Cron: ")
 }
 
 func readAgyTranscript(path string, offset int64, visit func(agyTranscriptStep)) int64 {
@@ -508,21 +660,37 @@ func readAgyTranscript(path string, offset int64, visit func(agyTranscriptStep))
 	}
 }
 
-func (h *Harness) backgroundTaskTranscriptStarts(p *acpProcess, path string, offset int64, resolveTool func(description string, created time.Time) string, emit func(harness.Event)) {
+func (h *Harness) backgroundTaskTranscriptStarts(p *acpProcess, path string, offset int64, resolveTool func(description string, created time.Time) (string, time.Time), emit func(harness.Event)) {
+	toolByStep := make(map[int]string)
 	readAgyTranscript(path, offset, func(step agyTranscriptStep) {
+		if step.Type == "PLANNER_RESPONSE" && step.StepIndex != nil && len(step.ToolCalls) > 0 {
+			for i, raw := range step.ToolCalls {
+				var call struct {
+					Name string `json:"name"`
+				}
+				if json.Unmarshal(raw, &call) == nil && call.Name != "" {
+					toolByStep[*step.StepIndex+1+i] = call.Name
+				}
+			}
+		}
+		if step.Status != "" && step.Status != "RUNNING" {
+			return
+		}
 		if !backgroundTaskPattern.MatchString(step.Content) {
 			return
 		}
-		var description string
-		for line := range strings.SplitSeq(step.Content, "\n") {
-			if value, ok := strings.CutPrefix(line, "Task Description: "); ok {
-				description = value
-				break
+		if step.StepIndex != nil {
+			if toolName, ok := toolByStep[*step.StepIndex]; ok && !isAgyCommandToolName(toolName) {
+				return
 			}
 		}
+		description := extractAgyTaskDescription(step.Content)
+		if isNonCommandAgyTaskDescription(description) {
+			return
+		}
 		created, _ := time.Parse(time.RFC3339Nano, step.CreatedAt)
-		if toolID := resolveTool(description, created); toolID != "" {
-			h.backgroundTaskStarts(p, toolID, []string{step.Content}, emit)
+		if toolID, toolStarted := resolveTool(description, created); toolID != "" {
+			h.backgroundTaskStarts(p, toolID, toolStarted, []string{step.Content}, emit)
 		}
 	})
 }

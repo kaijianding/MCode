@@ -1375,9 +1375,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				startedTools[u.ToolCallID] = true
 			}
 			if h.opts.HoldBackgroundTasks && commandTool {
-				var raw struct{ CommandLine string }
-				_ = json.Unmarshal(u.RawInput, &raw)
-				toolStartOrder = append(toolStartOrder, startedTool{id: u.ToolCallID, command: raw.CommandLine, started: time.Now()})
+				toolStartOrder = append(toolStartOrder, startedTool{id: u.ToolCallID, command: agyCommand(input), started: time.Now()})
 			}
 			if readPath != "" {
 				pendingOrder = append(pendingOrder, u.ToolCallID)
@@ -1406,8 +1404,17 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			if h.opts.HoldBackgroundTasks {
 				toolsMu.Lock()
 				owned := startedTools[u.ToolCallID] && !toolsFinished
+				var toolStarted time.Time
+				if owned {
+					for index := len(toolStartOrder) - 1; index >= 0; index-- {
+						if toolStartOrder[index].id == u.ToolCallID {
+							toolStarted = toolStartOrder[index].started
+							break
+						}
+					}
+				}
 				toolsMu.Unlock()
-				if owned && h.backgroundTaskStarts(p, u.ToolCallID, []string{string(u.Content), string(u.RawOutput), u.Output}, emit) && attach {
+				if owned && h.backgroundTaskStarts(p, u.ToolCallID, toolStarted, []string{string(u.Content), string(u.RawOutput), u.Output}, emit) && attach {
 					toolsMu.Lock()
 					if pending, ok := pendingTools[u.ToolCallID]; ok {
 						pending.background = true
@@ -1874,28 +1881,31 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		if path != transcriptPath {
 			offset = 0
 		}
-		h.backgroundTaskTranscriptStarts(p, path, offset, func(description string, created time.Time) string {
+		h.backgroundTaskTranscriptStarts(p, path, offset, func(description string, created time.Time) (string, time.Time) {
 			if description != "" {
 				for index := len(toolStartOrder) - 1; index >= 0; index-- {
 					tool := toolStartOrder[index]
 					if tool.id != "" && tool.command == description {
-						return tool.id
+						return tool.id, tool.started
 					}
 				}
 			}
-			if fallback != "" && !created.IsZero() {
+			var fallbackStarted time.Time
+			if fallback != "" {
 				for index := len(toolStartOrder) - 1; index >= 0; index-- {
 					tool := toolStartOrder[index]
 					if tool.id == fallback {
-						// 更早的后台步骤（如 schedule 定时器）不能回退绑到之后才开始的命令。
-						if !tool.started.IsZero() && created.Before(tool.started.Truncate(time.Second)) {
-							return ""
+						fallbackStarted = tool.started
+						// 更早的后台步骤（如 schedule 定时器）不能回退绑到之后才开始的命令；
+						// transcript created_at 精度到秒且可能早于 ACP tool_call 通知，留 2 秒容差。
+						if !created.IsZero() && !tool.started.IsZero() && created.Before(tool.started.Truncate(time.Second).Add(-2*time.Second)) {
+							return "", time.Time{}
 						}
 						break
 					}
 				}
 			}
-			return fallback
+			return fallback, fallbackStarted
 		}, func(event harness.Event) {
 			if pending, ok := pendingTools[event.ToolID]; ok {
 				pending.background = true

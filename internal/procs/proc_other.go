@@ -17,6 +17,11 @@ func KillTreesStartedAfter(rootPID int, since time.Time, grace time.Duration) (i
 	return 0, fmt.Errorf("procs: KillTreesStartedAfter(%d): %w", rootPID, ErrNotSupported)
 }
 
+// KillTreesStartedBetween 在当前平台不支持：返回 ErrNotSupported。
+func KillTreesStartedBetween(rootPID int, since, before time.Time, grace time.Duration) (int, error) {
+	return 0, fmt.Errorf("procs: KillTreesStartedBetween(%d): %w", rootPID, ErrNotSupported)
+}
+
 // Snapshot 在当前平台不支持。
 func Snapshot() ([]Proc, error) { return nil, ErrNotSupported }
 

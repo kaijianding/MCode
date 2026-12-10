@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,6 +43,10 @@ func TestMain(m *testing.M) {
 
 // runFakeACP 实现模拟的 ACP CLI 子进程。
 func runFakeACP(mode string) {
+	if mode == "child_sleep" {
+		time.Sleep(30 * time.Second)
+		return
+	}
 	if strings.HasPrefix(mode, "feature_") {
 		runFakeACPFeatures(mode)
 		return
@@ -1079,6 +1085,10 @@ func runFakeACPFeatures(mode string) {
 					fallbackCurrent := mode == "feature_hold_fallback_current"
 					fallbackNoTimestamp := mode == "feature_hold_fallback_no_timestamp"
 					fallbackHold := fallbackCurrent || fallbackNoTimestamp
+					multilineSchedule := mode == "feature_hold_multiline_schedule"
+					hookRewriteEcho := mode == "feature_hold_hook_rewrite_echo"
+					stopChild := mode == "feature_hold_stop_child"
+					singleTask := mode == "feature_hold_single"
 					records := descriptionMatch || mode == "feature_hold_agy_records" || mode == "feature_hold_spontaneous" || mode == "feature_hold_late_spontaneous" || mode == "feature_hold_final_step"
 					recordsDir := fakeACPHoldRecords("antigravity-cli")
 					if editEcho {
@@ -1115,6 +1125,69 @@ func runFakeACPFeatures(mode string) {
 							notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": toolID, "status": "completed"})
 							appendFakeACPHoldTask(recordsDir, index+1, command)
 						}
+					} else if multilineSchedule {
+						multilineCmd := "bash -c '\necho line1\necho line2\n'"
+						notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "cmd-multi", "name": "run_command", "rawInput": map[string]any{"CommandLine": multilineCmd}})
+						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "cmd-multi", "status": "in_progress"})
+						// 1 秒时间偏差 + 多行命令 + 后续 schedule 定时器。
+						earlier := time.Now().UTC().Add(-time.Second).Format(time.RFC3339)
+						later := time.Now().UTC().Add(time.Second).Format(time.RFC3339)
+						appendFakeACPHoldTranscript(recordsDir, map[string]any{
+							"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE",
+							"tool_calls": []any{map[string]any{"name": "run_command"}},
+						})
+						appendFakeACPHoldTranscript(recordsDir, map[string]any{
+							"step_index": 2, "type": "GENERIC", "status": "RUNNING", "created_at": earlier,
+							"content": fmt.Sprintf("Created At: %s\nTool is running as a background task with task id: %s/task-1\nTask Description: %s\nTask logs are available at: file:///task1.log", earlier, fakeHoldSession, multilineCmd),
+						})
+						appendFakeACPHoldTranscript(recordsDir, map[string]any{
+							"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE",
+							"tool_calls": []any{map[string]any{"name": "schedule"}},
+						})
+						appendFakeACPHoldTranscript(recordsDir, map[string]any{
+							"step_index": 4, "type": "GENERIC", "status": "RUNNING", "created_at": later,
+							"content": fmt.Sprintf("Created At: %s\nTool is running as a background task with task id: %s/task-2\nTask Description: Timer: 1m 30s, Prompt: 检查 task-1 是否完成\nTask logs are available at: file:///task2.log", later, fakeHoldSession),
+						})
+					} else if hookRewriteEcho {
+						notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "cmd-hook", "name": "run_command", "rawInput": map[string]any{"CommandLine": "go test ./internal/ui"}})
+						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "cmd-hook", "status": "in_progress"})
+						earlier := time.Now().UTC().Add(-time.Second).Format(time.RFC3339)
+						later := time.Now().UTC().Add(time.Second).Format(time.RFC3339)
+						// DONE 回显步骤（跨会话与同会话）均不得触发绑定。
+						appendFakeACPHoldTranscript(recordsDir, map[string]any{
+							"step_index": 8, "type": "GENERIC", "status": "DONE", "created_at": later,
+							"content": "Output: Tool is running as a background task with task id: 00000000-0000-0000-0000-000000000099/task-99",
+						})
+						appendFakeACPHoldTranscript(recordsDir, map[string]any{
+							"step_index": 9, "type": "GENERIC", "status": "DONE", "created_at": later,
+							"content": fmt.Sprintf("Output: Tool is running as a background task with task id: %s/task-88", fakeHoldSession),
+						})
+						// 1 秒偏差 + pre-tool hook 改写命令（rtk）。
+						appendFakeACPHoldTranscript(recordsDir, map[string]any{
+							"step_index": 10, "type": "GENERIC", "status": "RUNNING", "created_at": earlier,
+							"content": fmt.Sprintf("Created At: %s\nTool is running as a background task with task id: %s/task-1\nTask Description: rtk go test ./internal/ui\nTask logs are available at: file:///task1.log", earlier, fakeHoldSession),
+						})
+						// Cron 定时器步骤（无前置 PLANNER_RESPONSE 映射也应靠描述过滤）。
+						appendFakeACPHoldTranscript(recordsDir, map[string]any{
+							"step_index": 11, "type": "GENERIC", "status": "RUNNING", "created_at": later,
+							"content": fmt.Sprintf("Created At: %s\nTool is running as a background task with task id: %s/task-2\nTask Description: Cron: */5 * * * *, Prompt: poll\nTask logs are available at: file:///task2.log", later, fakeHoldSession),
+						})
+					} else if stopChild {
+						notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "hold-tool-1", "name": "run_command"})
+						childCmd := exec.Command(os.Args[0])
+						childCmd.Env = append(os.Environ(), fakeACPEnv+"=child_sleep")
+						childCmd.Stdout, childCmd.Stderr, childCmd.Stdin = io.Discard, io.Discard, nil
+						if err := childCmd.Start(); err != nil {
+							panic(err)
+						}
+						go func() { _ = childCmd.Wait() }()
+						if err := os.WriteFile(os.Getenv("MCODE_TEST_ACP_COMPLETE")+".childpid", []byte(strconv.Itoa(childCmd.Process.Pid)), 0600); err != nil {
+							panic(err)
+						}
+						time.Sleep(25 * time.Millisecond)
+						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "hold-tool-1", "status": "completed", "output": fmt.Sprintf("Tool is running as a background task with task id: %s/task-1", fakeHoldSession)})
+						notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "hold-tool-2", "name": "run_command"})
+						notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "hold-tool-2", "status": "completed", "output": fmt.Sprintf("Tool is running as a background task with task id: %s/task-2", fakeHoldSession)})
 					} else if records {
 						toolID := "agy-record-tool"
 						notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": toolID, "name": "run_command"})
@@ -1128,10 +1201,10 @@ func runFakeACPFeatures(mode string) {
 					}
 					inRound := mode == "feature_hold_inround" || mode == "feature_hold_inround_before_prompt"
 					tasks := 2
-					if inRound {
+					if inRound || singleTask {
 						tasks = 1
 					}
-					if records || editEcho || promptTranscript || fallbackEarlier || fallbackHold {
+					if records || editEcho || promptTranscript || fallbackEarlier || fallbackHold || multilineSchedule || hookRewriteEcho || stopChild {
 						tasks = 0
 					}
 					for i := 1; i <= tasks; i++ {
@@ -1163,7 +1236,7 @@ func runFakeACPFeatures(mode string) {
 							panic(err)
 						}
 					}
-					if promptTranscript || fallbackHold || mode == "feature_hold_inround_before_prompt" {
+					if promptTranscript || fallbackHold || multilineSchedule || hookRewriteEcho || mode == "feature_hold_inround_before_prompt" {
 						release := os.Getenv("MCODE_TEST_ACP_COMPLETE") + ".release"
 						deadline := time.Now().Add(10 * time.Second)
 						for time.Now().Before(deadline) {
