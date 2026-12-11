@@ -46,7 +46,12 @@ func newTestGate(t *testing.T, mode harness.PermissionMode, approver harness.App
 func writeRequest(t *testing.T, dir, id, toolName, input string) {
 	t.Helper()
 	payload := `{"toolCallId":"` + id + `","toolName":"` + toolName + `","input":` + input + `}`
-	if err := os.WriteFile(filepath.Join(dir, id+".request.json"), []byte(payload), 0o600); err != nil {
+	// 与产品侧一致：先写临时文件再 rename，避免 scan 读到空文件或半截文件。
+	final := filepath.Join(dir, id+".request.json")
+	if err := os.WriteFile(final+".tmp", []byte(payload), 0o600); err != nil {
+		t.Fatalf("写入请求文件失败: %v", err)
+	}
+	if err := os.Rename(final+".tmp", final); err != nil {
 		t.Fatalf("写入请求文件失败: %v", err)
 	}
 }

@@ -611,7 +611,8 @@ func TestSettingsOpenArtifact_NoPollingWhenNotStarting(t *testing.T) {
 	}
 	st := newOpenArtifactTestState(t, client)
 	tt := ui.NewTester(func() { renderExtensionsArtifactTab(st) }, 1000, 4000)
-	waitFor(t, tt, func() bool { return hasText(tt, "切换启用") })
+	// 初始加载也会调一次 OpenArtifactState；等它发生后再取基线，否则会被算进「启用后新增」。
+	waitFor(t, tt, func() bool { return hasText(tt, "切换启用") && client.stateCalls.Load() >= 1 })
 
 	before := client.stateCalls.Load()
 	if err := tt.Click("切换启用"); err != nil {

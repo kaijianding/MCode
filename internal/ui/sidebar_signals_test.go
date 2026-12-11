@@ -127,6 +127,18 @@ func TestSidebarFrameIgnoresDraftTyping(t *testing.T) {
 	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
 
+	// 项目路径检查等异步目录发布会重算 frameMemo；等 catalog rev 连续多帧不变再开始计数。
+	lastRev, stableFrames := uint64(0), 0
+	waitFor(t, tt, func() bool {
+		rev := state.catalogSignal().Peek().rev
+		if rev == lastRev {
+			stableFrames++
+		} else {
+			lastRev, stableFrames = rev, 0
+		}
+		return stableFrames >= 5
+	})
+
 	buildsBefore := frameBuilds
 	if buildsBefore == 0 {
 		t.Fatal("渲染侧栏后应至少构建一次侧栏帧数据")

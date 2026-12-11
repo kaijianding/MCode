@@ -1884,7 +1884,9 @@ func TestChatHeaderPRChipStaleBranchDiscarded(t *testing.T) {
 // 标题右键菜单含「转发到新会话」并可触发转发；分支菜单含「创建 PR」；
 // 右栏按钮带改动数角标；窄屏仅一个「…」按钮且弹层平铺不嵌套。
 func TestChatHeaderRedesign(t *testing.T) {
-	fake, s, _ := newHeaderPRTestEnv(t, "feature/redesign", "https://github.com/org/repo", nil, nil, nil)
+	fake, s, tt := newHeaderPRTestEnv(t, "feature/redesign", "https://github.com/org/repo", nil, nil, nil)
+	// 同一个 chatState 只留一个 Tester：再建一个时，信号发布可能投递到另一个不被驱动的窗口而丢失。
+	tt.Resize(1200, 720)
 	fake.FakeClient.mu.Lock()
 	fake.FakeClient.gitState.Changes = 5
 	fake.FakeClient.mu.Unlock()
@@ -1894,9 +1896,6 @@ func TestChatHeaderRedesign(t *testing.T) {
 	s.sidebarCollapsed = false
 	s.mu.Unlock()
 
-	tt := ui.NewTester(func() {
-		renderChatHeader(s, "t1", ThreadUsage{}, 0)
-	}, 1200, 720)
 	waitFor(t, tt, func() bool {
 		_, loaded := s.headerGitPR("t1")
 		return hasText(tt, "feature/redesign") && hasText(tt, "5") && loaded

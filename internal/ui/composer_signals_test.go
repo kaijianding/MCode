@@ -81,6 +81,10 @@ func TestComposerNotRebuiltByUnrelatedInvalidate(t *testing.T) {
 }
 
 func TestComposerBackgroundCatalogAndQuotaUpdateSignals(t *testing.T) {
+	// 首次加载后 2s 的补拉会以更大的 seq 覆盖测试手动注入的目录，负载下测试可能跑过这 2s。
+	oldRecheck := providerAvailabilityRecheckDelay
+	providerAvailabilityRecheckDelay = time.Hour
+	t.Cleanup(func() { providerAvailabilityRecheckDelay = oldRecheck })
 	testenv.TempHome(t)
 	stubTerminals(t)
 	t.Cleanup(waitUIStateWrites)
@@ -116,6 +120,13 @@ func TestComposerBackgroundCatalogAndQuotaUpdateSignals(t *testing.T) {
 
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "InitModel")
+	})
+
+	// 首次渲染会发起后台额度读取，假 client 返回空；它晚于注入返回会把 42% 覆盖成空，先等它结束。
+	waitFor(t, tt, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.quotaLoadedProviders["claude"].IsZero() && !s.quotaLoadingProviders["claude"]
 	})
 
 	// 后台目录更新：未在 UI 线程调 invalidate，输入框模型胶囊应通过信号自动刷新。

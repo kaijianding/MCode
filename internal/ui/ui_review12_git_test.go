@@ -138,18 +138,33 @@ func TestUIReview12ConflictMenuClosesOnBulkResolve(t *testing.T) {
 	invalidateGitPane(ps)
 	tt.Frame()
 
-	for _, tc := range []struct {
+	st := gitDiffStateFor(ps)
+	// 解决后会异步刷新面板并重载 diff：重载结果应用时会关菜单，加载期间按钮也是禁用的，
+	// 所以每轮点「差异菜单」前要等上一轮的异步操作全部结束。
+	settle := func(seqAfter uint64, needGrow bool) {
+		waitFor(t, tt, func() bool {
+			ps.mu.Lock()
+			refreshing, refreshSeq := ps.refreshing, ps.refreshSeq
+			ps.mu.Unlock()
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			return (!needGrow || st.seq > seqAfter) && !st.pending && !st.loading && !st.dirty && !refreshing && st.refreshSeq == refreshSeq
+		})
+		tt.Frame() // 应用最后一次加载结果（会关菜单），之后再点菜单。
+	}
+	var seq uint64
+	for i, tc := range []struct {
 		label   string
 		confirm string
 	}{
 		{label: "整个文件用 当前", confirm: "覆盖文件"},
 		{label: "全部用 当前", confirm: "全部覆盖"},
 	} {
+		settle(seq, i > 0)
 		if err := tt.Click("差异菜单"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		st := gitDiffStateFor(ps)
 		if !st.menuOpen.Peek() {
 			t.Fatalf("%s 前菜单未打开", tc.label)
 		}
@@ -163,16 +178,15 @@ func TestUIReview12ConflictMenuClosesOnBulkResolve(t *testing.T) {
 		if !hasText(tt, tc.confirm) {
 			t.Fatalf("点击 %s 后未弹出确认弹窗：%v", tc.label, tt.Texts())
 		}
+		st.mu.Lock()
+		seq = st.seq
+		st.mu.Unlock()
 		if err := tt.Click(tc.confirm); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		waitFor(t, tt, func() bool {
-			st.mu.Lock()
-			defer st.mu.Unlock()
-			return !st.pending && !st.loading
-		})
 	}
+	settle(seq, true)
 	f.diffMu.Lock()
 	defer f.diffMu.Unlock()
 	if !slices.Contains(f.diffCalls, "ours") {

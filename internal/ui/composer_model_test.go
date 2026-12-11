@@ -333,6 +333,12 @@ func TestComposerModel_HiddenWhenNoThread(t *testing.T) {
 
 // composerModelPrefsFixture 构造带 claude/codex 两个 Agent、且已设置 Bees 偏好的会话。
 func composerModelPrefsFixture(t *testing.T, withMessages bool) (*FakeClient, *ui.Tester) {
+	fake, _, tt := composerModelPrefsFixtureState(t, withMessages)
+	return fake, tt
+}
+
+// composerModelPrefsFixtureState 同 composerModelPrefsFixture，并额外返回 chatState 供测试读内部状态。
+func composerModelPrefsFixtureState(t *testing.T, withMessages bool) (*FakeClient, *chatState, *ui.Tester) {
 	t.Helper()
 	testenv.TempHome(t)
 	t.Setenv("MCODE_DATA", t.TempDir())
@@ -374,7 +380,8 @@ func composerModelPrefsFixture(t *testing.T, withMessages bool) (*FakeClient, *u
 			{ID: "m1", Role: "user", Text: "你好已开始", TurnIndex: 1},
 		})
 	}
-	tt := ui.NewTester(Root(fake), 1000, 700)
+	state, view := buildRoot(fake)
+	tt := ui.NewTester(view, 1000, 700)
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "测试会话1") && hasText(tt, "Claude 3.7 Sonnet")
 	})
@@ -383,12 +390,29 @@ func composerModelPrefsFixture(t *testing.T, withMessages bool) (*FakeClient, *u
 			return hasText(tt, "你好已开始")
 		})
 	}
-	return fake, tt
+	return fake, state, tt
 }
 
 // 场景 6：Lead 段选择 effort=high，写入 prefs 且保留 Bees 字段。
 func TestComposerModel_LeadEffort(t *testing.T) {
-	fake, tt := composerModelPrefsFixture(t, false)
+	testComposerLeadEffort(t, 0)
+}
+
+// 保存慢于测试点击时，重置点击也必须等保存结束后再发出，不能被 prefsSaving 守卫吞掉。
+func TestComposerModel_LeadEffortSlowSave(t *testing.T) {
+	testComposerLeadEffort(t, 300*time.Millisecond)
+}
+
+func testComposerLeadEffort(t *testing.T, saveDelay time.Duration) {
+	fake, state, tt := composerModelPrefsFixtureState(t, false)
+	if saveDelay > 0 {
+		fake.mu.Lock()
+		fake.composerPrefsHook = func(string, ComposerPrefs) error {
+			time.Sleep(saveDelay)
+			return nil
+		}
+		fake.mu.Unlock()
+	}
 
 	if err := tt.Click("选择模型"); err != nil {
 		t.Fatalf("click model trigger failed: %v", err)
@@ -409,6 +433,14 @@ func TestComposerModel_LeadEffort(t *testing.T) {
 			BeesEffort:      "medium",
 		}
 	})
+
+	// 调用被记录时保存 goroutine 可能还没清掉 composerPrefsSaving，此时点击会被守卫吞掉。
+	waitFor(t, tt, func() bool {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return !state.composerPrefsSaving["t1"]
+	})
+	tt.Frame() // 让按钮按保存结束后的状态重新渲染为可点
 
 	// 点击重置按钮清空推理强度
 	if err := tapTextErr(t, tt, "重置强度与快速模式"); err != nil {

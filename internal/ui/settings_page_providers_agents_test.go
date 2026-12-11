@@ -154,7 +154,8 @@ func openProvidersPageDataDirTest(t *testing.T, fake *FakeClient) (*ui.Tester, *
 	waitFor(t, tt, func() bool {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		return st.providerRows.loaded
+		// 预设与自定义端点由列表渲染另行异步加载；面板按打开时的快照渲染，没加载完就打开会是空的。
+		return st.providerRows.loaded && st.presets.loaded && st.endpoints.loaded
 	})
 	return tt, st, dataDir
 }

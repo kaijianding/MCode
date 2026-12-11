@@ -10,6 +10,7 @@ import (
 
 func TestBackgroundThreadCatalogUpdatesDoNotTriggerActiveChatOrSidebarRebuild(t *testing.T) {
 	testenv.TempHome(t)
+	t.Cleanup(waitUIStateWrites)
 	setAppReduceMotion(t, false)
 
 	now := time.Now()

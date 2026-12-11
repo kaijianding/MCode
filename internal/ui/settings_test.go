@@ -94,10 +94,12 @@ func TestSettings_UnknownPermissionModeHint(t *testing.T) {
 func TestSettings_EscClosesSettings(t *testing.T) {
 	fake := NewFakeClient()
 	dataDir := settingsTestDir(t)
-	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil)), 1000, 700)
+	var chat *chatState
+	tt := ui.NewTester(Root(fake, WithSettings(dataDir, nil), func(s *chatState) { chat = s }), 1000, 700)
 
+	// 输入框在初始会话加载完成后才自动获得焦点；点击设置之后它再抢焦点，Esc 就进了输入框而关不掉设置页。
 	waitFor(t, tt, func() bool {
-		return hasText(tt, "设置")
+		return hasText(tt, "设置") && threadReady(chat) && tt.Focused("消息输入框")
 	})
 
 	if err := tt.Click("设置"); err != nil {

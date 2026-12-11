@@ -54,10 +54,12 @@ func setupUnfoldMotionTurnFilesTester(t *testing.T) *ui.Tester {
 		Message{ID: "a2", Role: "assistant", Kind: "text", Text: "BELOW-FILES-MARKER", TurnIndex: 2, IsFinal: true},
 	)
 	tt := ui.NewTester(Root(fake), 1000, 700)
+	// 等异步 diff 加载完成（统计 +6 出现）：加载后整张卡片会重建，此后再展开才有入场动画。
 	waitFor(t, tt, func() bool {
-		return hasText(tt, "BELOW-FILES-MARKER") && turnFilesHasExactText(tt, "还有 2 个")
+		return hasText(tt, "BELOW-FILES-MARKER") && turnFilesHasExactText(tt, "还有 2 个") && hasText(tt, "+6")
 	})
 	tt.Advance(motionUnfold + time.Second)
+	tt.Frame()
 	return tt
 }
 

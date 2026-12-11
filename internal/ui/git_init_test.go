@@ -189,8 +189,10 @@ func TestGitPaneEmptyInit(t *testing.T) {
 	client.mu.Lock()
 	client.gitInitErr = errors.New("permission denied")
 	client.mu.Unlock()
+	// 初始化结束后面板会刷新；刷新期间空态按钮不在界面上，需等它回来。
 	waitFor(t, tt, func() bool {
-		return !isGitInitBusy(s, "git-test")
+		_, ok := tt.Find("初始化 Git")
+		return !isGitInitBusy(s, "git-test") && ok
 	})
 	if err := tt.Click("初始化 Git"); err != nil {
 		t.Fatalf("再次点击空态「初始化 Git」失败: %v", err)
