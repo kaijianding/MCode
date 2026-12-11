@@ -21,12 +21,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
-	"mcode/internal/locale"
 )
 
 const (
@@ -1440,52 +1441,6 @@ func renderAttachmentRemoveButton(s *chatState, a composerAttachment, sending, o
 				})
 		})
 	return wrap
-}
-
-// renderAttachmentUploadBar 渲染图片卡片底部的 3px 上传进度条：
-// 拿得到进度（Progress > 0）时画 accent 进度段；拿不到时画不定进度轨道。
-func renderAttachmentUploadBar(a composerAttachment) {
-	progress := a.Progress
-	if progress < 0 {
-		progress = 0
-	}
-	if progress > 1 {
-		progress = 1
-	}
-
-	const railHeight float32 = 3
-	barStyle := style.Of(
-		style.Position(style.Absolute),
-		style.Left(0),
-		style.Right(0),
-		style.Bottom(0),
-		style.Height(railHeight),
-	)
-	if progress <= 0 {
-		// 上传是一次 RPC，拿不到中间进度：画不定比例填充条，并标为加载中供辅助功能识别。
-		barStyle = style.Of(barStyle, style.Background(style.Palette.AccentText.Alpha(0.25)))
-		ui.Row().Key("composer-attach-progress-" + a.LocalID).
-			Label(locale.T("cmpAttachLoading")).
-			Style(barStyle).
-			Children(func() {
-				ui.Box().Key("composer-attach-progress-indet-"+a.LocalID).
-					Style(style.Height(railHeight), style.Grow(0.38), style.Background(style.Palette.Accent))
-				ui.Box().Style(style.Height(railHeight), style.Grow(0.62))
-			})
-		return
-	}
-	ui.Row().Key("composer-attach-progress-" + a.LocalID).
-		Style(barStyle).
-		Children(func() {
-			ProgressBar(ProgressBarProps{
-				Key:    "composer-attach-progress-track-" + a.LocalID,
-				Label:  locale.T("cmpAttachUploadProgress"),
-				Ratio:  func() float32 { return progress },
-				Height: railHeight,
-				Track:  style.Palette.AccentText.Alpha(0.25),
-				Fill:   style.Palette.Accent,
-			}).Style(style.Grow(1))
-		})
 }
 
 // renderImageAttachmentCard 渲染图片附件卡片：常驻 1px 描边，失败时显示红色描边。

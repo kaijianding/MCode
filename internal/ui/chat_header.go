@@ -14,10 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/locale"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 const chatHeaderParentIconSize float32 = 10
@@ -744,11 +745,7 @@ func truncateParentThreadTitle(title string) string {
 	if title == "" {
 		title = locale.T("cmpHeaderMainChat")
 	}
-	runes := []rune(title)
-	if len(runes) > 16 {
-		return string(runes[:16]) + "…"
-	}
-	return title
+	return truncateRunes(title, 16)
 }
 
 // cancelHeaderTitle 放弃标题编辑。
@@ -2132,56 +2129,6 @@ var openInLaunchRunner = func(exePath string, args ...string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
-}
-
-// detectOpenInApps 返回可用的打开方式：系统文件管理器始终第一项，其余按固定顺序只保留已安装的应用。
-func detectOpenInApps(statFn func(string) bool) []openInApp {
-	apps := []openInApp{{Name: openInFileManagerName()}}
-	var candidates []openInApp
-	if openInGOOS == "windows" {
-		candidates = windowsOpenInAppCandidates()
-	} else {
-		candidates = []openInApp{
-			{Name: "Visual Studio Code", AppPath: "/Applications/Visual Studio Code.app"},
-			{Name: "Cursor", AppPath: "/Applications/Cursor.app"},
-			{Name: "Zed", AppPath: "/Applications/Zed.app"},
-			{Name: "Xcode", AppPath: "/Applications/Xcode.app"},
-			{Name: "Windsurf", AppPath: "/Applications/Windsurf.app"},
-			{Name: "Sublime Text", AppPath: "/Applications/Sublime Text.app"},
-		}
-	}
-	// Windows 上 Visual Studio Code 有两个常见安装位置，同一应用只列一次。
-	seen := make(map[string]bool, len(candidates))
-	for _, app := range candidates {
-		if seen[app.Name] {
-			continue
-		}
-		if statFn != nil && statFn(app.AppPath) {
-			seen[app.Name] = true
-			apps = append(apps, app)
-		}
-	}
-	return apps
-}
-
-// windowsOpenInAppCandidates 返回 Windows 上默认的打开方式候选，路径来自环境变量，按可执行文件检测。
-func windowsOpenInAppCandidates() []openInApp {
-	localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
-	programFiles := strings.TrimSpace(os.Getenv("ProgramFiles"))
-	apps := make([]openInApp, 0, 6)
-	add := func(name, base string, rel ...string) {
-		if base == "" {
-			return
-		}
-		apps = append(apps, openInApp{Name: name, AppPath: filepath.Join(append([]string{base}, rel...)...)})
-	}
-	add("Visual Studio Code", localAppData, "Programs", "Microsoft VS Code", "Code.exe")
-	add("Visual Studio Code", programFiles, "Microsoft VS Code", "Code.exe")
-	add("Cursor", localAppData, "Programs", "cursor", "Cursor.exe")
-	add("Zed", localAppData, "Programs", "Zed", "Zed.exe")
-	add("Windsurf", localAppData, "Programs", "Windsurf", "Windsurf.exe")
-	add("Sublime Text", programFiles, "Sublime Text", "sublime_text.exe")
-	return apps
 }
 
 // openInWithApp 在指定应用中打开目录；AppPath 与 BundleID 都为空表示系统文件管理器，直接打开目录本身。

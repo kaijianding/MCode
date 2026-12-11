@@ -12,13 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"mcode/internal/config"
 	"mcode/internal/git"
 	"mcode/internal/locale"
 	"mcode/internal/swarm"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 var (
@@ -872,44 +873,6 @@ func swarmBeePreview(h SwarmBee) string {
 		return string(runes[:160]) + "…"
 	}
 	return text
-}
-
-// swarmProgressText 生成如 "2/3 已结束，1 个失败" 格式的整体进度提示，无 bee 时返回空串。
-// 非 running 都算已结束（completed、failed、stopped）；失败个数单独追加，便于一眼看出异常。
-// 队列中还有待启动的 bee 时追加排队数，避免误判为全队已完成。
-func swarmProgressText(st SwarmState) string {
-	if len(st.Bees) == 0 {
-		if st.Queued > 0 {
-			return locale.T("swmQueuedOnly", "count", st.Queued)
-		}
-		return ""
-	}
-	done := 0
-	failed := 0
-	for _, h := range st.Bees {
-		if h.Status == "running" {
-			continue
-		}
-		done++
-		if h.Status == "failed" {
-			failed++
-		}
-	}
-	switch {
-	case failed > 0 && st.Queued > 0:
-		return locale.T("swmProgressDoneFailedQueued", "done", done, "total", len(st.Bees), "failed", failed, "queued", st.Queued)
-	case failed > 0:
-		return locale.T("swmProgressDoneFailed", "done", done, "total", len(st.Bees), "failed", failed)
-	case st.Queued > 0:
-		return locale.T("swmProgressDoneQueued", "done", done, "total", len(st.Bees), "queued", st.Queued)
-	default:
-		return locale.T("swmProgressDone", "done", done, "total", len(st.Bees))
-	}
-}
-
-// swarmHasConflicts 检查 bee 是否包含冲突文件。
-func swarmHasConflicts(h SwarmBee) bool {
-	return len(h.ConflictFiles) > 0
 }
 
 // 浮动面板的尺寸、边距与停靠参数。
@@ -3438,24 +3401,6 @@ func swarmReportEntryStatusLabel(status string) string {
 	}
 }
 
-// swarmReportStatusSummary 按状态计数生成如 "2 已完成 · 1 失败" 的汇总文本。
-// 顺序依次为已完成、失败、已停止、运行中，计数为 0 的跳过。
-func swarmReportStatusSummary(entries []swarmReportEntry) string {
-	counts := make(map[string]int)
-	for _, e := range entries {
-		counts[e.Status]++
-	}
-
-	order := []string{"已完成", "失败", "已停止", "运行中"}
-	var parts []string
-	for _, status := range order {
-		if c := counts[status]; c > 0 {
-			parts = append(parts, locale.T("swmReportStatusItem", "count", c, "status", swarmReportEntryStatusLabel(status)))
-		}
-	}
-	return strings.Join(parts, " · ")
-}
-
 // swarmReportCaptionParts 汇总表头状态说明需要的数字：耗时、工具数、文件数与增删行数。
 // 汇报里的统计行优先，缺失时退回内存中的 bee 信息；增删行数只在统计行里有。
 func swarmReportCaptionParts(e swarmReportEntry, h *SwarmBee) (duration string, tools, files, added, deleted int) {
@@ -3507,54 +3452,6 @@ func swarmAvatarColor(name string) style.Color {
 		h = h*31 + uint32(b)
 	}
 	return swarmAvatarColors[int(h)%len(swarmAvatarColors)]
-}
-
-// renderSwarmAvatarStack 渲染重叠头像组，每个 entry 一个直径约 22 的圆形，圆内显示名字首字符（按 rune 取）。
-// 最多显示 4 个，超出部分用一个 +N 圆表示；后续头像以负外边距重叠 4px。
-func renderSwarmAvatarStack(keyPrefix string, entries []swarmReportEntry) {
-	const maxAvatars = 4
-	total := len(entries)
-	showCount := total
-	hasMore := false
-	moreCount := 0
-	if total > maxAvatars {
-		showCount = maxAvatars
-		hasMore = true
-		moreCount = total - maxAvatars
-	}
-
-	ui.Row().Key(keyPrefix + "-avatars").
-		Style(style.Align(style.Center)).
-		Children(func() {
-			for i := 0; i < showCount; i++ {
-				entry := entries[i]
-				avatarKey := fmt.Sprintf("%s-avatar-%d", keyPrefix, i)
-				margin := float32(0)
-				if i > 0 {
-					margin = -4
-				}
-				Avatar(AvatarProps{
-					Key: avatarKey, Name: entry.Name, Size: 22, FontSize: TypeCaption,
-					Foreground: style.Palette.AccentText, Background: findSwarmPersona(entry.Name).Color, Border: style.Palette.Surface,
-					Gradient: true,
-				}).Style(style.Margin(0, 0, 0, margin))
-			}
-			if hasMore {
-				moreKey := fmt.Sprintf("%s-avatar-more", keyPrefix)
-				Avatar(AvatarProps{
-					Key: moreKey, Text: fmt.Sprintf("+%d", moreCount), Size: 22, FontSize: TypeCaption,
-					Foreground: style.Palette.TextMuted, Background: style.Palette.TextMuted.Alpha(0.18), Border: style.Palette.Surface,
-				}).Style(style.Margin(0, 0, 0, -4))
-			}
-		})
-}
-
-// shouldKeepSwarmReportOpen 决定点击汇报按钮后浮窗的下一状态。
-// 浮窗打开时点按钮，PopoverBase 已先把状态置为 false 并把这次按下传给按钮；
-// 此时按钮的 Clicked 不能再把它打开，否则会抵消关闭（表现为点浮窗外部也关不掉）。
-// opened 是本帧按钮读取到的状态，dismissed 表示浮窗刚被 PopoverBase 关闭。
-func shouldKeepSwarmReportOpen(opened, dismissed bool) bool {
-	return !opened && !dismissed
 }
 
 // renderSwarmReportCapsule 渲染汇报行中的一枚胶囊及其详情浮窗。

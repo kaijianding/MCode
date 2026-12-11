@@ -670,37 +670,6 @@ func magpieAgentRouteRow(agent string) setting {
 	}, Control: magpieAgentRouteControl{agent: agent}}
 }
 
-func magpieAgentRouteDescription(agent string, snapshot AgentMagpieSetting, known, saving bool) string {
-	if saving {
-		return locale.T("setExtMagpieRouteSwitching")
-	}
-	if !known {
-		return locale.T("setExtMagpieRouteLoading")
-	}
-	title := magpieAgentTitle(agent)
-	switch agentMagpieModeOf(snapshot) {
-	case agentMagpieModeOff:
-		return locale.T("setExtMagpieRouteDescOwn", "title", title)
-	case agentMagpieModeGlobal:
-		path := strings.TrimSpace(snapshot.Global.Path)
-		if path == "" {
-			path = locale.T("setExtMagpieGlobalConfigName", "title", title)
-		}
-		return locale.T("setExtMagpieRouteDescGlobal", "path", path, "title", title)
-	default:
-		switch agent {
-		case "claude":
-			return locale.T("setExtMagpieRouteDescClaude")
-		case "pi":
-			return locale.T("setExtMagpieRouteDescPi")
-		case "codex":
-			return locale.T("setExtMagpieRouteDescCodex")
-		default:
-			return locale.T("setExtMagpieRouteDescOwn", "title", title)
-		}
-	}
-}
-
 // magpieAgentRouteLabel 返回路由分段的无障碍名：带上行标题，避免四行分段同名。
 func magpieAgentRouteLabel(title string) string {
 	return locale.T("setExtMagpieRouteLabel", "title", title)

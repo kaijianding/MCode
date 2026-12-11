@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"mcode/internal/git"
+	"mcode/internal/testenv"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"mcode/internal/git"
-	"mcode/internal/testenv"
 )
 
 type p0HistoryFakeClient struct {
@@ -434,7 +435,7 @@ func TestWorkbenchP0DestructiveConfirm(t *testing.T) {
 		st.detail = &pr
 		st.mu.Unlock()
 
-		tt := ui.NewTester(func() { renderGitPRDetail(s, pr, 600) }, 760, 620)
+		tt := ui.NewTester(func() { renderGitPRDetailLive(s, st, pr, func() float32 { return 600 }) }, 760, 620)
 		tt.Frame()
 
 		for _, item := range []struct {

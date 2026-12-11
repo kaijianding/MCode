@@ -8,9 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/locale"
 )
 
 // 文件树与内容并排所需的最小右栏宽度，以及树导航的默认宽度与调整范围。
@@ -95,7 +96,6 @@ type fileTreeState struct {
 
 	focusPending     bool
 	wasFocused       bool
-	selectAllPending bool
 	lastTreeOnlyInit bool
 	lastTreeOnly     bool
 

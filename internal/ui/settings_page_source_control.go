@@ -317,24 +317,6 @@ func (commitInstructionsControl) reset(cfg *config.Config) {
 	cfg.SourceControl.CommitInstructions = ""
 }
 
-// resettableCustomControl 让复杂的现有控件也能参与页面树的重置。
-type resettableCustomControl struct {
-	renderFn func(st *SettingsState, s setting)
-	resetFn  func(cfg *config.Config)
-}
-
-func (r resettableCustomControl) render(st *SettingsState, s setting) {
-	r.renderFn(st, s)
-}
-
-func (r resettableCustomControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
-	r.renderFn(st, s)
-}
-
-func (r resettableCustomControl) reset(cfg *config.Config) {
-	r.resetFn(cfg)
-}
-
 // gitToggleControl 在开关写入配置后同步 git 包的全局默认值。
 type gitToggleControl struct {
 	b    bind[bool]

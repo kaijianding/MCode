@@ -18,12 +18,6 @@ func TestMotionLoadingMigrationReduced(t *testing.T) {
 		{"文件预览", "正在读取文件…", func(loading bool) {
 			renderFileManagerFileBody(nil, fileManagerTabSnapshot{fileLoading: loading}, "test-")
 		}},
-		{"PR 列表", "正在读取 PR 列表…", func(loading bool) {
-			renderGitPRListPane(nil, nil, 0, loading, "", 200)
-		}},
-		{"PR 详情", "正在读取 PR 详情…", func(loading bool) {
-			renderGitPRDetailPane(nil, nil, 1, loading, "", 200)
-		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

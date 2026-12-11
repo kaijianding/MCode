@@ -98,47 +98,6 @@ func TestReasoningHeaderTitle(t *testing.T) {
 	}
 }
 
-// TestToolGroupHeaderSummaryRunningCommands 验证工具组头在运行中追加正在运行的命令片段，
-// 并行时只显示最后一条并补「等 N 条」，跑完后自动恢复成「用时 …」。
-func TestToolGroupHeaderSummaryRunningCommands(t *testing.T) {
-	one := []Message{
-		{ID: "t1", Role: "tool", Text: `Bash {"command":"npm test"}`, ToolStatus: "running"},
-	}
-	got := toolGroupHeaderSummaryText(countToolGroupCategories(one), true, "", one)
-	if !strings.Contains(got, "· 正在运行 npm test") {
-		t.Fatalf("单条运行命令应追加命令片段，实际 %q", got)
-	}
-	if strings.Contains(got, "等 ") {
-		t.Fatalf("只有一条命令时不应显示并行条数，实际 %q", got)
-	}
-
-	parallel := []Message{
-		{ID: "t1", Role: "tool", Text: `Bash {"command":"npm test"}`, ToolStatus: "running"},
-		{ID: "t2", Role: "tool", Text: `Bash {"command":"go build"}`, ToolStatus: "running"},
-	}
-	got = toolGroupHeaderSummaryText(countToolGroupCategories(parallel), true, "", parallel)
-	if !strings.Contains(got, "· 正在运行 go build") {
-		t.Fatalf("并行时应显示最后一条运行命令，实际 %q", got)
-	}
-	if !strings.Contains(got, "等 2 条") {
-		t.Fatalf("并行多条时应补「等 2 条」，实际 %q", got)
-	}
-	if strings.Contains(got, "npm test") {
-		t.Fatalf("并行时不应把前一条命令也塞进组头，实际 %q", got)
-	}
-
-	done := []Message{
-		{ID: "t1", Role: "tool", Text: `Bash {"command":"npm test"}`, ToolStatus: "completed"},
-	}
-	got = toolGroupHeaderSummaryText(countToolGroupCategories(done), false, "3.2s", done)
-	if strings.Contains(got, "正在运行") {
-		t.Fatalf("命令跑完后组头不应再显示运行提示，实际 %q", got)
-	}
-	if want := "用时 3.2s · 运行 1 条命令"; got != want {
-		t.Fatalf("跑完后组头 = %q，want %q", got, want)
-	}
-}
-
 // TestTimelineTurnHeader_TooltipKeepsDetails 验证组头不再显示的计数、唤醒原因与 token/时间明细都在 Tooltip 里。
 func TestTimelineTurnHeader_TooltipKeepsDetails(t *testing.T) {
 	msgs := turnHeaderFinishedMessages()

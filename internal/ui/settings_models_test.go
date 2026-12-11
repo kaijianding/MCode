@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/testenv"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // setLastModelSelection 在测试里直接写入“上次模型选择”的进程内缓存，sel 为 nil 表示清空。
@@ -32,13 +33,6 @@ func setLastModelSelection(sel *ModelSelection) {
 	if info, err := os.Stat(path); err == nil {
 		lastModelSelectionModTime = info.ModTime()
 	}
-	lastModelSelectionMu.Unlock()
-}
-
-// setLastSwarmSelection 在测试里直接写入“上次 Swarm 选择”的进程内缓存，h 为 nil 表示清空。
-func setLastSwarmSelection(h *LastSwarmSelection) {
-	lastModelSelectionMu.Lock()
-	lastSwarmSelectionCache = h
 	lastModelSelectionMu.Unlock()
 }
 
@@ -1371,45 +1365,6 @@ func TestSettings_ModelsPage_ProviderPickerSearchFiltersOwnProvider(t *testing.T
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "Sonnet") && !hasText(tt, "Haiku") && !hasText(tt, "O3 模型")
 	})
-}
-
-// piMagpieTestClient 让测试预置 Magpie 端点并记录 SetPiMagpieModels 收到的模型 ID。
-type piMagpieTestClient struct {
-	*FakeClient
-	endpoints []PiMagpieEndpoint
-
-	mu      sync.Mutex
-	saved   map[string][]string
-	saveErr error
-}
-
-func (c *piMagpieTestClient) PiMagpieEndpoints(ctx context.Context) ([]PiMagpieEndpoint, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	res := make([]PiMagpieEndpoint, len(c.endpoints))
-	copy(res, c.endpoints)
-	return res, nil
-}
-
-func (c *piMagpieTestClient) SetPiMagpieModels(endpointID string, modelIDs []string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.saveErr != nil {
-		return c.saveErr
-	}
-	if c.saved == nil {
-		c.saved = make(map[string][]string)
-	}
-	c.saved[endpointID] = append([]string(nil), modelIDs...)
-	// 与后端一致：保存后端点返回新的勾选，重读快照不会把界面回退到旧值。
-	for i := range c.endpoints {
-		if c.endpoints[i].ID != endpointID {
-			continue
-		}
-		c.endpoints[i].Selected = append([]string(nil), modelIDs...)
-		break
-	}
-	return nil
 }
 
 // 目录为空但可用（已登录）的供应商显示模型区和空状态。

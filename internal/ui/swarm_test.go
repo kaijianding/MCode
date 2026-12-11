@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/swarm"
 	"mcode/internal/testenv"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 type delayedSwarmClient struct {
@@ -234,29 +235,6 @@ func TestSwarmHelpers(t *testing.T) {
 	}
 	if got := swarmStatusLabel("custom_status"); got != "空闲" {
 		t.Errorf("expected 空闲, got %s", got)
-	}
-
-	// 2. 进度文本
-	if got := swarmProgressText(SwarmState{}); got != "" {
-		t.Errorf("expected empty progress for 0 bees, got %q", got)
-	}
-	st := SwarmState{
-		Bees: []SwarmBee{
-			{Status: "running"},
-			{Status: "completed"},
-			{Status: "failed"},
-		},
-	}
-	if got := swarmProgressText(st); got != "2/3 已结束，1 个失败" {
-		t.Errorf("expected 2/3 已结束，1 个失败, got %s", got)
-	}
-
-	// 3. 冲突判断
-	if swarmHasConflicts(SwarmBee{}) {
-		t.Errorf("expected false for empty conflict files")
-	}
-	if !swarmHasConflicts(SwarmBee{ConflictFiles: []string{"a.go"}}) {
-		t.Errorf("expected true for non-empty conflict files")
 	}
 
 	// 4. 预览选择与截断
@@ -519,39 +497,6 @@ func TestSwarmReportLegacyDoesNotMatchReusedBee(t *testing.T) {
 				t.Fatalf("文件匹配错误: %v", tt.Texts())
 			}
 		})
-	}
-}
-
-func TestSwarmAvatarStackOverlaps(t *testing.T) {
-	tt := ui.NewTester(func() {
-		renderSwarmAvatarStack("test", []swarmReportEntry{
-			{Name: "Ives"}, {Name: "Dune"}, {Name: "Cove"}, {Name: "Ember"}, {Name: "Aspen"},
-		})
-	}, 400, 100)
-	first, ok1 := tt.Find("I")
-	second, ok2 := tt.Find("D")
-	distance := (second.X + second.W/2) - (first.X + first.W/2)
-	if !ok1 || !ok2 || distance < 17.99 || distance > 18.01 || !hasText(tt, "+1") {
-		t.Fatalf("头像未按 4px 重叠或缺少计数: first=%+v second=%+v texts=%v", first, second, tt.Texts())
-	}
-}
-
-// TestSwarmReportStatusSummary 验证状态统计的顺序和过滤逻辑。
-func TestSwarmReportStatusSummary(t *testing.T) {
-	entries := []swarmReportEntry{
-		{Status: "已完成"},
-		{Status: "失败"},
-		{Status: "已完成"},
-		{Status: "运行中"},
-	}
-	got := swarmReportStatusSummary(entries)
-	want := "2 已完成 · 1 失败 · 1 运行中"
-	if got != want {
-		t.Errorf("swarmReportStatusSummary = %q, want %q", got, want)
-	}
-
-	if empty := swarmReportStatusSummary(nil); empty != "" {
-		t.Errorf("swarmReportStatusSummary(nil) = %q, want empty", empty)
 	}
 }
 
@@ -1467,19 +1412,6 @@ func TestSwarmPopOutBeeUsesOpener(t *testing.T) {
 	}
 }
 
-func TestSwarmPopoverDismissHelpers(t *testing.T) {
-	// 汇报浮窗：关闭时点击打开；打开时点击（PopoverBase 已写入关闭）保持关闭；被 PopoverBase 关闭后保持关闭。
-	if !shouldKeepSwarmReportOpen(false, false) {
-		t.Error("closed report popover should open on click")
-	}
-	if shouldKeepSwarmReportOpen(true, false) {
-		t.Error("click on an open report popover must not reopen it in the same frame")
-	}
-	if shouldKeepSwarmReportOpen(true, true) || shouldKeepSwarmReportOpen(false, true) {
-		t.Error("dismissed report popover must stay closed")
-	}
-}
-
 // TestSwarmHeaderButtonRainbowRing 验证编排开启时标题栏按钮外圈绘制名册色渐变环，关闭时保持 Ghost 透明底不出现彩色。
 func TestSwarmHeaderButtonRainbowRing(t *testing.T) {
 	testenv.TempHome(t)
@@ -1613,30 +1545,6 @@ func TestLoadSwarmKeepsStateOnError(t *testing.T) {
 	if !st.Enabled || st.LeadThreadID != "t1" || len(st.Bees) != 1 {
 		t.Fatalf("失败后应保留上次成功的编排状态，实际 Enabled=%v lead=%q bees=%d",
 			st.Enabled, st.LeadThreadID, len(st.Bees))
-	}
-}
-
-type busyStopSwarmClient struct {
-	*FakeClient
-	started chan struct{}
-	release chan struct{}
-	calls   int
-	muCalls sync.Mutex
-}
-
-func (f *busyStopSwarmClient) StopSwarmBee(ctx context.Context, lead, bee string) error {
-	f.muCalls.Lock()
-	f.calls++
-	f.muCalls.Unlock()
-	select {
-	case f.started <- struct{}{}:
-	default:
-	}
-	select {
-	case <-f.release:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 }
 

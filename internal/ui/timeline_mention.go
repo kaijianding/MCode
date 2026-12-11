@@ -273,7 +273,7 @@ func buildMentionPreviewDigest(msgs []Message) *mentionPreviewDigest {
 	}
 
 	if goalIndex >= 0 {
-		digest.goal = clipMentionPreviewText(entries[goalIndex].text, threadMentionGoalLimit)
+		digest.goal = truncateRunes(entries[goalIndex].text, threadMentionGoalLimit)
 	}
 	for i, entry := range entries {
 		if i == goalIndex || i == conclusionIndex {
@@ -281,25 +281,16 @@ func buildMentionPreviewDigest(msgs []Message) *mentionPreviewDigest {
 		}
 		digest.recent = append(digest.recent, mentionPreviewLine{
 			role: entry.role,
-			text: clipMentionPreviewText(entry.text, threadMentionRecentLimit),
+			text: truncateRunes(entry.text, threadMentionRecentLimit),
 		})
 	}
 	if len(digest.recent) > threadMentionRecentCount {
 		digest.recent = digest.recent[len(digest.recent)-threadMentionRecentCount:]
 	}
 	if conclusionIndex >= 0 {
-		digest.conclusion = clipMentionPreviewText(entries[conclusionIndex].text, threadMentionConclusionLimit)
+		digest.conclusion = truncateRunes(entries[conclusionIndex].text, threadMentionConclusionLimit)
 	}
 	return digest
-}
-
-// clipMentionPreviewText 把摘要片段裁剪到 limit 个字符以内并补省略号。
-func clipMentionPreviewText(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) > limit {
-		return string(runes[:limit]) + "…"
-	}
-	return text
 }
 
 // renderMentionPreview 渲染一枚引用胶囊的预览浮层：点击胶囊弹出，点外部或 Esc 收起。

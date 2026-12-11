@@ -3,52 +3,11 @@ package mcodeui
 import (
 	"strings"
 
+	"mcode/internal/locale"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/locale"
 )
-
-func automationConfigLines(a Automation) []string {
-	lines := []string{a.Prompt}
-	schedule := automationScheduleText(a.Schedule)
-	if a.Schedule.Timezone != "" {
-		schedule += " · " + a.Schedule.Timezone
-	}
-	lines = append(lines, schedule)
-	for _, field := range []struct {
-		key, value string
-		permission bool
-	}{
-		{"swmAutoFieldRunMode", a.RunMode, false}, {"swmAutoFieldProvider", a.Provider, false}, {"swmAutoFieldModel", a.Model, false},
-		{"swmAutoFieldEffort", a.Effort, false}, {"swmAutoFieldPermission", a.RuntimeMode, true}, {"swmAutoFieldStopWhen", a.StopWhen, false},
-	} {
-		if strings.TrimSpace(field.value) != "" {
-			value := field.value
-			if field.permission {
-				value = automationRuntimeModeLabel(value)
-			}
-			lines = append(lines, locale.T("swmFieldKV", "name", locale.T(field.key), "value", value))
-		}
-	}
-	maxRuns := a.MaxRuns
-	if maxRuns == 0 {
-		maxRuns = a.MaxIterations
-	}
-	if maxRuns == 0 {
-		lines = append(lines, locale.T("swmAutoUnlimited"))
-	} else {
-		lines = append(lines, locale.T("swmAutoMaxRunsCount", "count", maxRuns))
-	}
-	if a.CatchUp {
-		lines = append(lines, locale.T("swmAutoCatchUpOn"))
-	} else {
-		lines = append(lines, locale.T("swmAutoCatchUpOff"))
-	}
-	if a.MaxConsecutiveFailures > 0 {
-		lines = append(lines, locale.T("swmAutoPauseAfterFailures", "count", a.MaxConsecutiveFailures))
-	}
-	return lines
-}
 
 func renderAutomationConfig(a Automation) {
 	ui.Column().Key("automation-config").Style(s.Width(s.Fill), s.Gap(Space7), motionTransition(ui.Transition{Animation: ui.Animation{Duration: DurBase, Ease: EaseOut}, Opacity: true}, s.Opacity(0), s.Attr{})).Children(func() {

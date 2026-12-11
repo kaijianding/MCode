@@ -744,35 +744,6 @@ func previewClearAnnotations(s *chatState, st *browserTab) {
 	}
 }
 
-// previewRemoveAnnotation 删除指定下标的标注，越界时忽略。
-func previewRemoveAnnotation(s *chatState, st *browserTab, idx int) {
-	if st == nil {
-		return
-	}
-	previewMu.Lock()
-	if st.annotSending {
-		previewMu.Unlock()
-		return
-	}
-	var pid uint64
-	var script string
-	if idx >= 0 && idx < len(st.annotations) {
-		pid = st.annotations[idx].PageID
-		st.annotations = append(st.annotations[:idx:idx], st.annotations[idx+1:]...)
-		if pid != 0 {
-			script = previewAnnotationMarkScript("removeMark", pid) + previewAnnotationSetLabelsScript(st.annotations)
-		}
-	}
-	page, token := st.page, previewPageTokenLocked(st)
-	previewMu.Unlock()
-	if page != nil && script != "" {
-		go previewEvalAnnotations(s, token, page, script)
-	}
-	if s != nil {
-		s.previewInvalidate()
-	}
-}
-
 // previewResetAnnotationsLocked 退出标注模式并清空已选元素，调用方需持有 previewMu。
 // 关闭预览与切换页面时调用：页面上下文一换，旧的 selector 就不再指向任何元素。
 func previewResetAnnotationsLocked(st *browserTab) {

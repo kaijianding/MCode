@@ -20,7 +20,6 @@ var (
 
 // kanbanModalState 是「任务与看板」大弹窗的本地状态，按会话保存，不使用包级开关。
 type kanbanModalState struct {
-	open           bool
 	pickerMenuOpen bool
 	pickerList     searchListState
 }
@@ -138,10 +137,7 @@ type kanbanState struct {
 	replanFeedback string
 
 	// 目标规划审查弹窗
-	planReviewGoalID     string
-	planReviewReplanOpen bool
-	planReviewFeedback   string
-	planReviewSeen       map[string]bool
+	planReviewGoalID string
 
 	// 目标产物弹窗
 	outputsGoalID string

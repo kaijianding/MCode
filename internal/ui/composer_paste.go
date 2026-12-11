@@ -5,9 +5,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/locale"
 )
 
 // 长文本粘贴的最小阈值：行数或字数任一达到即视为长文本。
@@ -23,10 +24,6 @@ const (
 	snippetPreviewMaxRunes = 20000
 	// snippetTitleMaxRunes 是卡片标题最多显示的字数。
 	snippetTitleMaxRunes = 24
-	// snippetPreviewWidth 是预览浮层卡片的宽度上限。
-	snippetPreviewWidth float32 = 520
-	// snippetPreviewHeight 是预览正文的高度上限，超出后在浮层内滚动。
-	snippetPreviewHeight float32 = 320
 )
 
 // composerSnippet 是一段待发送的长文本粘贴。ID 在 chatState 内自增（从 1 开始），只用作界面键。

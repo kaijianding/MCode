@@ -16,16 +16,17 @@ import (
 	"time"
 	"weak"
 
+	"mcode/internal/config"
+	"mcode/internal/locale"
+	"mcode/internal/openartifact"
+	"mcode/internal/startuptrace"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/richtext"
-	"mcode/internal/config"
-	"mcode/internal/locale"
-	"mcode/internal/openartifact"
-	"mcode/internal/startuptrace"
 )
 
 // 行内小图标的边长：设计令牌最小的 IconSM 为 14，密集行里仍偏大，
@@ -626,8 +627,6 @@ type chatState struct {
 	completionSelected        int
 	completionScrollSelection bool
 	completionPointerOn       bool
-	completionPointerX        float32
-	completionPointerY        float32
 	completionDismissedFor    string
 	// completionSnap 是补全层最近一次可见的候选，关闭动画期间继续渲染它。
 	completionSnap []completionItem

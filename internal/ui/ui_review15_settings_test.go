@@ -3,9 +3,10 @@ package mcodeui
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/testenv"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // TestUIReview15_ProviderAddTypeSwitchAllDirections 覆盖：
@@ -248,24 +249,6 @@ func TestUIReview15_OpenInDeleteConfirmAndEndpointDeleteLabelAndCopyRemoval(t *t
 		t.Fatalf("确认删除应用失败: %v", err)
 	}
 	waitFor(t, ttOpenIn, func() bool { return len(st.cfg.Workbench.OpenInApps) == 0 })
-
-	// 端点删除按钮 Label：有名字时「删除 <名>」，空名时「删除端点」。
-	epNamed := CustomEndpoint{ID: "ep-named", Name: "我的端点", BaseURL: "https://a.example.com/v1"}
-	epEmpty := CustomEndpoint{ID: "ep-empty", Name: "", BaseURL: "https://b.example.com/v1"}
-	stEp := NewSettingsState(settingsTestDir(t), nil, newChatState(NewFakeClient()))
-	stEp.endpoints.loaded = true
-	stEp.endpoints.endpoints = []CustomEndpoint{epNamed, epEmpty}
-	ttEp := ui.NewTester(func() {
-		ui.Column().Key("test-ep-del").Children(func() {
-			renderPageCustomEndpoints(stEp)
-		})
-	}, 900, 800)
-	if _, ok := ttEp.Find("删除 我的端点"); !ok {
-		t.Fatal("有名称的端点删除按钮应标为「删除 我的端点」")
-	}
-	if _, ok := ttEp.Find("删除端点"); !ok {
-		t.Fatal("空名称的端点删除按钮应标为「删除端点」")
-	}
 
 	// 第 9 项：重置行说明与 Worktree 清理页头说明已删除。
 	ttReset := ui.NewTester(func() { renderSettingsResetArea(st, "conversation") }, 800, 200)

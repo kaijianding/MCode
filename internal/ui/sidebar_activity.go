@@ -7,10 +7,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/locale"
 )
 
 // sidebarActivityState 保存侧边栏「动态视图」的开关状态，按 *chatState 附加
@@ -242,21 +243,4 @@ func renderSidebarNoResultsCard() {
 				Icon: IconSearch(), Title: locale.T("sideActivityNoResults"),
 			})
 		})
-}
-
-// sidebarActivityListOptions 是动态视图列表渲染所需的快照（renderSidebar 传入）。
-type sidebarActivityListOptions struct {
-	threads         []Thread // 全部会话快照（s.threads）
-	groups          []activityGroup
-	groupsCached    bool
-	projectNames    map[string]string
-	providers       []ProviderInfo
-	selectedID      string
-	matchingThreads []Thread // 搜索命中的会话，键盘高亮用
-	highlightIndex  int
-	query           string // 已小写化的搜索词，空表示不过滤
-	rowHeight       float32
-	padY            float32
-	padX            float32
-	compact         bool
 }

@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -532,15 +531,4 @@ func TestBrowserPollingStopsAndRestarts(t *testing.T) {
 			}
 		})
 	}
-}
-
-type browserBlockedPollingPage struct {
-	previewTestPage
-	started chan struct{}
-}
-
-func (p *browserBlockedPollingPage) EvalContext(ctx context.Context, _ string) (any, error) {
-	p.started <- struct{}{}
-	<-ctx.Done()
-	return nil, ctx.Err()
 }

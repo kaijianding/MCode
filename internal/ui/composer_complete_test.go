@@ -9,10 +9,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/agentconf"
 	"mcode/internal/testenv"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // 场景 2：filterCommands 排序（前缀匹配在前，包含匹配在后）与返回上限（limit=8）。
@@ -756,25 +757,6 @@ func nonHeaderItems(items []completionItem) []completionItem {
 		}
 	}
 	return out
-}
-
-// waitCompletionLoaded 轮询等待异步补全（文件搜索）落地。
-func waitCompletionLoaded(t *testing.T, s *chatState) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		s.mu.Lock()
-		done := s.completionLoaded && !s.completionLoading
-		s.mu.Unlock()
-		if done {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("completion did not load in time")
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 }
 
 // 目录项在 Enter 时进入子目录并保持打开，Tab 直接插入完整路径并关闭。

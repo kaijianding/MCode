@@ -9,10 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // modelsPageLoadTimeout 是模型页单次加载的上限：超时后放弃等待并允许重试，
@@ -51,15 +52,11 @@ type modelsPageState struct {
 	loadSince   time.Time // 本次加载的发起时间，用于超时放弃
 	// loadErr 是加载失败（固定模型列表/偏好读取不出来），会隐藏「你的模型」；
 	// catalogErr 是供应商目录读取失败，只提示不隐藏列表；opErr 是添加/排序/移除失败。
-	loadErr     string
-	catalogErr  string
-	opErr       string
-	searchQuery string
+	loadErr    string
+	catalogErr string
+	opErr      string
 	// providerSearch 按供应商 ID 保存局部搜索词信号。
-	providerSearch map[string]*ui.Signal[string]
-	// magpieListScroll 按滚动容器的 key 保存 Magpie 端点模型列表的滚动位置（懒初始化），
-	// 让 containScroll 知道列表是否已经滚到顶或底。
-	magpieListScroll   map[string]*ui.ScrollState
+	providerSearch     map[string]*ui.Signal[string]
 	providers          []ProviderInfo
 	catalogVersion     uint64
 	loadCatalogVersion uint64
@@ -552,7 +549,6 @@ type modelsLibraryView struct {
 	ps        *modelsPageState
 	client    Client
 	providers []ProviderInfo // 已按启用状态与搜索词过滤后的供应商目录
-	search    string         // 去掉首尾空格的搜索词
 }
 
 var pageModels = settingsPage{

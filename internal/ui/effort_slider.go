@@ -4,9 +4,10 @@ import (
 	"strconv"
 	"strings"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/locale"
 )
 
 var (
@@ -543,31 +544,6 @@ func effortCardPairBrand(p EffortSliderCardProps) string {
 	return p.PairProviderID
 }
 
-// effortPairBeesProvider 返回配对时执行侧（Bees）的品牌；
-// 未配置（Bees 跟随主导）时回退主导品牌，使融合渐变退化为品牌色实色。
-func effortPairBeesProvider(p EffortSliderCardProps) string {
-	if bees := strings.TrimSpace(effortCardPairBrand(p)); bees != "" {
-		return bees
-	}
-	return effortCardBrand(p)
-}
-
-// effortTitleColor 返回档位标题的主色：
-// 普通档为 accent 提亮 22%，最高档为品牌色，快速为金色（最高档 + 快速时品牌色渐入金色由调用方处理），
-// 配对的近端为 Lead 品牌色。滑块暖光取该色。
-func effortTitleColor(p EffortSliderCardProps) style.Color {
-	switch effortTrackEffect(effortIsMax(p), p.SupportsFast && p.FastMode, p.Paired) {
-	case "pair":
-		return effortBrandColor(effortCardBrand(p))
-	case "fusion", "supercharged":
-		return effortBrandColor(effortCardBrand(p))
-	case "fast":
-		return effortFastColor()
-	default:
-		return ThemeAccent().Mix(effortOnDark, 0.22)
-	}
-}
-
 // effortCardPaired 报告卡片是否按配对呈现：只有主导侧卡片承载配对
 // （Swarm 标记说明行、Lead→Bees 融合的标题与滑轨），执行侧始终是单模型卡片。
 func effortCardPaired(p EffortSliderCardProps) bool {
@@ -964,33 +940,6 @@ func effortCardTitle(p EffortSliderCardProps) string {
 		return sub
 	}
 	return locale.T("cmpEffortStandard")
-}
-
-// effortTitleColors 返回标题文字水平渐变起始与终止颜色：
-// 普通档为 accent 提亮色（即 effortTitleColor）；快速模式金色；最高档 Provider 品牌色；
-// 最高档 + 快速为品牌色 → 金色；配对时为 Lead 品牌色 → Bees 品牌色融合，
-// 配对 + 快速时尾端收在金色（两色返回无法再容纳 Bees 色，快速时以金色收尾）。
-func effortTitleColors(p EffortSliderCardProps) (style.Color, style.Color) {
-	isFast := p.SupportsFast && p.FastMode
-	switch effortTrackEffect(effortIsMax(p), isFast, p.Paired) {
-	case "pair":
-		from := effortBrandColor(effortCardBrand(p))
-		to := effortBrandColor(effortPairBeesProvider(p))
-		if isFast {
-			to = effortFastColor()
-		}
-		return from, to
-	case "fusion":
-		return effortBrandColor(effortCardBrand(p)), effortFastColor()
-	case "fast":
-		gold := effortFastColor()
-		return gold, gold
-	case "supercharged":
-		brand := effortBrandColor(effortCardBrand(p))
-		return brand, brand
-	default:
-		return effortTitleColor(p), effortTitleColor(p)
-	}
 }
 
 // fitEffortGradientText 将多色渐变标题裁剪到 maxW 以内（超出时末尾加省略号），

@@ -5,9 +5,10 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/locale"
 )
 
 // 右侧分栏面板的标识，同时用作宽度偏好的键（ui-state.json 的 side_pane_widths）。
@@ -223,8 +224,7 @@ const (
 
 // sidePaneHandleEntry 是一个分栏手柄的跨帧状态。
 type sidePaneHandleEntry struct {
-	enteredAt time.Time // 指针进入手柄的时刻；零值表示当前没有悬停
-	dragging  bool      // 上一帧是否在拖动：拖动中面板宽度不夹取，允许压到最小宽度以下
+	dragging bool // 上一帧是否在拖动：拖动中面板宽度不夹取，允许压到最小宽度以下
 }
 
 // sidePaneHandleState 按 splitKey 保存每个手柄的悬停进入时刻与拖动状态。
@@ -250,25 +250,6 @@ func (st *sidePaneHandleState) entryLocked(key string) *sidePaneHandleEntry {
 		st.items[key] = e
 	}
 	return e
-}
-
-// observe 推进悬停状态机：返回指针已停在该手柄上的时长，以及还需等多久高亮才会亮起。
-// 调用方拿 wait 调 c.After：悬停未满 motionHoverDelay 时不会有帧，靠它把到点那一帧请出来。
-func (st *sidePaneHandleState) observe(key string, now time.Time, hovered bool) (elapsed, wait time.Duration) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	e := st.entryLocked(key)
-	if !hovered {
-		e.enteredAt = time.Time{}
-		return 0, 0
-	}
-	if e.enteredAt.IsZero() {
-		e.enteredAt = now
-	}
-	if elapsed = now.Sub(e.enteredAt); elapsed < motionHoverDelay {
-		return elapsed, motionHoverDelay - elapsed
-	}
-	return elapsed, 0
 }
 
 // dragging 报告上一帧该手柄是否在拖动。

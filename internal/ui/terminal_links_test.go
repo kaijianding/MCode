@@ -4,11 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"unicode/utf8"
 )
 
-// TestFindTerminalLinksURLTail 验证 URL 尾部的标点、未配对的右括号都不算进链接。
-func TestFindTerminalLinksURLTail(t *testing.T) {
+// TestTerminalLinkURLTail 验证 URL 尾部的标点、未配对的右括号都不算进链接。
+func TestTerminalLinkURLTail(t *testing.T) {
 	cases := []struct {
 		name string
 		line string
@@ -20,39 +19,24 @@ func TestFindTerminalLinksURLTail(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			links := findTerminalLinks(tc.line)
-			if len(links) != 1 {
-				t.Fatalf("想要 1 个链接，实际 %d 个: %+v", len(links), links)
+			raw := terminalURLPattern.FindString(tc.line)
+			if kind, ok := classifyTerminalLink(raw); !ok || kind != terminalLinkURL {
+				t.Fatalf("%q 应识别为 URL，实际 (%v,%v)", raw, kind, ok)
 			}
-			if links[0].Kind != terminalLinkURL {
-				t.Fatalf("想要 URL 类型，实际 %v", links[0].Kind)
-			}
-			if links[0].Raw != tc.want {
-				t.Fatalf("链接原文 = %q，想要 %q", links[0].Raw, tc.want)
-			}
-			runes := []rune(tc.line)
-			if got := string(runes[links[0].Start:links[0].End]); got != tc.want {
-				t.Fatalf("列区间 %d-%d 取到 %q，想要 %q", links[0].Start, links[0].End, got, tc.want)
+			if got := trimTerminalLinkTail(raw); got != tc.want {
+				t.Fatalf("链接原文 = %q，想要 %q", got, tc.want)
 			}
 		})
 	}
 }
 
-// TestFindTerminalLinksPathWithLineCol 验证 a/b.go:12:3 被整体识别，并解析出行列号。
-func TestFindTerminalLinksPathWithLineCol(t *testing.T) {
-	const line = "at a/b.go:12:3: boom"
-	links := findTerminalLinks(line)
-	if len(links) != 1 {
-		t.Fatalf("想要 1 个链接，实际 %d 个: %+v", len(links), links)
+// TestTerminalLinkPathWithLineCol 验证 a/b.go:12:3 被整体识别，并解析出行列号。
+func TestTerminalLinkPathWithLineCol(t *testing.T) {
+	const raw = "a/b.go:12:3"
+	if kind, ok := classifyTerminalLink(raw); !ok || kind != terminalLinkPath {
+		t.Fatalf("想要路径类型，实际 (%v,%v)", kind, ok)
 	}
-	link := links[0]
-	if link.Kind != terminalLinkPath {
-		t.Fatalf("想要路径类型，实际 %v", link.Kind)
-	}
-	if link.Raw != "a/b.go:12:3" {
-		t.Fatalf("链接原文 = %q", link.Raw)
-	}
-	body, lineNo, col := splitTerminalLinkPos(link.Raw)
+	body, lineNo, col := splitTerminalLinkPos(raw)
 	if body != "a/b.go" || lineNo != 12 || col != 3 {
 		t.Fatalf("解析结果 = (%q,%d,%d)，想要 (a/b.go,12,3)", body, lineNo, col)
 	}
@@ -65,7 +49,7 @@ func TestFindTerminalLinksPathWithLineCol(t *testing.T) {
 	if err := os.WriteFile(target, []byte("package a\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	path, gotLine, gotCol, ok := resolveTerminalLinkTarget(cwd, link.Raw)
+	path, gotLine, gotCol, ok := resolveTerminalLinkTarget(cwd, raw)
 	if !ok {
 		t.Fatalf("相对路径应当能解析到已存在的文件")
 	}
@@ -74,17 +58,14 @@ func TestFindTerminalLinksPathWithLineCol(t *testing.T) {
 	}
 }
 
-// TestFindTerminalLinksParenPath 验证 (x.ts:5) 形式只把 x.ts:5 当作链接。
-func TestFindTerminalLinksParenPath(t *testing.T) {
-	links := findTerminalLinks("(x.ts:5)")
-	if len(links) != 1 {
-		t.Fatalf("想要 1 个链接，实际 %d 个: %+v", len(links), links)
-	}
-	if links[0].Raw != "x.ts:5" || links[0].Start != 1 || links[0].End != 7 {
-		t.Fatalf("链接 = %+v，想要 x.ts:5 位于 [1,7)", links[0])
+// TestTerminalLinkParenPath 验证 x.ts:5) 去掉未配对的右括号后只剩 x.ts:5。
+func TestTerminalLinkParenPath(t *testing.T) {
+	raw := trimTerminalLinkTail("x.ts:5)")
+	if raw != "x.ts:5" {
+		t.Fatalf("链接 = %q，想要 x.ts:5", raw)
 	}
 
-	body, lineNo, col := splitTerminalLinkPos(links[0].Raw)
+	body, lineNo, col := splitTerminalLinkPos(raw)
 	if body != "x.ts" || lineNo != 5 || col != 0 {
 		t.Fatalf("解析结果 = (%q,%d,%d)，想要 (x.ts,5,0)", body, lineNo, col)
 	}
@@ -94,64 +75,9 @@ func TestFindTerminalLinksParenPath(t *testing.T) {
 	if err := os.WriteFile(target, []byte("export {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	path, gotLine, _, ok := resolveTerminalLinkTarget(cwd, links[0].Raw)
+	path, gotLine, _, ok := resolveTerminalLinkTarget(cwd, raw)
 	if !ok || path != target || gotLine != 5 {
 		t.Fatalf("解析结果 = (%q,%d,%v)，想要 (%q,5,true)", path, gotLine, ok, target)
-	}
-}
-
-// TestFindTerminalLinksWrapped 验证被终端宽度软换行切断的长路径能拼回来，并映射回各行片段。
-func TestFindTerminalLinksWrapped(t *testing.T) {
-	const first = "见 ./internal/ui/te"
-	const second = "rminal.go:42:9 结束"
-	const full = "./internal/ui/terminal.go:42:9"
-	rows := []terminalOutputRow{
-		{Text: first, Wrapped: true},
-		{Text: second},
-	}
-	spans := findTerminalLinksWrapped(rows)
-	if len(spans) != 2 {
-		t.Fatalf("想要 2 个映射片段（每个物理行一个），实际 %d 个: %+v", len(spans), spans)
-	}
-	for _, span := range spans {
-		if span.Link.Raw != full {
-			t.Fatalf("拼接后链接 = %q，想要 %q", span.Link.Raw, full)
-		}
-	}
-	firstRunes := utf8.RuneCountInString(first)
-	start := utf8.RuneCountInString("见 ")
-	if spans[0].Row != 0 || spans[0].Start != start || spans[0].End != firstRunes {
-		t.Fatalf("第一行片段 = %+v，想要 row 0 [%d,%d)", spans[0], start, firstRunes)
-	}
-	if spans[1].Row != 1 || spans[1].Start != 0 {
-		t.Fatalf("第二行片段 = %+v，想要 row 1 从 0 开始", spans[1])
-	}
-	// 两段拼起来正好是整个链接。
-	if got := spans[0].End - spans[0].Start + spans[1].End - spans[1].Start; got != utf8.RuneCountInString(full) {
-		t.Fatalf("两段长度合计 %d，想要 %d", got, utf8.RuneCountInString(full))
-	}
-
-	// 不做折行拼接时，两行各自都识别不出完整链接。
-	for _, row := range rows {
-		for _, link := range findTerminalLinks(row.Text) {
-			if link.Raw == full {
-				t.Fatalf("单行识别不该得到完整链接 %q", full)
-			}
-		}
-	}
-}
-
-// TestFindTerminalLinksWrappedNotJoined 验证 Wrapped 为假的行不会被拼到下一行。
-func TestFindTerminalLinksWrappedNotJoined(t *testing.T) {
-	rows := []terminalOutputRow{
-		{Text: "./internal/ui/te"},
-		{Text: "rminal.go:42:9"},
-	}
-	spans := findTerminalLinksWrapped(rows)
-	for _, span := range spans {
-		if span.Link.Raw == "./internal/ui/terminal.go:42:9" {
-			t.Fatalf("没有软换行标记却被拼接：%+v", span)
-		}
 	}
 }
 

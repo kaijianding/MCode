@@ -5,10 +5,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // bind 把配置字段绑定成控件需要的读写能力：指针字段遇 nil 返回默认值，
@@ -779,7 +780,6 @@ type textFuncControl struct {
 	placeholder string
 	width       float32
 	secret      bool
-	disabled    func(st *SettingsState) bool
 }
 
 // settingsTextFieldWidth 是回调式文本行的默认宽度。
@@ -799,12 +799,6 @@ func (t textFuncControl) withWidth(width float32) textFuncControl {
 // withSecret 把输入框改为密码样式。
 func (t textFuncControl) withSecret() textFuncControl {
 	t.secret = true
-	return t
-}
-
-// withDisabled 叠加额外的禁用条件；锁定仍由渲染器统一传 disabled。
-func (t textFuncControl) withDisabled(fn func(st *SettingsState) bool) textFuncControl {
-	t.disabled = fn
 	return t
 }
 
@@ -841,7 +835,7 @@ func (t textFuncControl) renderDisabled(st *SettingsState, s setting, disabled b
 		Disabled: func() bool {
 			trackSettings(st)
 			_, busy := t.get(st)
-			return disabled || busy || (t.disabled != nil && t.disabled(st))
+			return disabled || busy
 		},
 		OnChange: func(text string) {
 			if cur, _ := t.get(st); cur == text {

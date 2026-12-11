@@ -505,39 +505,7 @@ func pushBusyOf(s *chatState) bool {
 	return hs != nil && hs.pushBusy
 }
 
-// detectOpenInApps：访达始终第一项，其余按固定顺序只保留已安装的应用。
-func TestDetectOpenInApps(t *testing.T) {
-	origGOOS := openInGOOS
-	defer func() { openInGOOS = origGOOS }()
-	openInGOOS = "darwin"
-
-	testenv.TempHome(t)
-
-	installed := map[string]bool{
-		"/Applications/Cursor.app":       true,
-		"/Applications/Sublime Text.app": true,
-	}
-	got := detectOpenInApps(func(path string) bool { return installed[path] })
-	want := []openInApp{
-		{Name: "访达"},
-		{Name: "Cursor", AppPath: "/Applications/Cursor.app"},
-		{Name: "Sublime Text", AppPath: "/Applications/Sublime Text.app"},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("detectOpenInApps = %+v, want %+v", got, want)
-	}
-
-	// 一个都没装：只有访达
-	if got := detectOpenInApps(func(string) bool { return false }); len(got) != 1 || got[0].Name != "访达" {
-		t.Fatalf("没有已安装应用时应只返回访达, got %+v", got)
-	}
-	// statFn 为 nil 时同样只有访达
-	if got := detectOpenInApps(nil); len(got) != 1 || got[0].Name != "访达" {
-		t.Fatalf("statFn 为 nil 时应只返回访达, got %+v", got)
-	}
-}
-
-// Windows 上的打开方式：资源管理器第一项，按 exe 路径检测，启动时不再调用 open。
+// Windows 上的打开方式：资源管理器与应用都直接启动可执行文件，不调用 open。
 func TestOpenInWindows(t *testing.T) {
 	origGOOS := openInGOOS
 	defer func() { openInGOOS = origGOOS }()
@@ -550,9 +518,7 @@ func TestOpenInWindows(t *testing.T) {
 
 	openInGOOS = "windows"
 	localAppData := filepath.Join("C:", "Users", "me", "AppData", "Local")
-	programFiles := filepath.Join("C:", "Program Files")
 	t.Setenv("LOCALAPPDATA", localAppData)
-	t.Setenv("ProgramFiles", programFiles)
 
 	var launches [][]string
 	openInLaunchRunner = func(exePath string, args ...string) error {
@@ -566,23 +532,7 @@ func TestOpenInWindows(t *testing.T) {
 	}
 	openInStatFn = func(string) bool { return false }
 
-	// 检测：资源管理器第一项，已安装的 exe 按固定顺序列出
 	cursorPath := filepath.Join(localAppData, "Programs", "cursor", "Cursor.exe")
-	sublimePath := filepath.Join(programFiles, "Sublime Text", "sublime_text.exe")
-	installed := map[string]bool{cursorPath: true, sublimePath: true}
-	got := detectOpenInApps(func(path string) bool { return installed[path] })
-	want := []openInApp{
-		{Name: "资源管理器"},
-		{Name: "Cursor", AppPath: cursorPath},
-		{Name: "Sublime Text", AppPath: sublimePath},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("detectOpenInApps(windows) = %+v, want %+v", got, want)
-	}
-	// 一个都没装：只有资源管理器
-	if got := detectOpenInApps(func(string) bool { return false }); len(got) != 1 || got[0].Name != "资源管理器" {
-		t.Fatalf("windows 没有已安装应用时应只返回资源管理器, got %+v", got)
-	}
 
 	// 资源管理器：explorer.exe <dir>
 	openInWithApp(openInApp{Name: "资源管理器"}, `C:\repo`)

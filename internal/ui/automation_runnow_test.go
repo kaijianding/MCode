@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -85,24 +84,6 @@ func TestAutomationRunNowDoubleClickAndLateProject(t *testing.T) {
 	as := getAutomationState(s)
 	if as.projectID != "p2" || as.selectedID != "b" || as.openRunID != "" {
 		t.Fatal("迟到的运行结果改变了新项目")
-	}
-}
-
-type failedRunClient struct{ *FakeClient }
-
-func (c *failedRunClient) RunAutomation(context.Context, string) (AutomationRun, error) {
-	return AutomationRun{ID: "failed-run", Status: "failed", Error: "立即失败", StartedAt: time.Now()}, nil
-}
-
-func TestAutomationConfigSummary(t *testing.T) {
-	a := testAutomation("auto-1", "p1")
-	a.Schedule = AutomationSchedule{Type: "daily", TimeOfDay: "09:00", Timezone: "Asia/Shanghai"}
-	a.Model, a.RuntimeMode, a.MaxRuns, a.CatchUp = "model-x", "readonly", 5, true
-	lines := strings.Join(automationConfigLines(a), "\n")
-	for _, part := range []string{"每天 09:00", "Asia/Shanghai", "model-x", "只读", "最多 5 次", "错过后补跑：开启"} {
-		if !strings.Contains(lines, part) {
-			t.Fatalf("配置缺少 %s", part)
-		}
 	}
 }
 

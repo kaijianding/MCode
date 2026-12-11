@@ -155,12 +155,6 @@ func TestProviderSheetViewsBindUIContext(t *testing.T) {
 			},
 		},
 		{
-			name: "pageCustomEndpoints",
-			render: func(st *SettingsState) {
-				renderPageCustomEndpoints(st)
-			},
-		},
-		{
 			name: "providersCard",
 			render: func(st *SettingsState) {
 				renderProvidersCard(st, nil)

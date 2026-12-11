@@ -16,8 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/testenv"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestPreviewAnnotationsSnapshotIsolation(t *testing.T) {
@@ -397,7 +398,7 @@ func TestBrowserAnnotationSendAttachesMarkedScreenshot(t *testing.T) {
 }
 
 func TestBrowserAnnotationMarkRemoval(t *testing.T) {
-	for _, action := range []string{"remove", "clear", "evict"} {
+	for _, action := range []string{"clear", "evict"} {
 		t.Run(action, func(t *testing.T) {
 			s := &chatState{}
 			tab := getPreviewState(s)
@@ -422,9 +423,6 @@ func TestBrowserAnnotationMarkRemoval(t *testing.T) {
 			token := previewPageTokenLocked(tab)
 			previewMu.Unlock()
 			switch action {
-			case "remove":
-				previewRemoveAnnotation(s, tab, 0)
-				annotationScript(t, scripts, "removeMark(17)")
 			case "clear":
 				previewClearAnnotations(s, tab)
 				annotationScript(t, scripts, "clearMarks()")
@@ -2122,16 +2120,6 @@ func TestPreviewAnnotationRenumberScript(t *testing.T) {
 	token := previewPageTokenLocked(tab)
 	previewMu.Unlock()
 
-	previewRemoveAnnotation(s, tab, 1)
-	select {
-	case got := <-scripts:
-		if !strings.Contains(got, "removeMark(20)") || !strings.Contains(got, "setLabels([10,30])") {
-			t.Fatalf("删除中间一条后重排脚本错误: %s", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("未执行 removeMark/setLabels 脚本")
-	}
-
 	// 通过 previewCommitAnnotationEdits 删除首条，同样重排剩余 pid。
 	previewMu.Lock()
 	snap := previewSnapshotLocked(tab)
@@ -2141,7 +2129,7 @@ func TestPreviewAnnotationRenumberScript(t *testing.T) {
 	}
 	select {
 	case got := <-scripts:
-		if !strings.Contains(got, "removeMark(10)") || !strings.Contains(got, "setLabels([30])") {
+		if !strings.Contains(got, "removeMark(10)") || !strings.Contains(got, "setLabels([20,30])") {
 			t.Fatalf("提交删除后重排脚本错误: %s", got)
 		}
 	case <-time.After(time.Second):

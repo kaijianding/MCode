@@ -8,11 +8,12 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/git"
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"mcode/internal/git"
-	"mcode/internal/locale"
 )
 
 // PR 只读查看弹窗：左列是当前仓库开放的 PR/MR 列表，右侧是选中项的详情。
@@ -1037,75 +1038,6 @@ func renderGitPRListPaneLive(s *chatState, st *gitPRDialogState, contentHFn func
 		})
 }
 
-// renderGitPRListPane 渲染左列：三段视图切换、搜索与筛选工具栏、加载骨架/出错提示与 PR 列表。
-func renderGitPRListPane(s *chatState, prs []git.PRSummary, selected int, loading bool, errText string, contentH float32) {
-	query, threadID, view, prState, filterAuthor, filterLabel, filterBase, hideDraft := "", "", "", "", "", "", "", false
-	var st *gitPRDialogState
-	if s != nil {
-		st = getGitPRDialogState(s)
-		st.mu.Lock()
-		query = st.query
-		threadID = st.threadID
-		view = st.view
-		prState = st.prState
-		filterAuthor = st.filterAuthor
-		filterLabel = st.filterLabel
-		filterBase = st.filterBase
-		hideDraft = st.hideDraft
-		st.mu.Unlock()
-	}
-	activeCount := gitPRActiveFilterCount(prState, filterAuthor, filterLabel, filterBase, hideDraft)
-	hasFilterOrQuery := activeCount > 0 || strings.TrimSpace(query) != ""
-	// 顶部占两行控件（三段切换条 + 搜索筛选栏）及各自间距。
-	listH := max(0, contentH-2*ControlMD-2*Space2)
-	if errText != "" && len(prs) > 0 {
-		// 底部留出错误行的高度，避免撑出卡片。
-		listH = max(0, listH-ControlSM-Space2)
-	}
-	ui.Column().Key("modal-git-pr-list-pane").
-		Style(style.Width(gitPRListPaneWidth), style.NoShrink(true), style.Gap(Space2)).
-		Children(func() {
-			renderGitPRListControls(s, st, ui.NewSignal(query), ui.NewSignal(false))
-
-			switch {
-			case loading && len(prs) == 0:
-				ui.Column().Key("modal-git-pr-list-loading").Style(style.Width(style.Fill)).Label(locale.T("gitPRLoadingList")).Children(func() {
-					renderSkeletonRows("modal-git-pr-list-skeleton", 6, uiFontPeek(TypeBody)+Space2, Space2)
-				})
-			case errText != "" && len(prs) == 0:
-				renderGitPRListError(s, errText)
-			default:
-				filtered := filterGitPRs(prs, gitPRFilter{
-					Query:     query,
-					Author:    filterAuthor,
-					Label:     filterLabel,
-					Base:      filterBase,
-					HideDraft: hideDraft,
-				})
-				if len(filtered) == 0 {
-					renderGitPRListEmptyState(s, threadID, view, hasFilterOrQuery, listH)
-					break
-				}
-				ui.ScrollView().Key("modal-git-pr-list-scroll").
-					Style(style.Width(style.Fill), style.MaxHeight(listH)).
-					Children(func() {
-						ui.Column().Key("modal-git-pr-list").
-							Style(style.Width(style.Fill), style.Gap(Space1)).
-							Children(func() {
-								ui.For(filtered, func(pr git.PRSummary) int { return pr.Number }, func(pr git.PRSummary) {
-									renderGitPRListRow(s, pr, pr.Number == selected)
-								})
-							})
-					})
-			}
-
-			// 列表已有内容时，错误只作为底部提示，不顶掉列表。
-			if errText != "" && len(prs) > 0 {
-				renderGitPRListError(s, errText)
-			}
-		})
-}
-
 // renderGitPRListError 渲染列表错误：一行灰字加「重试」。
 func renderGitPRListError(s *chatState, errText string) {
 	ui.Row().Key("modal-git-pr-list-error").
@@ -1133,11 +1065,6 @@ func gitPRListSecondLineParts(number int, author, updatedLabel string) string {
 		parts = append(parts, updatedLabel)
 	}
 	return strings.Join(parts, " · ")
-}
-
-// renderGitPRListRow 渲染列表中的一条：第一行状态点+标题+CI图标，第二行#号·作者·相对时间+评审图标。
-func renderGitPRListRow(s *chatState, pr git.PRSummary, active bool) {
-	renderGitPRListRowSpec(s, makeGitPRRowSpec(pr), func() bool { return active })
 }
 
 func renderGitPRListRowSpec(s *chatState, spec gitPRRowSpec, activeFn func() bool) {
@@ -1295,40 +1222,6 @@ func renderGitPRDetailPaneLive(s *chatState, st *gitPRDialogState, contentHFn fu
 		})
 }
 
-// renderGitPRDetailPane 渲染右列：加载骨架/出错提示，或选中项的详情。
-func renderGitPRDetailPane(s *chatState, detail *git.PRDetail, selected int, loading bool, errText string, contentH float32) {
-	detailH := contentH
-	if errText != "" && detail != nil {
-		// 底部留出错误行的高度，避免撑出卡片。
-		detailH = max(0, contentH-ControlSM-Space3)
-	}
-	ui.Column().Key("modal-git-pr-detail-pane").
-		Style(style.Grow(1), style.MinWidth(0), style.Gap(Space3)).
-		Children(func() {
-			switch {
-			case selected == 0:
-				// 列表加载完成后会自动选中第一条；这里只在极短的过渡帧里留空。
-			case loading && detail == nil:
-				ui.Column().Key("modal-git-pr-detail-loading").Style(style.Width(style.Fill)).Label(locale.T("gitPRLoadingDetail")).Children(func() {
-					renderSkeletonRows("modal-git-pr-detail-skeleton", 5, uiFontPeek(TypeBody)+Space2, Space3)
-				})
-			case errText != "" && detail == nil:
-				ui.Text(errText).
-					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.MaxLines(4))
-			case detail == nil:
-				// 没有可显示的详情：保持空白，不占用位文字。
-			default:
-				renderGitPRDetail(s, *detail, detailH)
-			}
-
-			if errText != "" && detail != nil {
-				ui.Text(errText).
-					Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.SingleLine(true)).
-					Tooltip(errText)
-			}
-		})
-}
-
 func gitPRCheckState(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "success":
@@ -1427,15 +1320,6 @@ func gitPRMergeMethodShortLabel(method string) string {
 	default:
 		return locale.T("gitPRSquashMerge")
 	}
-}
-
-// renderGitPRDetail 渲染详情：头部、状态条、标签页与概览正文/检查/评论/评审操作。
-func renderGitPRDetail(s *chatState, detail git.PRDetail, contentH float32) {
-	if s == nil {
-		return
-	}
-	st := getGitPRDialogState(s)
-	renderGitPRDetailLive(s, st, detail, func() float32 { return contentH })
 }
 
 func renderGitPRDetailLive(s *chatState, st *gitPRDialogState, initialDetail git.PRDetail, contentHFn func() float32) {

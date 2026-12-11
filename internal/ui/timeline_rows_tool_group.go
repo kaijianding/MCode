@@ -3,8 +3,6 @@ package mcodeui
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
 	"path/filepath"
@@ -13,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 const timelineToolGroupIconSize float32 = 11
@@ -704,85 +705,6 @@ func renderToolChipReadOnly(s *chatState, m Message) {
 				Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted.Alpha(0.85)))
 		}
 	})
-}
-
-// toolGroupElapsedText 返回整组耗时（如 "3.2s"）。
-// 运行中的组用 now 减去组内第一条工具消息的开始时间（实时耗时，随每秒重绘增长）；
-// 跑完的组由首尾消息的时间戳相减得出。拿不到时间时返回空。
-func toolGroupElapsedText(tools []Message, running bool, now time.Time) string {
-	if len(tools) == 0 {
-		return ""
-	}
-	if running {
-		// 组首可能是思考行，实时耗时从第一条工具调用开始算
-		startMsg := tools[0]
-		for _, m := range tools {
-			if m.Role == "tool" {
-				startMsg = m
-				break
-			}
-		}
-		start, ok := parseRFC3339Time(startMsg.CreatedAt)
-		if !ok || !now.After(start) {
-			return ""
-		}
-		return formatShortDuration(now.Sub(start))
-	}
-	if len(tools) < 2 {
-		return ""
-	}
-	start, ok := parseRFC3339Time(tools[0].CreatedAt)
-	if !ok {
-		return ""
-	}
-	last := tools[len(tools)-1]
-	end, ok := parseRFC3339Time(last.ToolCompletedAt)
-	if !ok {
-		end, ok = parseRFC3339Time(last.CreatedAt)
-	}
-	if !ok || !end.After(start) {
-		return ""
-	}
-	return formatShortDuration(end.Sub(start))
-}
-
-// toolGroupRunningHint 返回最近一条运行中命令的摘要与并行条数：
-// 摘要复用胶囊标题（有 description 时用 description，否则是精简后的命令本身），不携带命令输出。
-func toolGroupRunningHint(tools []Message) (string, int) {
-	snippet := ""
-	running := 0
-	for _, m := range tools {
-		if !toolIsRunningCommand(m) {
-			continue
-		}
-		running++
-		verb, target, _ := toolCallTitle(m)
-		if text := strings.TrimSpace(toolChipShortTitle(m, verb, target)); text != "" {
-			snippet = truncateRunes(text, 24)
-		}
-	}
-	return snippet, running
-}
-
-// toolGroupHeaderSummaryText 给组头摘要加上状态前缀：运行中为「工作中 · 」并在末尾报告正在跑的命令，
-// 完成且有耗时为「用时 Xs · 」，否则只有现有的分类计数文本。
-func toolGroupHeaderSummaryText(counts toolGroupCounts, running bool, elapsed string, tools []Message) string {
-	summary := toolGroupSummaryText(counts)
-	if running {
-		text := locale.T("tlWorkingPrefix", "summary", summary)
-		if snippet, n := toolGroupRunningHint(tools); snippet != "" {
-			if n > 1 {
-				text += locale.T("tlRunningCmdMany", "snippet", snippet, "count", n)
-			} else {
-				text += locale.T("tlRunningCmdOne", "snippet", snippet)
-			}
-		}
-		return text
-	}
-	if elapsed != "" {
-		return locale.T("tlElapsedPrefix", "elapsed", elapsed, "summary", summary)
-	}
-	return summary
 }
 
 // toolGroupOpen 返回工具组的实际开合状态：用户显式设置过就以设置为准，

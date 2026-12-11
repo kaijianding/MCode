@@ -7,11 +7,12 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"mcode/internal/config"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"mcode/internal/config"
 )
 
 // 基础颜色令牌 (Hex / RGBA)
@@ -979,39 +980,6 @@ func ThemeDivider() s.Color {
 // ThemeBorder 返回当前模式的边框颜色 (14%)。
 func ThemeBorder() s.Color {
 	return themeColor("app-theme/Border", paletteOf().Border)
-}
-
-// effortBrandColor 返回推理强度最高档使用的 Provider 品牌色（集中原先散落在
-// effort_slider.go 的硬编码映射）：
-//   - claude → Anthropic 赤陶 #D97757，codex → OpenAI 绿 #10A37F（沿用既有映射）；
-//   - gemini/antigravity/agy → Gemini 蓝 #4285F4（Gemini 扫色首色）；
-//   - deepseek → DeepSeek 蓝 #4D6BFE，meta → Meta 蓝 #0082FB；
-//   - cursor/opencode/copilot/commandcode/pi/omp/zai 等黑白标识品牌统一白色；
-//   - 未知 provider 返回当前主题 accent。
-func effortBrandColor(provider string) s.Color {
-	switch strings.ToLower(provider) {
-	case "claude":
-		return s.Hex("#D97757")
-	case "codex":
-		return s.Hex("#10A37F")
-	case "gemini", "antigravity", "agy":
-		return s.Hex("#4285F4")
-	case "deepseek":
-		return s.Hex("#4D6BFE")
-	case "meta":
-		return s.Hex("#0082FB")
-	case "cursor", "opencode", "opencode go", "opencodego", "opencode zen", "zen",
-		"copilot", "github", "commandcode", "command code", "cmd",
-		"mcode", "pi", "mu", "omp", "zai", "z.ai", "glm", "grok", "devin", "vibe", "cline", "droid":
-		return s.RGB(255, 255, 255)
-	default:
-		return ThemeAccent()
-	}
-}
-
-// effortFastColor 返回快速模式的金色（与快速模式按钮、标题快速态取同一色）。
-func effortFastColor() s.Color {
-	return s.Hex("#FACC15")
 }
 
 // codeFontFamily 返回配置的代码等宽字体，未配置时回退到系统等宽字体 "monospace"。

@@ -121,31 +121,6 @@ func TestBrowserNavigationSyncPreservesEditingAddress(t *testing.T) {
 	if tab.addr != tab.url {
 		t.Fatal("已提交地址没有同步")
 	}
-	page.entries[0] = "https://example.test/#spa"
-	tab.annotations = []previewAnnotation{{Selector: "#old"}}
-	token := previewPageTokenLocked(tab)
-	browserMaybeSyncNavigation(s, tab)
-	if tab.addr != page.entries[0] || tab.generation != token.generation+1 || len(tab.annotations) != 0 {
-		t.Fatal("URL 兜底未同步或没有清理旧页标注")
-	}
-	browserMaybeSyncNavigation(s, tab)
-	if page.urlReads != 1 {
-		t.Fatal("URL 兜底没有限频")
-	}
-	hidePreviewState(s, tab.owner)
-	tab.navigationLastPoll = time.Time{}
-	browserMaybeSyncNavigation(s, tab)
-	if page.urlReads != 1 {
-		t.Fatal("隐藏页仍读取 URL")
-	}
-	inspectorSelect(s, sidePanePreviewID, false)
-	page.loading = true
-	page.entries[0] = ""
-	tab.navigationLastPoll = time.Time{}
-	browserMaybeSyncNavigation(s, tab)
-	if tab.url == "" {
-		t.Fatal("尚未提交的空 URL 覆盖了当前地址")
-	}
 }
 
 func TestBrowserBackForwardUsesPageHistory(t *testing.T) {

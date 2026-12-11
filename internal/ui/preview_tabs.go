@@ -7,10 +7,11 @@ import (
 	"sort"
 	"time"
 
+	"mcode/internal/locale"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/locale"
 )
 
 // 非当前会话合计只保留四个原生页面；标签元数据不落盘。
@@ -89,16 +90,14 @@ type browserTab struct {
 }
 
 type previewState struct {
-	tabs             []*browserTab
-	activeTabID      uint64
-	empty            *browserTab
-	threadID         string
-	viewportMenuOpen bool
-	captureMenuOpen  bool
-	visible          bool
-	focused          bool
-	panel            ui.Element
-	lastUsed         time.Time
+	tabs        []*browserTab
+	activeTabID uint64
+	empty       *browserTab
+	threadID    string
+	visible     bool
+	focused     bool
+	panel       ui.Element
+	lastUsed    time.Time
 }
 
 type browserHistoryPage interface {
@@ -265,46 +264,6 @@ func browserBindTitle(s *chatState, token previewPageToken, page previewPage) fu
 			s.previewInvalidate()
 		}
 	})
-}
-
-func browserMaybeSyncNavigation(s *chatState, tab *browserTab) {
-	previewMu.Lock()
-	page, ok := tab.page.(browserHistoryPage)
-	if !ok || !tab.visible || tab.consoleAvailable || time.Since(tab.navigationLastPoll) < time.Second {
-		previewMu.Unlock()
-		return
-	}
-	tab.navigationLastPoll = time.Now()
-	token := previewPageTokenLocked(tab)
-	previewMu.Unlock()
-	// 仅在 drain 尚不可用时兜底；空闲且关闭采集时不为此安排定时重绘。
-	target, back, forward, loading := page.URL(), page.CanGoBack(), page.CanGoForward(), page.IsLoading()
-	previewMu.Lock()
-	current := previewStateForTokenLocked(s, token)
-	var off func()
-	var events previewPageEvents
-	if current != nil && current.visible {
-		if target != "" && !loading && current.url != target {
-			off = current.pageOff
-			current.pageOff = nil
-			previewAdvanceGenerationLocked(current)
-			token = previewPageTokenLocked(current)
-			events, _ = page.(previewPageEvents)
-		}
-		if target != "" && !loading {
-			browserCommitNavigationLocked(current, target, back, forward)
-		} else {
-			current.canGoBack, current.canGoForward = back, forward
-		}
-		current.loading = loading
-	}
-	previewMu.Unlock()
-	if off != nil {
-		off()
-	}
-	if events != nil {
-		previewBindPageCallbacks(s, token, events)
-	}
 }
 
 func browserNavigateHistory(s *chatState, tab *browserTab, forward bool) {

@@ -585,27 +585,6 @@ func TestAttachmentUploadFailureOnSendKeepsDraft(t *testing.T) {
 	}
 }
 
-type resendFreshClient struct {
-	*FakeClient
-	failSendRemaining int
-}
-
-func (c *resendFreshClient) SendWithAttachments(ctx context.Context, threadID, text string, attachmentIDs []string) (bool, error) {
-	c.mu.Lock()
-	if c.failSendRemaining > 0 {
-		c.failSendRemaining--
-		c.sendWithAttachCalls = append(c.sendWithAttachCalls, sentWithAttachmentsCall{
-			ThreadID:      threadID,
-			Text:          text,
-			AttachmentIDs: append([]string(nil), attachmentIDs...),
-		})
-		c.mu.Unlock()
-		return false, errors.New("send failed")
-	}
-	c.mu.Unlock()
-	return c.FakeClient.SendWithAttachments(ctx, threadID, text, attachmentIDs)
-}
-
 func TestAttachmentOnlySendAndRemoveUI(t *testing.T) {
 	testenv.TempHome(t)
 	fake := NewFakeClient()

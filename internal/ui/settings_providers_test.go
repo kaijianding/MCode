@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 type failingEndpointListClient struct {
@@ -579,8 +580,8 @@ func TestSettingsProviders_RowDescriptionsReplacedByPlaceholders(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Column().Key("desc-test").Children(func() {
-			renderAPIProviderSheetSections(st, "preset", "deepseek")
-			renderPageCustomEndpoints(st)
+			ui.Column().Key("desc-preset").Children(func() { renderAPIProviderSheetSections(st, "preset", "deepseek") })
+			ui.Column().Key("desc-custom").Children(func() { renderAPIProviderSheetSections(st, "custom", "ep") })
 		})
 	}, 1000, 4000)
 	for _, desc := range []string{"这个网关在列表里显示的名字", "例如 https://host/v1", "不填则按请求里的 model 透传", "只保存在本机配置文件", "留空则用供应商默认值"} {

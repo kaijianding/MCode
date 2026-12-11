@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -24,76 +23,9 @@ const (
 	terminalLinkPath
 )
 
-// terminalLink 是一行文本里识别出的链接片段。
-type terminalLink struct {
-	// Start 与 End 是行内 rune 列（左闭右开）。
-	Start int
-	End   int
-	// Raw 是原文片段，路径包含末尾的 :line(:col)。
-	Raw  string
-	Kind terminalLinkKind
-}
-
 // terminalURLPattern 匹配文本里的 http(s) URL；尾部标点由 trimTerminalLinkTail 去掉。
 // 与 mygo 内置的 urlPattern 保持一致：不跨空白与引号，也避开 ANSI 控制字符区间。
 var terminalURLPattern = regexp.MustCompile(`(?i)https?://[^\s"'<>` + "`" + "\x00-\x1f]+")
-
-// terminalPathPattern 匹配三类路径：以 / ~ ./ ../ 开头、含斜杠的相对路径、以及带 :line 的文件名。
-// 末尾的 :line(:col) 作为整体匹配，避免被拆成两段；是否真是路径还要过 looksLikeTerminalPath。
-var terminalPathPattern = regexp.MustCompile(
-	`(?:(?:~|\.{1,2})?/[^\s"'<>` + "`" + `\x00-\x1f]*` +
-		`|[\w.@+-]+(?:/[\w.@+-]+)+/?` +
-		`|[\w@+-][\w.@+-]*\.[A-Za-z0-9_]+)(?::\d+(?::\d+)?)?`)
-
-// findTerminalLinks 识别单行文本里的 URL 与文件路径，按出现顺序返回。
-// URL 优先：与 URL 区间重叠的路径候选一律丢弃（例如 URL 里的 //host）。
-func findTerminalLinks(line string) []terminalLink {
-	if line == "" {
-		return nil
-	}
-	type span struct{ start, end int }
-	var urlSpans []span
-	var links []terminalLink
-	overlapsURL := func(start, end int) bool {
-		for _, sp := range urlSpans {
-			if start < sp.end && sp.start < end {
-				return true
-			}
-		}
-		return false
-	}
-
-	for _, m := range terminalURLPattern.FindAllStringIndex(line, -1) {
-		raw := trimTerminalLinkTail(line[m[0]:m[1]])
-		if raw == "" {
-			continue
-		}
-		start := len([]rune(line[:m[0]]))
-		end := start + len([]rune(raw))
-		urlSpans = append(urlSpans, span{start, end})
-		links = append(links, terminalLink{Start: start, End: end, Raw: raw, Kind: terminalLinkURL})
-	}
-
-	for _, m := range terminalPathPattern.FindAllStringIndex(line, -1) {
-		start := len([]rune(line[:m[0]]))
-		if overlapsURL(start, len([]rune(line[:m[1]]))) {
-			continue
-		}
-		raw := trimTerminalLinkTail(line[m[0]:m[1]])
-		body, lineNo, _ := splitTerminalLinkPos(raw)
-		if !looksLikeTerminalPath(body, lineNo) {
-			continue
-		}
-		end := start + len([]rune(raw))
-		if overlapsURL(start, end) {
-			continue
-		}
-		links = append(links, terminalLink{Start: start, End: end, Raw: raw, Kind: terminalLinkPath})
-	}
-
-	sort.SliceStable(links, func(i, j int) bool { return links[i].Start < links[j].Start })
-	return links
-}
 
 // trimTerminalLinkTail 去掉句子尾部的标点，以及 URL 自己没有配对的右括号，
 // 让「见 https://example.com/a.(」这类输出只把真正属于链接的部分算进识别结果。
@@ -240,67 +172,4 @@ func resolveTerminalLinkTarget(cwd, raw string) (path string, line, col int, ok 
 		return "", 0, 0, false
 	}
 	return target, line, col, true
-}
-
-// terminalOutputRow 是终端里的一行输出；Wrapped 为真表示这一行是终端按宽度软换行的结果，
-// 下一行是它的续行。
-type terminalOutputRow struct {
-	Text    string
-	Wrapped bool
-}
-
-// terminalLinkSpan 是折行拼接识别后再映射回单行的链接片段。
-type terminalLinkSpan struct {
-	// Row 是行下标（对应传入的 rows）。
-	Row int
-	// Start 与 End 是该行内的 rune 列（左闭右开）。
-	Start int
-	End   int
-	// Link 是拼接后识别出的完整链接。
-	Link terminalLink
-}
-
-// findTerminalLinksWrapped 先把被软换行切开的多行拼回整行再识别链接，然后把结果映射回各行片段。
-// 只有长 URL 或长路径被折行切断时才需要它：单行识别会把两半都判成无效片段。
-func findTerminalLinksWrapped(rows []terminalOutputRow) []terminalLinkSpan {
-	var spans []terminalLinkSpan
-	for i := 0; i < len(rows); {
-		j := i
-		var b strings.Builder
-		// offsets[k] 是第 i+k 行在拼接文本里的起始 rune 列。
-		offsets := []int{0}
-		for {
-			b.WriteString(rows[j].Text)
-			next := len([]rune(b.String()))
-			if !rows[j].Wrapped || j+1 >= len(rows) {
-				break
-			}
-			j++
-			offsets = append(offsets, next)
-		}
-		joined := b.String()
-		rowRunes := make([]int, 0, j-i+1)
-		for k := i; k <= j; k++ {
-			rowRunes = append(rowRunes, len([]rune(rows[k].Text)))
-		}
-		for _, link := range findTerminalLinks(joined) {
-			for k := range rowRunes {
-				rowStart := offsets[k]
-				rowEnd := rowStart + rowRunes[k]
-				start := max(link.Start, rowStart)
-				end := min(link.End, rowEnd)
-				if end <= start {
-					continue
-				}
-				spans = append(spans, terminalLinkSpan{
-					Row:   i + k,
-					Start: start - rowStart,
-					End:   end - rowStart,
-					Link:  link,
-				})
-			}
-		}
-		i = j + 1
-	}
-	return spans
 }

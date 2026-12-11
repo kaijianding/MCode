@@ -147,40 +147,6 @@ func TestMagpieAgentRouteControl_SavingDisablesChoice(t *testing.T) {
 	}
 }
 
-func TestMagpieAgentRouteDescription(t *testing.T) {
-	inject := map[string]string{
-		"claude": "在 mcode 中选用 Magpie 模型时经网关；不改 ~/.claude 配置",
-		"codex":  "使用 Codex 自身的登录与配置",
-		"pi":     "mcode 启动的 pi 可用 Magpie 模型；不改 pi 自身配置",
-	}
-	for _, agent := range []string{"claude", "codex", "pi"} {
-		title := magpieAgentTitle(agent)
-		for _, tc := range []struct {
-			mode, path    string
-			known, saving bool
-			want          string
-		}{
-			{mode: "inject", known: true, want: inject[agent]},
-			{mode: "", known: true, want: inject[agent]},
-			{mode: "unknown", known: true, want: inject[agent]},
-			{mode: "off", known: true, want: "使用 " + title + " 自身的登录与配置"},
-			{mode: "global", known: true, want: "已写入 " + title + " 全局配置，mcode 外启动的 " + title + " 也经 Magpie"},
-			{mode: "global", path: " /tmp/config ", known: true, want: "已写入 /tmp/config，mcode 外启动的 " + title + " 也经 Magpie"},
-			{mode: "global", path: "  ", known: true, want: "已写入 " + title + " 全局配置，mcode 外启动的 " + title + " 也经 Magpie"},
-			{want: "正在加载路由…"},
-			{saving: true, want: "正在切换路由…"},
-			{known: true, saving: true, want: "正在切换路由…"},
-		} {
-			t.Run(agent+"/"+tc.mode+"/"+tc.want, func(t *testing.T) {
-				snapshot := AgentMagpieSetting{Mode: tc.mode, Global: AgentMagpieGlobal{Path: tc.path}}
-				if got := magpieAgentRouteDescription(agent, snapshot, tc.known, tc.saving); got != tc.want {
-					t.Fatalf("说明 = %q，期望 %q", got, tc.want)
-				}
-			})
-		}
-	}
-}
-
 func TestMagpieAgentRouteControl_LoadError(t *testing.T) {
 	fake := NewFakeClient()
 	fake.agentMagpieErr = errors.New("读取失败")

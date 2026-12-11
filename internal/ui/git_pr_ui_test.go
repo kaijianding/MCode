@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"mcode/internal/git"
 	"mcode/internal/testenv"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestGitPRActionsVisible(t *testing.T) {
@@ -333,12 +334,6 @@ func (f *gitPRDialogFake) mergeCallsSnapshot() []gitPRActionCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]gitPRActionCall(nil), f.mergeCalls...)
-}
-
-func (f *gitPRDialogFake) reviewCallsSnapshot() []gitPRActionCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]gitPRActionCall(nil), f.reviewCalls...)
 }
 
 // ReviewGetPR 让 AI 审查后的改动视图能读到 PR 数据，满足 reviewPRClient。

@@ -9,11 +9,12 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/locale"
+	"mcode/internal/providers/agy/accounts"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"mcode/internal/locale"
-	"mcode/internal/providers/agy/accounts"
 )
 
 type providerListEntry struct {
@@ -54,9 +55,6 @@ type providerRowsState struct {
 	savedAt  map[string]time.Time
 	// visionDraft 是 pi 「视觉模型」输入框草稿（其他 Provider 不用）。
 	visionDraft map[string]string
-
-	// showUninstalled 表示「未安装」分组是否展开；默认折叠成一行，搜索时强制展开。
-	showUninstalled bool
 
 	// agyPrintModeConfirmOpen 控制低版本 agy 启用单次输出的风险确认弹窗。
 	agyPrintModeConfirmOpen bool
@@ -636,12 +634,6 @@ func providerRowNotInstalled(st *SettingsState, id string) bool {
 	avail, ok := st.providerRows.available[id]
 	return ok && !avail
 }
-
-const (
-	// Provider 行右侧操作区的固定列宽：快捷按钮、启用开关、展开箭头。
-	// 某个控件不存在时保留等宽占位，使各行的状态与操作列保持对齐。
-	providerSwitchSlotWidth float32 = 36
-)
 
 // providerKind 区分三类 Provider 的状态推导方式：CLI 型（codex/claude 与 CLI harness）
 // 看安装与版本，登录型（agy）看账号，API Key 型看是否已保存 Key。

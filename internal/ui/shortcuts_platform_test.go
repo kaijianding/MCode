@@ -1,7 +1,6 @@
 package mcodeui
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -36,22 +35,6 @@ func TestShortcutDisplay(t *testing.T) {
 	for in := range cases {
 		if got := shortcutDisplay(in); got != in {
 			t.Errorf("darwin: shortcutDisplay(%q) = %q，期望原样", in, got)
-		}
-	}
-}
-
-// TestKbdKeysNonDarwin 验证非 macOS 的键帽按 Ctrl / Shift / 主键拆分。
-func TestKbdKeysNonDarwin(t *testing.T) {
-	withShortcutGOOS(t, "windows")
-	cases := map[string][]string{
-		"Cmd+Shift+P": {"Ctrl", "Shift", "P"},
-		"⌘K":          {"Ctrl", "K"},
-		"⌘1…9":        {"Ctrl", "1…9"},
-		"Esc":         {"Esc"},
-	}
-	for in, want := range cases {
-		if got := kbdKeys(in); !reflect.DeepEqual(got, want) {
-			t.Errorf("kbdKeys(%q) = %q，期望 %q", in, got, want)
 		}
 	}
 }
