@@ -366,6 +366,8 @@ type chatState struct {
 	// approvalsEvents 是 Watch 推送审批列表的次数，用来判断订阅后的补拉结果是否已被推送取代。
 	approvalsEvents uint64
 	threadUsage     ThreadUsage
+	// threadSnapshots 保存切走会话的已加载内容，切回时先显示再后台刷新；由 s.mu 保护。
+	threadSnapshots threadSnapshotCache
 
 	// maxTurnRev/maxTurnValue 缓存“消息里的最大回合号”：swarm 回合完成块的推迟判定每帧都会问，
 	// 按 messagesRev 缓存，避免每帧重新扫一遍全部消息；maxTurnValid 区分“还没算过”。
@@ -1721,6 +1723,10 @@ func (s *chatState) selectThreadState(threadID string, knownEmpty bool, expected
 		oldSnippets = s.editStashSnippets
 	}
 	if oldThreadID != threadID {
+		// 旧会话已成功加载时留一份快照（此刻 s.messages 等尚未清空，加载态与错误也还没被改写）。
+		if oldThreadID != "" && s.timelineLoadingThread != oldThreadID && s.timelineLoadErrors[oldThreadID] == "" && len(s.messages) > 0 {
+			s.threadSnapshots.put(oldThreadID, threadSnapshot{messages: s.messages, approvals: s.approvals, usage: s.threadUsage})
+		}
 		s.stashDraftLocked(oldThreadID, oldText, oldAtts, oldSnippets)
 		s.releaseEmptyProvisionalLocked(oldThreadID, oldText, oldAtts, oldSnippets)
 		stopStewardTaskWatchLocked(s)
@@ -1814,6 +1820,17 @@ func (s *chatState) selectThreadState(threadID string, knownEmpty bool, expected
 	s.retainToolDiffThreadsLocked(threadID)
 	s.approvals = nil
 	s.threadUsage = ThreadUsage{}
+	// 取出（移除）目标会话的快照：命中时直接显示旧内容、不出骨架，后台刷新随后覆盖。
+	snap, restored := s.threadSnapshots.take(threadID)
+	if restored && !knownEmpty {
+		s.messages = snap.messages
+		s.messagesRev++
+		s.approvals = snap.approvals
+		s.threadUsage = snap.usage
+		s.timelineLoadingThread = ""
+	} else {
+		restored = false
+	}
 	s.lastLiveID = ""
 	s.stopping = false
 	s.stoppingSince = time.Time{}
@@ -1821,6 +1838,15 @@ func (s *chatState) selectThreadState(threadID string, knownEmpty bool, expected
 	s.scrollToEndWaiting = false
 	s.scrollToEndPrevUserID = ""
 	s.mu.Unlock()
+	if restored {
+		// 揭示基线较耗时，放在锁外算；切换若已被后续选择取代（watchSeq 变了）就丢弃。
+		baseline := revealBaseline(snap.messages)
+		s.mu.Lock()
+		if !s.closed && s.watchSeq == seq && s.selectedThreadID == threadID {
+			s.revealProgress = baseline
+		}
+		s.mu.Unlock()
+	}
 	if oldThreadID != threadID {
 		// shortcut: 未绑定窗口时没有可见的选择器，跳过全局复位；若出现窗口打开前就需复位的场景再改为延迟到绑定后执行
 		if c := s.uiContext(); c != nil {
@@ -1871,21 +1897,44 @@ func (s *chatState) selectThreadState(threadID string, knownEmpty bool, expected
 		ctx := context.Background()
 
 		if !knownEmpty {
-			historyStart := time.Now()
-			history, hErr := s.client.History(ctx, tid)
-			initialHistoryOnce.Do(func() {
-				ms := time.Since(historyStart).Milliseconds()
-				startuptrace.Mark(fmt.Sprintf("initial history loaded n=%d took=%dms", len(history), ms))
-			})
-
-			approvals, aErr := s.client.Approvals(ctx, tid)
-
-			usage, uErr := s.client.Usage(ctx, tid)
-
+			// 四个请求互不依赖，并发发出；queueChange 仍在 Queue 请求发出前读取。
+			var (
+				wg         sync.WaitGroup
+				history    []Message
+				hErr       error
+				approvals  []Approval
+				aErr       error
+				usage      ThreadUsage
+				uErr       error
+				queueItems []QueuedFollowUp
+				qErr       error
+			)
 			s.mu.Lock()
 			queueChange := s.queueChanges[tid]
 			s.mu.Unlock()
-			queueItems, qErr := s.client.Queue(ctx, tid)
+			wg.Add(4)
+			go func() {
+				defer wg.Done()
+				historyStart := time.Now()
+				history, hErr = s.client.History(ctx, tid)
+				initialHistoryOnce.Do(func() {
+					ms := time.Since(historyStart).Milliseconds()
+					startuptrace.Mark(fmt.Sprintf("initial history loaded n=%d took=%dms", len(history), ms))
+				})
+			}()
+			go func() {
+				defer wg.Done()
+				approvals, aErr = s.client.Approvals(ctx, tid)
+			}()
+			go func() {
+				defer wg.Done()
+				usage, uErr = s.client.Usage(ctx, tid)
+			}()
+			go func() {
+				defer wg.Done()
+				queueItems, qErr = s.client.Queue(ctx, tid)
+			}()
+			wg.Wait()
 
 			// 长会话的整理与揭示基线计算较耗时，放在锁外，避免 UI 线程等 s.mu。
 			var msgs []Message
@@ -4632,6 +4681,7 @@ func (s *chatState) archiveThread(id string) {
 			return
 		}
 		s.mu.Lock()
+		s.threadSnapshots.evict(id)
 		clearedSelection := false
 		if s.selectedThreadID == id {
 			s.selectedThreadID = ""
@@ -4779,6 +4829,7 @@ func (s *chatState) collectThreadFamilyLocked(rootID string) []string {
 
 // dropThreadLocalLocked 从本地会话列表与项目树里移除指定会话。
 func (s *chatState) dropThreadLocalLocked(id string) {
+	s.threadSnapshots.evict(id)
 	for pid, list := range s.threadsByProj {
 		var filtered []Thread
 		for _, th := range list {

@@ -411,6 +411,7 @@ func (s *chatState) bulkArchive(projectID string, threadIDs []string) {
 		targetMap := make(map[string]bool, len(threadIDs))
 		for _, id := range threadIDs {
 			targetMap[id] = true
+			s.threadSnapshots.evict(id)
 		}
 		if list, ok := s.threadsByProj[projectID]; ok {
 			var remaining []Thread
@@ -466,6 +467,7 @@ func (s *chatState) archiveThreadWithUndo(projectID, threadID string) {
 			return
 		}
 		s.mu.Lock()
+		s.threadSnapshots.evict(threadID)
 		if list, ok := s.threadsByProj[projectID]; ok {
 			var remaining []Thread
 			for _, th := range list {

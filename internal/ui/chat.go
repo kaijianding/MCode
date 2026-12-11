@@ -2003,6 +2003,7 @@ func (s *chatState) compactThread(threadID string) {
 		return
 	}
 	dismissCompactSuggestion(s, threadID)
+	s.evictThreadSnapshot(threadID) // 压缩会改写历史，旧快照作废
 	s.setToast(locale.T("cmpChatCompacting"))
 	go func() {
 		if _, err := s.client.Send(context.Background(), threadID, "/compact"); err != nil {
