@@ -44,7 +44,6 @@ import { SettingsRow, SettingsSection, SettingsStackedRow, SettingsSwitch } from
 import { SettingsShell } from './settings/SettingsShell';
 import { DevicesSection } from './settings/DevicesSection';
 import { DeviceAppSection } from './settings/DeviceAppSection';
-import { AboutSection } from './settings/AboutSection';
 import { MemoryProposalSettingsRowView } from './settings/MemoryProposalSettingsRowView';
 import { AttentionSettingsRowView } from './settings/AttentionSettingsRowView';
 import { SETTINGS_ITEMS } from './settings/settingsIndex';
@@ -67,6 +66,10 @@ const SettingsForm = React.lazy(() =>
 );
 const SkillsSettings = React.lazy(() =>
   import('./settings/SkillsSettings').then((module) => ({ default: module.SkillsSettings }))
+);
+// 「关于」页渲染更新日志 markdown，只在打开该设置页时才加载。
+const AboutSection = React.lazy(() =>
+  import('./settings/AboutSection').then((module) => ({ default: module.AboutSection }))
 );
 const MemoryProposalsSheet = React.lazy(() =>
   import('./MemoryProposalsSheet').then((module) => ({ default: module.MemoryProposalsSheet }))
@@ -835,7 +838,11 @@ export const Header: React.FC<HeaderProps> = ({
                   </>
                 );
               case 'about':
-                return <AboutSection />;
+                return (
+                  <LazyBoundary label={t.loadingSettings}>
+                    <AboutSection />
+                  </LazyBoundary>
+                );
               case 'device':
                 return (
                   <>

@@ -26,12 +26,8 @@ import {
   SearchIcon,
   XMarkIcon
 } from './Icons';
-import {
-  BulkThreadsSheet,
-  useBulkThreadsApi,
-  type BulkThreadsAction
-} from './BulkThreadsSheet';
-import { ProjectContextSheet } from './ProjectContextSheet';
+import { useBulkThreadsApi, type BulkThreadsAction } from './bulkThreadsApi';
+import { LazyBoundary } from './LazyFallback';
 import { useAttentionInbox } from '../context/remoteAttentionApi';
 import { useOpenDecisionCount } from '../hooks/useOpenDecisionCount';
 import {
@@ -56,6 +52,14 @@ import { msg } from '../i18n/index';
 import { useMessages } from '../i18n/LanguageProvider';
 import { commonMessages } from '../i18n/messages/common';
 import { threadListMessages } from '../i18n/messages/threadList';
+
+// 批量整理与项目上下文抽屉只在点开时才渲染，做成懒加载，避免把它们（及其依赖的 markdown）带进首屏。
+const BulkThreadsSheet = React.lazy(() =>
+  import('./BulkThreadsSheet').then((module) => ({ default: module.BulkThreadsSheet }))
+);
+const ProjectContextSheet = React.lazy(() =>
+  import('./ProjectContextSheet').then((module) => ({ default: module.ProjectContextSheet }))
+);
 
 // 批量整理完成后提示条的停留时间。
 const BULK_NOTICE_TIMEOUT_MS = 8000;
@@ -1956,22 +1960,26 @@ export const ThreadList: React.FC<ThreadListProps> = ({
       )}
 
       {bulkOpen && projectID && (
-        <BulkThreadsSheet
-          projectID={projectID}
-          onClose={() => setBulkOpen(false)}
-          onDone={(message, undoToken, action) => {
-            setBulkOpen(false);
-            setBulkNotice({ message, undoToken, action });
-          }}
-        />
+        <LazyBoundary variant="sheet">
+          <BulkThreadsSheet
+            projectID={projectID}
+            onClose={() => setBulkOpen(false)}
+            onDone={(message, undoToken, action) => {
+              setBulkOpen(false);
+              setBulkNotice({ message, undoToken, action });
+            }}
+          />
+        </LazyBoundary>
       )}
 
       {contextDocsOpen && (
-        <ProjectContextSheet
-          projectID={projectID}
-          isOpen={contextDocsOpen}
-          onClose={() => setContextDocsOpen(false)}
-        />
+        <LazyBoundary variant="sheet">
+          <ProjectContextSheet
+            projectID={projectID}
+            isOpen={contextDocsOpen}
+            onClose={() => setContextDocsOpen(false)}
+          />
+        </LazyBoundary>
       )}
 
     </div>

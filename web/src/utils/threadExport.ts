@@ -5,7 +5,7 @@
 // 仍然超预算才硬截断。所有渲染函数都是纯函数，不碰 DOM 与网络。
 
 import type { RemoteMediaRef, RemoteProvider, RemoteThreadMessage, RemoteThreadSummary } from '../types/contract';
-import { isHiddenTimelineMessage, type ThreadMessage } from '../components/ThreadTimeline';
+import { isHiddenTimelineMessage, type ThreadMessage } from '../components/timeline/projection';
 import { providerDisplayName } from './modelLabel';
 import { msg } from '../i18n';
 import { logicUtilsMessages } from '../i18n/messages/logicUtils';

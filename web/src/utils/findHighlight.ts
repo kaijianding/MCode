@@ -11,8 +11,8 @@
 // 匹配规则与桌面端 internal/ui/chat_find.go 的 foldFindRune 一致：默认不区分大小写，大小写折叠只用于比较，
 // 返回的偏移永远是可以直接 slice 原文的位置。
 
-import type { ThreadMessage } from '../components/ThreadTimeline';
-import { isHiddenTimelineMessage } from '../components/ThreadTimeline';
+import type { ThreadMessage } from '../components/timeline/projection';
+import { isHiddenTimelineMessage } from '../components/timeline/projection';
 
 /** 一处命中的区间，start/end 是原文的 UTF-16 偏移（end 不含）。 */
 export interface FindRange {

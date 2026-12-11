@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ThreadMessage } from '../components/ThreadTimeline';
-import { isEndedStatus } from '../components/ThreadTimeline';
+import type { ThreadMessage } from '../components/timeline/projection';
+import { isEndedStatus } from '../components/timeline/projection';
 
 export interface UseTurnElapsedSecondsParams {
   threadID: string;

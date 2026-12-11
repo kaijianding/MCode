@@ -1,23 +1,12 @@
 import { SheetFrame } from './sheet/SheetFrame';
 // 移动端批量整理抽屉：按最后活跃时间与置顶/已休眠范围预览命中会话，再批量归档、标为已休眠或标为已读。
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRemoteStatic } from '../context/RemoteContext';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useMessages } from '../i18n/LanguageProvider';
 import { commonMessages } from '../i18n/messages/common';
 import { componentsMessages } from '../i18n/messages/components';
-import type {
-  RemoteThreadsBulkArchiveParams,
-  RemoteThreadsBulkArchiveResult,
-  RemoteThreadsBulkMarkReadParams,
-  RemoteThreadsBulkMarkReadResult,
-  RemoteThreadsBulkPreviewParams,
-  RemoteThreadsBulkPreviewResult,
-  RemoteThreadsBulkMarkDormantParams,
-  RemoteThreadsBulkMarkDormantResult,
-  RemoteThreadsBulkUndoParams,
-  RemoteThreadsBulkUndoResult
-} from '../types/generated';
+import type { RemoteThreadsBulkPreviewResult } from '../types/generated';
+import { useBulkThreadsApi, type BulkThreadsAction } from './bulkThreadsApi';
 import {
   ArchiveBoxIcon,
   CheckCircleIcon,
@@ -25,49 +14,6 @@ import {
   ExclamationTriangleIcon,
   XMarkIcon
 } from './Icons';
-
-export type BulkThreadsAction = 'archive' | 'dormant' | 'markRead';
-
-/** 批量整理依赖的宿主接口，与 McodeRpcClient 上的 threads.bulk.* 一一对应。 */
-export interface BulkThreadsApi {
-  previewBulkThreads: (params: RemoteThreadsBulkPreviewParams) => Promise<RemoteThreadsBulkPreviewResult>;
-  archiveBulkThreads: (params: RemoteThreadsBulkArchiveParams) => Promise<RemoteThreadsBulkArchiveResult>;
-  markDormantBulkThreads: (params: RemoteThreadsBulkMarkDormantParams) => Promise<RemoteThreadsBulkMarkDormantResult>;
-  markBulkThreadsRead: (params: RemoteThreadsBulkMarkReadParams) => Promise<RemoteThreadsBulkMarkReadResult>;
-  undoBulkThreads: (params: RemoteThreadsBulkUndoParams) => Promise<RemoteThreadsBulkUndoResult>;
-}
-
-/**
- * 批量整理依赖 RemoteContext 暴露的 threads.bulk.* 接口；
- * 宿主声明 threads.bulk.preview 能力时才视为可用。
- */
-export function useBulkThreadsApi(): BulkThreadsApi | null {
-  const {
-    capabilities,
-    previewBulkThreads,
-    archiveBulkThreads,
-    markDormantBulkThreads,
-    markBulkThreadsRead,
-    undoBulkThreads
-  } = useRemoteStatic();
-  return useMemo(() => {
-    if (!capabilities?.methods.includes('threads.bulk.preview')) return null;
-    return {
-      previewBulkThreads,
-      archiveBulkThreads,
-      markDormantBulkThreads,
-      markBulkThreadsRead,
-      undoBulkThreads
-    };
-  }, [
-    capabilities,
-    previewBulkThreads,
-    archiveBulkThreads,
-    markDormantBulkThreads,
-    markBulkThreadsRead,
-    undoBulkThreads
-  ]);
-}
 
 export interface BulkThreadsSheetProps {
   projectID: string;
