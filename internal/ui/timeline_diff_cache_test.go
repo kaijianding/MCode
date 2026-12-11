@@ -237,6 +237,22 @@ func TestToolDiffSwitchBackMarksChangedTurnsStale(t *testing.T) {
 		t.Fatalf("会话 %s 历史未加载完成", tid)
 	}
 
+	// 有快照的会话切回时不设 timelineLoadingThread，需等后台 History 刷新对账后 lastSeen 被清理。
+	waitReconciled := func(tid string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			s.mu.Lock()
+			_, pending := s.toolDiff.lastSeen[tid]
+			s.mu.Unlock()
+			if !pending {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("会话 %s 切回后历史刷新未对账", tid)
+	}
+
 	s.selectThread("tA")
 	waitLoaded("tA")
 
@@ -254,6 +270,7 @@ func TestToolDiffSwitchBackMarksChangedTurnsStale(t *testing.T) {
 
 	s.selectThread("tA")
 	waitLoaded("tA")
+	waitReconciled("tA")
 
 	s.mu.Lock()
 	e1 := s.toolDiff.entries["tA|turn-1"]
@@ -278,6 +295,7 @@ func TestToolDiffSwitchBackMarksChangedTurnsStale(t *testing.T) {
 
 	s.selectThread("tA")
 	waitLoaded("tA")
+	waitReconciled("tA")
 
 	s.mu.Lock()
 	e1AfterRollback := s.toolDiff.entries["tA|turn-1"]

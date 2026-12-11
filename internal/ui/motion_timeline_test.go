@@ -108,7 +108,7 @@ func TestMotionTimelineSkeletonDisappears(t *testing.T) {
 			renderTimelineSkeletonLayer(s, "motion-skeleton", false)
 		})
 	}, 300, 200, ui.TesterOptions{ReduceMotion: true})
-	tester.Frame()
+	tester.Advance(skeletonShowDelay + motionFast)
 	before := append([]byte(nil), tester.Image().Pix...)
 	s.timelineLoadingThread = ""
 	s.publishTimeline()

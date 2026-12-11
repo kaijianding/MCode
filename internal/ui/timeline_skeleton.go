@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -77,7 +78,10 @@ func renderTimelineSkeleton() {
 		})
 }
 
-// renderTimelineSkeletonLayer 在聊天区顶部铺骨架层；数据落地后用 motionFast 淡出。
+// skeletonShowDelay 是加载持续多久之后才淡入骨架：已缓存或很快加载完的会话不闪骨架。
+const skeletonShowDelay = 150 * time.Millisecond
+
+// renderTimelineSkeletonLayer 在聊天区顶部铺骨架层；加载超过 skeletonShowDelay 才淡入，数据落地后用 motionFast 立即淡出。
 // 骨架是绝对定位的 PassThrough 层，不参与布局、不改变已有滚动位置。
 func renderTimelineSkeletonLayer(s *chatState, threadID string, hasMessages bool) {
 	isVisible := func() bool {
@@ -102,24 +106,24 @@ func renderTimelineSkeletonLayer(s *chatState, threadID string, hasMessages bool
 		return !hasError && !curHasMsgs && loading
 	}
 
-	initAlpha := float32(0)
-	if ui.Untrack(isVisible) {
-		initAlpha = 1
-	}
-	alphaAnim := ui.NewAnimated(initAlpha, ui.Animation{Duration: motionFast, Ease: motionEaseStandard})
+	alphaAnim := ui.NewAnimated(0, ui.Animation{Duration: motionFast, Ease: motionEaseStandard})
 	ui.Watch(isVisible, func(show, _ bool) {
-		target := float32(0)
-		if show {
-			target = 1
-		}
-		if reduceMotionPeek() {
-			alphaAnim.Jump(target)
-		} else {
-			alphaAnim.Set(target)
+		switch {
+		case show:
+			// 减少动效时 Animate 会无视 Delay 直接落值；NonMotion + 1ms 保留延迟，到点近似直接跳变。
+			in := ui.Animation{Duration: motionFast, Ease: motionEaseStandard, Delay: skeletonShowDelay, NonMotion: true}
+			if reduceMotionPeek() {
+				in.Duration = time.Millisecond
+			}
+			alphaAnim.Animate(1, in)
+		case reduceMotionPeek():
+			alphaAnim.Jump(0)
+		default:
+			alphaAnim.Set(0)
 		}
 	})
 
-	ui.Show(func() bool { return isVisible() || alphaAnim.Get() > 0.01 }, func() {
+	ui.Show(func() bool { return alphaAnim.Get() > 0.01 }, func() {
 		ui.Column().Key("timeline-skeleton-layer").
 			Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Padding(Space5, Space7), style.Opacity(func() float32 { return float32(alphaAnim.Get()) })).
 			PassThrough(true).
