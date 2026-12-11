@@ -159,6 +159,8 @@ func syncExtensionsTab(st *SettingsState) extensionsTab {
 	if st == nil {
 		return extensionsTabSkills
 	}
+	// openArtifactSectionVisible 内部会取 st.mu，必须在加锁前调用，否则自死锁。
+	artifactVisible := openArtifactSectionVisible(st)
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if tab, ok := extensionsTabForRowID(st.jumpToItemID); ok {
@@ -166,7 +168,10 @@ func syncExtensionsTab(st *SettingsState) extensionsTab {
 	} else if tab, ok := extensionsTabForRowID(st.highlightItemID); ok {
 		st.extensionsTab = tab
 	}
-	st.extensionsTab = extensionsTabValidFor(st, st.extensionsTab)
+	st.extensionsTab = extensionsTabValid(st.extensionsTab)
+	if st.extensionsTab == extensionsTabArtifact && !artifactVisible {
+		st.extensionsTab = extensionsTabSkills
+	}
 	return st.extensionsTab
 }
 

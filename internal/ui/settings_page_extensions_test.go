@@ -720,3 +720,29 @@ func TestExtensionsAllScopeHidesEmptyProjects(t *testing.T) {
 		t.Fatalf("单项目筛选后应显示 EmptyProj 分组与紧凑空态: %v", tt.Texts())
 	}
 }
+
+func TestSyncExtensionsTabArtifactNoDeadlock(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		client Client
+		want   extensionsTab
+	}{
+		{"支持 OpenArtifact", &fakeOpenArtifactClient{FakeClient: NewFakeClient()}, extensionsTabArtifact},
+		{"不支持 OpenArtifact", NewFakeClient(), extensionsTabSkills},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newOpenArtifactTestState(t, tc.client)
+			st.extensionsTab = extensionsTabArtifact
+			done := make(chan extensionsTab, 1)
+			go func() { done <- syncExtensionsTab(st) }()
+			select {
+			case got := <-done:
+				if got != tc.want {
+					t.Fatalf("syncExtensionsTab = %v，期望 %v", got, tc.want)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("deadlock")
+			}
+		})
+	}
+}
