@@ -66,7 +66,6 @@ func scaledFont(size float32) float32  { return chatFont(size) }
 func scaledFontPeek(size float32) float32 {
 	return size * (float32(currentThemeFontsPeek().conversation) / 100)
 }
-func textScaleFactor() float32  { return chatScaleFactor() }
 func codeFontSize() float32     { return float32(currentThemeFonts().code) }
 func codeFontSizePeek() float32 { return float32(currentThemeFontsPeek().code) }
 func terminalFontSize() int     { return currentThemeFonts().terminal }

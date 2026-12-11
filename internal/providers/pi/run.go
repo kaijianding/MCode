@@ -20,6 +20,7 @@ import (
 
 	"mcode/internal/harness"
 	"mcode/internal/locale"
+	"mcode/internal/magpieinject"
 	"mcode/internal/procattr"
 	"mcode/internal/procutil"
 	"mcode/internal/providers/loginenv"
@@ -358,7 +359,7 @@ func (h *Harness) startProc(turn harness.Turn, spec launchSpec) (*proc, error) {
 	extraEnv = append(extraEnv, GateEnvVar+"="+opts.GatePath)
 	// 桥路径一并注入：vision 子进程要用它重新加载同一个桥，Magpie 路由的模型才找得到。
 	extraEnv = append(extraEnv, magpieEnvPairs(spec.magpieEnv, spec.magpieBridge)...)
-	cmd.Env = withLoopbackNoProxy(withNodeEnvProxy(buildEnv(baseEnv, turn.WorkDir, extraEnv)))
+	cmd.Env = magpieinject.WithLoopbackNoProxy(withNodeEnvProxy(buildEnv(baseEnv, turn.WorkDir, extraEnv)))
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

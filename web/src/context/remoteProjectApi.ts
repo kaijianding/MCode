@@ -26,9 +26,6 @@ export type {
   RemoteProjectExtValidateResult
 };
 
-/** projects.listDir 返回的单个子目录。 */
-export type RemoteProjectDirEntry = RemoteProjectExtListDirResult['entries'][number];
-
 /** 项目摘要：与 projects.list 共用的 RemoteProjectSummary 同名类型，换个名字导出。 */
 export type RemoteProjectExtSummary = RemoteProjectSummary;
 

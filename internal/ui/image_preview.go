@@ -240,12 +240,6 @@ func installImagePreviewHooksWithBaseDir(o *markdown.Options, s *chatState, base
 	o.Block = imagePreviewBlockHookWithBaseDir(s, baseDir, o.Block)
 }
 
-// imagePreviewBlockHook 把原 Block 钩子包一层：只有「整段仅含图片」且其中有可加载的本地图片
-// （或含行内 <img> HTML）时才交给自己渲染，其余块先交给原钩子，仍不接管时返回 false 交给默认渲染。
-func imagePreviewBlockHook(s *chatState, prev func(d *parser.Document, i int) bool) func(d *parser.Document, i int) bool {
-	return imagePreviewBlockHookWithBaseDir(s, "", prev)
-}
-
 func imagePreviewBlockHookWithBaseDir(s *chatState, baseDir string, prev func(d *parser.Document, i int) bool) func(d *parser.Document, i int) bool {
 	return func(d *parser.Document, i int) bool {
 		if prev != nil && prev(d, i) {
@@ -348,15 +342,6 @@ func collectParagraphImages(d *parser.Document, i int, baseDir string, dark bool
 		return nil, false, false
 	}
 	return items, hasInlineHTML, len(items) > 0
-}
-
-// renderImageParagraph 渲染只有图片的段落：提取段落内图片后复用 renderMarkdownImages 绘制。
-func renderImageParagraph(s *chatState, d *parser.Document, i int) {
-	items, _, ok := collectParagraphImages(d, i, "", isDarkPeek())
-	if !ok {
-		return
-	}
-	renderMarkdownImages(s, items)
 }
 
 // renderMarkdownImages 渲染一组图片：与 markdown 包 images 一致（Wrap 的 Row、

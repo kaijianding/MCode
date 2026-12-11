@@ -10,9 +10,6 @@ import (
 	"mcode/internal/locale"
 )
 
-// stewardDefaultName 是总管的默认名：客户端没给出昵称（或客户端还不支持身份接口）时用它。
-const stewardDefaultName = "总管"
-
 // stewardName 返回句子里点名用的名字：昵称为空（或只有空白）时用默认名「总管」，否则用昵称原文。
 func stewardName(nickname string) string {
 	if name := strings.TrimSpace(nickname); name != "" {

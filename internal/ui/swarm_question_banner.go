@@ -586,11 +586,6 @@ func swarmQuestionBannerFullSummary(h SwarmBee) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// swarmQuestionBannerSummary 生成一行摘要：「<名字> 在提问：<题干>」，多题时补题数。
-func swarmQuestionBannerSummary(h SwarmBee) string {
-	return swarmQuestionSingleLine(swarmQuestionBannerFullSummary(h), swarmQuestionBannerMaxRunes)
-}
-
 // swarmQuestionAutoForwardHint 返回自动转交倒计时文案；未开启自动转交或已转交时返回空。
 func swarmQuestionAutoForwardHint(q *SwarmBeeQuestion, now time.Time) string {
 	if q == nil || q.Forwarded || q.AutoForwardAt.IsZero() {

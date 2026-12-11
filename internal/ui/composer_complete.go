@@ -1425,9 +1425,6 @@ const composerCompleteEmptyH = 44
 // composerCompleteFooterH 是键位页脚行高，不含顶部 1pt 分隔线。
 const composerCompleteFooterH = 24
 
-// composerCompleteHeadH 是 '$' 分段标签顶栏高度估值（ControlSM + 上下内距 + 分隔线）。
-const composerCompleteHeadH = ControlSM + Space2 + Space1 + Hairline
-
 // composerCompletePreviewH 是底部选中项预览条高度估值（单行文字 + 上下内距 + 分隔线）。
 const composerCompletePreviewH = ControlMD + Hairline
 
@@ -1553,13 +1550,6 @@ func resetCompletionLevelKey() {
 	completionLevel.Lock()
 	completionLevel.key = ""
 	completionLevel.Unlock()
-}
-
-// completionLevelRun 返回当前层级切换序号。
-func completionLevelRun() uint64 {
-	completionLevel.Lock()
-	defer completionLevel.Unlock()
-	return completionLevel.run
 }
 
 // copyMarkdownRequest 是一条待执行的「复制会话 Markdown」请求。

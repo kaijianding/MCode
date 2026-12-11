@@ -210,19 +210,9 @@ func personaWebURLNeedsHTTPSWarning(raw string) bool {
 	return true
 }
 
-func (st *SettingsState) customEndpointsClient() Client {
-	st.mu.Lock()
-	chat := st.chat
-	st.mu.Unlock()
-	if chat != nil {
-		return chat.client
-	}
-	return nil
-}
-
 // refreshProviderCatalogAsync 在存在客户端时异步刷新模型目录缓存。
 func refreshProviderCatalogAsync(st *SettingsState) {
-	if client := st.agyClient(); client != nil {
+	if client := st.chatClient(); client != nil {
 		go refreshCustomEndpointProviders(st, client)
 	}
 }
@@ -257,7 +247,7 @@ func refreshCustomEndpointProviders(st *SettingsState, client Client) {
 
 // loadCustomEndpoints 异步加载自定义端点列表。
 func loadCustomEndpoints(st *SettingsState) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -293,7 +283,7 @@ func loadCustomEndpoints(st *SettingsState) {
 
 // saveCustomEndpoint 异步保存当前编辑的端点（新建或更新）。
 func saveCustomEndpoint(st *SettingsState) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -354,7 +344,7 @@ func saveCustomEndpoint(st *SettingsState) {
 
 // deleteCustomEndpoint 异步删除指定端点。
 func deleteCustomEndpoint(st *SettingsState, id string) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -418,7 +408,7 @@ func deleteCustomEndpoint(st *SettingsState, id string) {
 
 // toggleCustomEndpointEnabled 异步切换端点启用状态。
 func toggleCustomEndpointEnabled(st *SettingsState, ep CustomEndpoint, enabled bool) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -496,7 +486,7 @@ func toggleCustomEndpointEnabled(st *SettingsState, ep CustomEndpoint, enabled b
 
 // testCustomEndpoint 异步测试端点连通性。
 func testCustomEndpoint(st *SettingsState) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -532,7 +522,7 @@ func testCustomEndpoint(st *SettingsState) {
 // testMagpiePersonas 异步测试当前表单的 Magpie 人设来源，不保存配置。
 // ep 用表单草稿组装，webKey 取编辑草稿（为空时后端回落已保存的 web 管理密钥）。
 func testMagpiePersonas(st *SettingsState) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -568,7 +558,7 @@ func testMagpiePersonas(st *SettingsState) {
 
 // loadMagpieQuotaProviders 异步读取 Magpie 端点卡片上出现的供应商列表。
 func loadMagpieQuotaProviders(st *SettingsState, endpointID string) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil || strings.TrimSpace(endpointID) == "" {
 		return
 	}
@@ -1694,7 +1684,7 @@ func presetProviderItems(list []ProviderSetting) []ProviderSetting {
 
 // loadPresetProviders 异步加载 API 预设供应商列表。
 func loadPresetProviders(st *SettingsState) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -1726,7 +1716,7 @@ func loadPresetProviders(st *SettingsState) {
 // savePresetProvider 异步保存预设供应商的 BaseURL、模型与可选的新 API Key；
 // 地址、模型与密钥在点击保存时读取草稿；密钥留空时保留已保存的值。
 func savePresetProvider(st *SettingsState, s ProviderSetting) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -1777,7 +1767,7 @@ func savePresetProvider(st *SettingsState, s ProviderSetting) {
 
 // togglePresetProviderEnabled 异步切换预设供应商启用状态（apiKey 传空表示保留已保存的 Key）。
 func togglePresetProviderEnabled(st *SettingsState, s ProviderSetting, enabled bool) {
-	client := st.customEndpointsClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}

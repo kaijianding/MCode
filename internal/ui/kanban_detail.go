@@ -74,15 +74,6 @@ func (s *chatState) closeTaskDetail() {
 	s.invalidateKanban()
 }
 
-// renderTaskDetail 使用与宽屏详情栏相同的内容构建窄屏 sheet。
-func renderTaskDetail(s *chatState, ks *kanbanState) {
-	renderTaskDetailDrawerSheet(taskDetailDrawerSheetOpts{
-		SheetKey: "kanban-detail-sheet",
-		OnClose:  s.closeTaskDetail,
-		Content:  func() { renderTaskDetailContent(s, ks) },
-	})
-}
-
 func kanbanDetailTaskSnapshot(s *chatState, ks *kanbanState) (taskID, threadID string, revision int, tab string, loading bool, detailErr, diffErr string, messages []Message, detailReview *changeReviewState, files []git.FileDiff, truncated, conflict, boardLoading bool, boardErr, goalBack string, tasks []KanbanTask, goals []KanbanGoal, task *KanbanTask) {
 	kanbanMu.Lock()
 	taskID, threadID, revision = ks.detailTaskID, ks.detailThreadID, ks.detailRevision

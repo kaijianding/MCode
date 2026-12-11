@@ -154,12 +154,6 @@ func diffPaneOpen(s *chatState) bool {
 	return inspectorPaneOpen(s, sidePaneGitID)
 }
 
-func closeDiffPanelPane(s *chatState) {
-	if inspectorPaneOpen(s, sidePaneGitID) {
-		inspectorClose(s)
-	}
-}
-
 // isOpenNow 在面板自己的锁内读取展开状态。
 func (p *sidePane) isOpenNow(s *chatState) bool {
 	return inspectorPaneOpen(s, p.id)
@@ -793,40 +787,6 @@ func setSidePaneWidthPreferences(s *chatState, widths map[string]float32) {
 		sidePanePrefs[s] = cp
 	}
 	sidePanePrefsMu.Unlock()
-}
-
-// sidePaneInitialWidth 返回面板首次创建状态时应使用的宽度：把偏好宽度夹取到该面板范围内，
-// 没有偏好或偏好过窄（小于最小值）时用默认宽度。
-func sidePaneInitialWidth(s *chatState, id string, minWidth, defaultWidth, maxWidth float32) float32 {
-	sidePanePrefsMu.Lock()
-	w := sidePanePrefs[s][id]
-	sidePanePrefsMu.Unlock()
-	if w <= 0 || w < minWidth {
-		return defaultWidth
-	}
-	if w > maxWidth {
-		return maxWidth
-	}
-	return w
-}
-
-// sidePaneWidthsForPersist 返回写盘用的各面板宽度（在各自面板锁内读取），
-// 从未创建过状态的面板不记录（保持 nil，避免把默认宽度固化成偏好）。
-func sidePaneWidthsForPersist(s *chatState) map[string]float32 {
-	if s == nil {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := inspectorExistingSessionLocked(s, s.selectedThreadID)
-	if st == nil {
-		return nil
-	}
-	widths := make(map[string]float32, len(sidePanes))
-	for _, p := range sidePanes {
-		widths[p.id] = st.Width
-	}
-	return widths
 }
 
 // releaseSidePanePreferences 在窗口关闭时清掉宽度偏好，避免按 chatState 累积。

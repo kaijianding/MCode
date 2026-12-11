@@ -583,22 +583,6 @@ func renderKanbanNewGoalSheet(s *chatState) {
 	})
 }
 
-// kanbanGoalOptionPill 渲染目标弹窗里的选项胶囊，只做展示。
-func kanbanGoalOptionPill(key, label string, on bool) {
-	tone := ToneNeutral
-	if on {
-		tone = ToneAccent
-	}
-	Capsule(CapsuleProps{
-		Key:      key,
-		Text:     label,
-		Icon:     IconCheck(),
-		Tone:     tone,
-		Size:     ControlSM,
-		Selected: func() bool { return on },
-	})
-}
-
 // submitKanbanNewGoal 校验并提交新建目标。
 func submitKanbanNewGoal(s *chatState) {
 	ks := getKanbanState(s)

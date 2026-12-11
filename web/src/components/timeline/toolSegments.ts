@@ -9,12 +9,6 @@ import type { ThreadMessage } from './projection';
  * Web 端回合折叠内部只做一级：按连续活动行分段，每段一个可折叠组头。
  */
 
-/** 段内一个节拍：段首与段尾（不含）在组内条目里的下标（对齐桌面端 timelineGroupSegment）。 */
-export interface GroupSegment {
-  start: number;
-  end: number;
-}
-
 /** 回合折叠内部的一段：连续工具/思考条目，或一条无法成组的单独条目。 */
 export interface ToolSegment {
   /** 段内第一条条目的 ID：作为开合状态的稳定 key，流式更新时不变 */
@@ -42,27 +36,6 @@ export function isToolCallEntry(message: ThreadMessage): boolean {
 /** 是否是活动行：工具调用或思考（对齐桌面端 isActivityMessage）。 */
 export function isActivityEntry(message: ThreadMessage): boolean {
   return isToolCallEntry(message) || isReasoningEntry(message);
-}
-
-/**
- * 把一组活动条目切成节拍（对齐桌面端 groupSegments）：一条思考加上它后面紧跟的所有连续
- * 工具调用为一段，直到下一条思考（或组结束）为止；组开头没有前置思考的工具单独成一段。
- */
-export function groupSegments(run: ThreadMessage[]): GroupSegment[] {
-  const segments: GroupSegment[] = [];
-  for (let index = 0; index < run.length; ) {
-    const start = index;
-    if (isReasoningEntry(run[index])) index += 1;
-    while (index < run.length && !isReasoningEntry(run[index]) && isToolCallEntry(run[index])) {
-      index += 1;
-    }
-    if (index === start) {
-      // 既不是思考行也不是工具行（不应出现）：单独成段，避免死循环
-      index += 1;
-    }
-    segments.push({ start, end: index });
-  }
-  return segments;
 }
 
 /**

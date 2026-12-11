@@ -28,11 +28,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var (
-	iconCacheMu sync.RWMutex
-	iconCache   = make(map[string]*ui.SVG)
-)
-
 // icons_assets 收录 provider 品牌图标：主体来自 Simple Icons（CC0-1.0），部分取自厂商官方公开的
 // 品牌资源，无公开矢量源者用 mcode 原创字母 monogram；逐项来源见 docs/THIRD_PARTY_NOTICES.md。
 //
@@ -69,93 +64,90 @@ func parseLucideSVG(content string) *ui.SVG {
 
 // 预定义 Lucide 图标的 path/element 内容，均来自 lucide-static 原文（只做颜色/属性兼容处理）
 const (
-	svgPathSearch          = `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>`
-	svgPathBell            = `<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>`
-	svgPathFolder          = `<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>`
-	svgPathFolderOpen      = `<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>`
-	svgPathPlus            = `<path d="M5 12h14"/><path d="M12 5v14"/>`
-	svgPathSquarePen       = `<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>`
-	svgPathSettings        = `<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>`
-	svgPathMoreHorizontal  = `<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>`
-	svgPathCircleEllipsis  = `<circle cx="12" cy="12" r="10"/><path d="M17 12h.01"/><path d="M12 12h.01"/><path d="M7 12h.01"/>`
-	svgPathChevronRight    = `<path d="m9 18 6-6-6-6"/>`
-	svgPathChevronDown     = `<path d="m6 9 6 6 6-6"/>`
-	svgPathX               = `<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`
-	svgPathArrowLeft       = `<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>`
-	svgPathPaperclip       = `<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>`
-	svgPathArrowUp         = `<path d="M12 19L12 5M5 12L12 5L19 12"/>`
-	svgPathSquare          = `<rect width="18" height="18" x="3" y="3" rx="2"/>`
-	svgPathCheck           = `<path d="M20 6 9 17l-5-5"/>`
-	svgPathAlertTriangle   = `<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/>`
-	svgPathTerminal        = `<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>`
-	svgPathGlobe           = `<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>`
-	svgPathFile            = `<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>`
-	svgPathBrain           = `<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M12 18v4"/>`
-	svgPathWrench          = `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>`
-	svgPathHammer          = `<path d="m15 12-8.373 8.373a1 1 0 1 1-3-3L12 9"/><path d="m18 15 4-4"/><path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172V7l-2.26-2.26a6 6 0 0 0-4.202-1.756L9 2.96l.92.82A6.18 6.18 0 0 1 12 8.4V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5"/>`
-	svgPathGitBranch       = `<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>`
-	svgPathCopy            = `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`
-	svgPathArrowDownCircle = `<circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="m8 12 4 4 4-4"/>`
+	svgPathSearch         = `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>`
+	svgPathBell           = `<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>`
+	svgPathFolder         = `<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>`
+	svgPathFolderOpen     = `<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>`
+	svgPathPlus           = `<path d="M5 12h14"/><path d="M12 5v14"/>`
+	svgPathSquarePen      = `<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>`
+	svgPathSettings       = `<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>`
+	svgPathMoreHorizontal = `<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>`
+	svgPathCircleEllipsis = `<circle cx="12" cy="12" r="10"/><path d="M17 12h.01"/><path d="M12 12h.01"/><path d="M7 12h.01"/>`
+	svgPathChevronRight   = `<path d="m9 18 6-6-6-6"/>`
+	svgPathChevronDown    = `<path d="m6 9 6 6 6-6"/>`
+	svgPathX              = `<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`
+	svgPathArrowLeft      = `<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>`
+	svgPathPaperclip      = `<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>`
+	svgPathArrowUp        = `<path d="M12 19L12 5M5 12L12 5L19 12"/>`
+	svgPathSquare         = `<rect width="18" height="18" x="3" y="3" rx="2"/>`
+	svgPathCheck          = `<path d="M20 6 9 17l-5-5"/>`
+	svgPathAlertTriangle  = `<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/>`
+	svgPathTerminal       = `<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>`
+	svgPathGlobe          = `<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>`
+	svgPathFile           = `<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>`
+	svgPathBrain          = `<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M12 18v4"/>`
+	svgPathWrench         = `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>`
+	svgPathHammer         = `<path d="m15 12-8.373 8.373a1 1 0 1 1-3-3L12 9"/><path d="m18 15 4-4"/><path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172V7l-2.26-2.26a6 6 0 0 0-4.202-1.756L9 2.96l.92.82A6.18 6.18 0 0 1 12 8.4V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5"/>`
+	svgPathGitBranch      = `<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>`
+	svgPathCopy           = `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`
 )
 
 var (
-	iconSearch          = parseLucideSVG(svgPathSearch)
-	iconBell            = parseLucideSVG(svgPathBell)
-	iconFolder          = parseLucideSVG(svgPathFolder)
-	iconFolderOpen      = parseLucideSVG(svgPathFolderOpen)
-	iconPlus            = parseLucideSVG(svgPathPlus)
-	iconSquarePen       = parseLucideSVG(svgPathSquarePen)
-	iconSettings        = parseLucideSVG(svgPathSettings)
-	iconMoreHorizontal  = parseLucideSVG(svgPathMoreHorizontal)
-	iconChevronRight    = parseLucideSVG(svgPathChevronRight)
-	iconChevronDown     = parseLucideSVG(svgPathChevronDown)
-	iconX               = parseLucideSVG(svgPathX)
-	iconArrowLeft       = parseLucideSVG(svgPathArrowLeft)
-	iconPaperclip       = parseLucideSVG(svgPathPaperclip)
-	iconArrowUp         = parseLucideSVG(svgPathArrowUp)
-	iconSquare          = parseLucideSVG(svgPathSquare)
-	iconCheck           = parseLucideSVG(svgPathCheck)
-	iconAlertTriangle   = parseLucideSVG(svgPathAlertTriangle)
-	iconTerminal        = parseLucideSVG(svgPathTerminal)
-	iconGlobe           = parseLucideSVG(svgPathGlobe)
-	iconFile            = parseLucideSVG(svgPathFile)
-	iconBrain           = parseLucideSVG(svgPathBrain)
-	iconWrench          = parseLucideSVG(svgPathWrench)
-	iconHammer          = parseLucideSVG(svgPathHammer)
-	iconGitBranch       = parseLucideSVG(svgPathGitBranch)
-	iconCopy            = parseLucideSVG(svgPathCopy)
-	iconArrowDownCircle = parseLucideSVG(svgPathArrowDownCircle)
+	iconSearch         = parseLucideSVG(svgPathSearch)
+	iconBell           = parseLucideSVG(svgPathBell)
+	iconFolder         = parseLucideSVG(svgPathFolder)
+	iconFolderOpen     = parseLucideSVG(svgPathFolderOpen)
+	iconPlus           = parseLucideSVG(svgPathPlus)
+	iconSquarePen      = parseLucideSVG(svgPathSquarePen)
+	iconSettings       = parseLucideSVG(svgPathSettings)
+	iconMoreHorizontal = parseLucideSVG(svgPathMoreHorizontal)
+	iconChevronRight   = parseLucideSVG(svgPathChevronRight)
+	iconChevronDown    = parseLucideSVG(svgPathChevronDown)
+	iconX              = parseLucideSVG(svgPathX)
+	iconArrowLeft      = parseLucideSVG(svgPathArrowLeft)
+	iconPaperclip      = parseLucideSVG(svgPathPaperclip)
+	iconArrowUp        = parseLucideSVG(svgPathArrowUp)
+	iconSquare         = parseLucideSVG(svgPathSquare)
+	iconCheck          = parseLucideSVG(svgPathCheck)
+	iconAlertTriangle  = parseLucideSVG(svgPathAlertTriangle)
+	iconTerminal       = parseLucideSVG(svgPathTerminal)
+	iconGlobe          = parseLucideSVG(svgPathGlobe)
+	iconFile           = parseLucideSVG(svgPathFile)
+	iconBrain          = parseLucideSVG(svgPathBrain)
+	iconWrench         = parseLucideSVG(svgPathWrench)
+	iconHammer         = parseLucideSVG(svgPathHammer)
+	iconGitBranch      = parseLucideSVG(svgPathGitBranch)
+	iconCopy           = parseLucideSVG(svgPathCopy)
 )
 
 // 各图标快捷导出函数
-func IconArrowDownCircle() *ui.SVG { return iconArrowDownCircle }
-func IconSearch() *ui.SVG          { return iconSearch }
-func IconBell() *ui.SVG            { return iconBell }
-func IconFolder() *ui.SVG          { return iconFolder }
-func IconFolderOpen() *ui.SVG      { return iconFolderOpen }
-func IconPlus() *ui.SVG            { return iconPlus }
-func IconSquarePen() *ui.SVG       { return iconSquarePen }
-func IconSettings() *ui.SVG        { return iconSettings }
-func IconMoreHorizontal() *ui.SVG  { return iconMoreHorizontal }
-func IconChevronRight() *ui.SVG    { return iconChevronRight }
-func IconChevronDown() *ui.SVG     { return iconChevronDown }
-func IconX() *ui.SVG               { return iconX }
-func IconArrowLeft() *ui.SVG       { return iconArrowLeft }
-func IconArrowRight() *ui.SVG      { return iconArrowRight }
-func IconPaperclip() *ui.SVG       { return iconPaperclip }
-func IconArrowUp() *ui.SVG         { return iconArrowUp }
-func IconSend() *ui.SVG            { return iconSend }
-func IconSquare() *ui.SVG          { return iconSquare }
-func IconCheck() *ui.SVG           { return iconCheck }
-func IconAlertTriangle() *ui.SVG   { return iconAlertTriangle }
-func IconTerminal() *ui.SVG        { return iconTerminal }
-func IconGlobe() *ui.SVG           { return iconGlobe }
-func IconFile() *ui.SVG            { return iconFile }
-func IconBrain() *ui.SVG           { return iconBrain }
-func IconWrench() *ui.SVG          { return iconWrench }
-func IconHammer() *ui.SVG          { return iconHammer }
-func IconGitBranch() *ui.SVG       { return iconGitBranch }
-func IconCopy() *ui.SVG            { return iconCopy }
+func IconSearch() *ui.SVG         { return iconSearch }
+func IconBell() *ui.SVG           { return iconBell }
+func IconFolder() *ui.SVG         { return iconFolder }
+func IconFolderOpen() *ui.SVG     { return iconFolderOpen }
+func IconPlus() *ui.SVG           { return iconPlus }
+func IconSquarePen() *ui.SVG      { return iconSquarePen }
+func IconSettings() *ui.SVG       { return iconSettings }
+func IconMoreHorizontal() *ui.SVG { return iconMoreHorizontal }
+func IconChevronRight() *ui.SVG   { return iconChevronRight }
+func IconChevronDown() *ui.SVG    { return iconChevronDown }
+func IconX() *ui.SVG              { return iconX }
+func IconArrowLeft() *ui.SVG      { return iconArrowLeft }
+func IconArrowRight() *ui.SVG     { return iconArrowRight }
+func IconPaperclip() *ui.SVG      { return iconPaperclip }
+func IconArrowUp() *ui.SVG        { return iconArrowUp }
+func IconSend() *ui.SVG           { return iconSend }
+func IconSquare() *ui.SVG         { return iconSquare }
+func IconCheck() *ui.SVG          { return iconCheck }
+func IconAlertTriangle() *ui.SVG  { return iconAlertTriangle }
+func IconTerminal() *ui.SVG       { return iconTerminal }
+func IconGlobe() *ui.SVG          { return iconGlobe }
+func IconFile() *ui.SVG           { return iconFile }
+func IconBrain() *ui.SVG          { return iconBrain }
+func IconWrench() *ui.SVG         { return iconWrench }
+func IconHammer() *ui.SVG         { return iconHammer }
+func IconGitBranch() *ui.SVG      { return iconGitBranch }
+func IconCopy() *ui.SVG           { return iconCopy }
 
 // IconByName 按名称动态查找或获取图标（支持连字符与下划线命名，如 "square-pen" 或 "square_pen"）。
 func IconByName(name string) *ui.SVG {
@@ -721,10 +713,8 @@ func IconStarFilled() *ui.SVG { return iconStarFilled }
 func IconEye() *ui.SVG          { return iconEye }
 func IconHandRaised() *ui.SVG   { return iconHandRaised }
 func IconPencilLine() *ui.SVG   { return iconPencilLine }
-func IconWandSparkles() *ui.SVG { return iconWandSparkles }
 func IconBookOpen() *ui.SVG     { return iconBookOpen }
 func IconExternalLink() *ui.SVG { return iconExternalLink }
-func IconChartBar() *ui.SVG     { return iconChartBar }
 func IconStopFilled() *ui.SVG   { return iconStopFilled }
 func IconTray() *ui.SVG         { return iconTray }
 func IconSealCheck() *ui.SVG    { return iconSealCheck }
@@ -737,7 +727,6 @@ func IconMerge() *ui.SVG                 { return iconMerge }
 func IconNetwork() *ui.SVG               { return iconNetwork }
 func IconGitPullRequest() *ui.SVG        { return iconGitPullRequest }
 func IconGitPullRequestCreate() *ui.SVG  { return iconGitPullRequestCreate }
-func IconTimer() *ui.SVG                 { return iconTimer }
 func IconNotebook() *ui.SVG              { return iconNotebook }
 func IconSquareArrowOutUpRight() *ui.SVG { return iconSquareArrowOutUpRight }
 func IconMessageCircle() *ui.SVG         { return iconMessageCircle }
@@ -747,9 +736,7 @@ func IconEqual() *ui.SVG                 { return iconEqual }
 func IconMoveDown() *ui.SVG              { return iconMoveDown }
 func IconCircleStop() *ui.SVG            { return iconCircleStop }
 func IconCircleX() *ui.SVG               { return iconCircleX }
-func IconPower() *ui.SVG                 { return iconPower }
 func IconLayoutDashboard() *ui.SVG       { return iconLayoutDashboard }
-func IconArrowUpToLine() *ui.SVG         { return iconArrowUpToLine }
 func IconReply() *ui.SVG                 { return iconReply }
 func IconForward() *ui.SVG               { return iconForward }
 func IconChevronsUp() *ui.SVG            { return iconChevronsUp }

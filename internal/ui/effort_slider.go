@@ -376,12 +376,6 @@ const effortCardButtonSize = float32(30)
 // effortPairFavSize 是说明行配对收藏按钮的直径，比左右两枚圆形按钮小一号。
 const effortPairFavSize = float32(15)
 
-// effortFastModeDuration 是快速模式开关开/关切换的过渡时长，取全局展开 token，与模型选择弹层的短促过渡保持一致。
-const effortFastModeDuration = motionUnfold
-
-// effortFastModeIconKey 是闪电图标开关进度的动画通道名（同元素上的其他动画需另用键名）。
-const effortFastModeIconKey = "fast-mode-icon"
-
 // renderFastModeButton 渲染快速模式开关：30x30 圆形，
 // 关闭时白 6%（悬停 10%）底、次要色闪电轮廓；开启时系统黄 18% 底、实心黄色闪电。
 func renderFastModeButton(p EffortSliderCardProps) {

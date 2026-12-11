@@ -143,7 +143,7 @@ func renderUserMessageAttachments(s *chatState, m Message) {
 		return
 	}
 
-	threadID := selectedThreadIDSnapshot(s)
+	threadID := s.chatSelectedThreadID()
 
 	ui.Row().Key("msg-user-attachments-"+m.ID).
 		Style(style.Gap(Space2), style.Padding(Space0, 0, Space1, 0), style.Wrap(true), style.Align(style.Center)).

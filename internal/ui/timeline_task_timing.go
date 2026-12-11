@@ -8,9 +8,6 @@ import (
 	"mcode/internal/locale"
 )
 
-// taskTimingSummaryToken 是完成行里用时段的固定标签，跨回合任务用它做一次精确替换。
-const taskTimingSummaryToken = " · 用时 "
-
 // taskTimingSpan 是一个自动汇报续跑任务的整体跨度：start 是原始普通用户请求回合的起点，
 // end 是目标报告回合的完成端点。ok 为 false 时不显示任务用时，完成行维持本轮口径。
 type taskTimingSpan struct {

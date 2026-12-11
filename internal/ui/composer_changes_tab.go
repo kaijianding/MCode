@@ -194,7 +194,7 @@ func renderThreadChangesTab(s *chatState, add, del, files int, capsules []compos
 }
 
 func renderThreadChangesTabFloating(s *chatState, add, del, files int, capsules []composerCapsule, floating bool) {
-	renderThreadChangesRow(s, sessionStatsThreadID(s), floating, func() threadChangeStatsSnap {
+	renderThreadChangesRow(s, s.chatSelectedThreadID(), floating, func() threadChangeStatsSnap {
 		return threadChangeStatsSnap{add: add, del: del, files: files}
 	}, func() []composerCapsule { return capsules })
 }
@@ -274,14 +274,4 @@ func renderThreadChangesTabButton(s *chatState, stats func() threadChangeStatsSn
 				})
 			})
 	})
-}
-
-// sessionStatsThreadID 返回当前选中会话 ID（受 s.mu 保护），供会话统计按钮定位数据。
-func sessionStatsThreadID(s *chatState) string {
-	if s == nil {
-		return ""
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.selectedThreadID
 }

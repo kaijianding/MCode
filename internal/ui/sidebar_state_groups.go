@@ -10,10 +10,6 @@ const (
 	sidebarStateGroupNeedsYou
 )
 
-// sidebarThreadTitleOffset 是会话行标题相对行左边缘的偏移：状态图标 14 + 行内 Gap 8。
-// 组头与分页栏的左内边距都追加这个偏移，让文字与会话标题对齐。
-const sidebarThreadTitleOffset float32 = 22
-
 // sidebarStateGroupOf 按状态给会话归类：有待处理请求时归入「等你处理」，其余留原位。
 func sidebarStateGroupOf(th Thread) sidebarStateGroup {
 	if th.HasPendingRequest {

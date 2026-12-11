@@ -65,7 +65,7 @@ func handleThreadsRevertPreview(ctx context.Context, d *Dispatcher, c Conn, para
 	}
 	preview, perr := backend.PreviewTurnRevert(ctx, p.ThreadID, p.TurnID)
 	if perr != nil {
-		return nil, revertExtWrapError(perr)
+		return nil, wrapExtRejectedError(perr)
 	}
 	return revertExtPreviewResult(p.ThreadID, p.TurnID, preview), nil
 }
@@ -82,7 +82,7 @@ func handleThreadsRevertApply(ctx context.Context, d *Dispatcher, c Conn, params
 	}
 	preview, perr := backend.ExecuteTurnRevert(ctx, p.ThreadID, p.TurnID)
 	if perr != nil {
-		return nil, revertExtWrapError(perr)
+		return nil, wrapExtRejectedError(perr)
 	}
 	return wire.ThreadsRevertApplyResult{
 		ThreadsRevertPreviewResult: revertExtPreviewResult(p.ThreadID, p.TurnID, preview),
@@ -126,8 +126,8 @@ func revertExtPreviewResult(threadID, turnID string, preview *git.RestorePreview
 	return res
 }
 
-// revertExtWrapError 把业务错误转成可读的拒绝错误，已是 *ExtError 时原样返回。
-func revertExtWrapError(err error) error {
+// wrapExtRejectedError 把业务错误转成可读的拒绝错误，已是 *ExtError 时原样返回。
+func wrapExtRejectedError(err error) error {
 	if err == nil {
 		return nil
 	}

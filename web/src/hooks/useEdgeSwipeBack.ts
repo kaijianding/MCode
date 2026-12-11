@@ -72,11 +72,6 @@ export function isInsideHorizontalScrollable(
   return false;
 }
 
-/** 仅在 PWA standalone 启用边缘右滑返回。 */
-export function isEdgeSwipeAvailable(): boolean {
-  return shouldEnableEdgeSwipeBack();
-}
-
 export interface EdgeSwipeBackOptions {
   enabled: boolean;
   onCommit: () => void;

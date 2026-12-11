@@ -55,9 +55,6 @@ export const REMOTE_AUTOMATIONS_CHANGED_METHOD = 'automations.changed';
 /** 宿主返回的版本冲突错误码（wire.ErrCodeVersionConflict）。 */
 export const AUTOMATION_VERSION_CONFLICT_CODE = -32009;
 
-/** 版本冲突时展示的提示文案，与桌面端横幅一致。 */
-export const AUTOMATION_VERSION_CONFLICT_MESSAGE = '自动化已被其他地方修改，请刷新后重试';
-
 /** 把写操作失败转成可展示的中文文案：版本冲突单独提示，其它错误用宿主原文。 */
 export function automationErrorMessage(err: unknown, fallback: string): string {
   if (err && typeof err === 'object' && 'code' in err) {

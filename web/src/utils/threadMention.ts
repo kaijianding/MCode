@@ -43,8 +43,6 @@ export const DRAFT_THREAD_MENTION_LABEL_MAX = 24;
 
 const TRIM_BLOCK_MARKER = '\n[… trimmed to stay within the size budget …]\n</referenced_chat>';
 
-const THREAD_MENTION_PATTERN = /\[@([^\]\n]*)\]\(mcode:\/\/thread\/([^)\s]+)\)/g;
-
 /** 按 Unicode 码点计长度，对应桌面端的 rune 计数。 */
 export function runeLength(value: string): number {
   return Array.from(value).length;
@@ -67,43 +65,6 @@ function escapeMentionTitle(title: string): string {
  */
 export function formatThreadMentionLink(title: string, threadID: string): string {
   return `[@${escapeMentionTitle(title)}](${THREAD_MENTION_SCHEME}${threadID})`;
-}
-
-export interface ThreadMentionRef {
-  /** 链接文字里的标题（不含前导 @）。 */
-  title: string;
-  threadID: string;
-  /** 链接在原文里的起始码点偏移。 */
-  start: number;
-  /** 链接在原文里的结束码点偏移（不含）。 */
-  end: number;
-}
-
-/** 解析正文里的所有会话引用链接，对应桌面端 ParseThreadMentionLinks。 */
-export function parseThreadMentionLinks(text: string): ThreadMentionRef[] {
-  const refs: ThreadMentionRef[] = [];
-  const chars = Array.from(text);
-  // 用码点下标做映射：正则跑在 UTF-16 字符串上，只有结果落在代理对中间才会偏差，
-  // 链接标记本身是 ASCII，安全起见仍按码点重新计算偏移。
-  const codePointIndex = new Map<number, number>();
-  let utf16 = 0;
-  for (let i = 0; i < chars.length; i += 1) {
-    codePointIndex.set(utf16, i);
-    utf16 += chars[i].length;
-  }
-  codePointIndex.set(utf16, chars.length);
-
-  const pattern = new RegExp(THREAD_MENTION_PATTERN.source, 'g');
-  let match = pattern.exec(text);
-  while (match !== null) {
-    const start = codePointIndex.get(match.index);
-    const end = codePointIndex.get(match.index + match[0].length);
-    if (start !== undefined && end !== undefined) {
-      refs.push({ title: match[1], threadID: match[2], start, end });
-    }
-    match = pattern.exec(text);
-  }
-  return refs;
 }
 
 /**

@@ -179,7 +179,7 @@ func handleThreadsReviewRevertHunk(ctx context.Context, d *Dispatcher, c Conn, r
 	}
 	result, err := backend.ReviewRevertHunk(ctx, p)
 	if err != nil {
-		return nil, revertExtWrapError(err)
+		return nil, wrapExtRejectedError(err)
 	}
 	return result, nil
 }

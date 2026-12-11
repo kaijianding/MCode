@@ -38,48 +38,6 @@ func fileTreeEntrySelectableLocked(tree *fileTreeState, entries map[string]FileE
 	return true
 }
 
-// fileTreeSelectionSnapshotLocked 按树中当前显示顺序返回选区条目、是否含受保护项与批量菜单判定所需信息。
-// 调用方持 fileManagerMu。
-func fileTreeSelectionSnapshotLocked(tree *fileTreeState) (entries []FileEntry, hasProtected bool) {
-	if tree == nil {
-		return nil, false
-	}
-	selection, _, _ := fileTreeActiveSelectionLocked(tree)
-	entryMap := fileTreeActiveEntriesLocked(tree)
-	if selection.PeekLen() == 0 {
-		return nil, false
-	}
-	for _, path := range fileTreeVisiblePathsLocked(tree) {
-		if !selection.PeekHas(path) {
-			continue
-		}
-		entry, ok := entryMap[path]
-		if !ok {
-			continue
-		}
-		if fileTreeEntryProtectedLocked(tree, entryMap, path) {
-			hasProtected = true
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	return entries, hasProtected
-}
-
-// fileTreeSelectionEntries 按当前视图树中的显示顺序返回选中的非受保护条目列表。
-func fileTreeSelectionEntries(s *chatState) (entries []FileEntry, hasProtected bool) {
-	st := getFileManagerState(s)
-	if st == nil {
-		return nil, false
-	}
-	fileManagerMu.Lock()
-	defer fileManagerMu.Unlock()
-	if st.tree == nil {
-		return nil, false
-	}
-	return fileTreeSelectionSnapshotLocked(st.tree)
-}
-
 // fileTreeSelectionBarStatsLocked 只遍历当前选区与已加载缓存统计项数与文件总大小，不遍历整棵树。
 // 调用方持 fileManagerMu。
 func fileTreeSelectionBarStatsLocked(tree *fileTreeState) (count int, totalSize int64, hasDir bool, hasProtected bool) {

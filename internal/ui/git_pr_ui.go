@@ -137,16 +137,6 @@ func getGitPRDialogState(s *chatState) *gitPRDialogState {
 	return st
 }
 
-// gitPRThreadID 返回当前选中的会话 ID。
-func (s *chatState) gitPRThreadID() string {
-	if s == nil {
-		return ""
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.selectedThreadID
-}
-
 // prClient 从当前会话客户端里取出 PR 读取能力，客户端不支持时返回 false。
 func (s *chatState) prClient() (gitPRClient, bool) {
 	if s == nil || s.client == nil {
@@ -162,7 +152,7 @@ func (s *chatState) openGitPRDialog() {
 		return
 	}
 	st := getGitPRDialogState(s)
-	threadID := s.gitPRThreadID()
+	threadID := s.chatSelectedThreadID()
 	st.mu.Lock()
 	st.open = true
 	st.threadID = threadID
@@ -267,7 +257,7 @@ func (s *chatState) fetchGitPRList() {
 		return
 	}
 
-	threadID := s.gitPRThreadID()
+	threadID := s.chatSelectedThreadID()
 	st.mu.Lock()
 	st.listLoading = true
 	st.listSeq++
@@ -538,7 +528,7 @@ func (s *chatState) runGitPRCheckoutThread(kind string) {
 			return
 		}
 		// AI 审查会话建好后直接停在该 PR 的改动视图，回合结束时自动导入审查意见。
-		if kind == "ai-review" && s.gitPRThreadID() == newID {
+		if kind == "ai-review" && s.chatSelectedThreadID() == newID {
 			openReviewPR(s, number)
 			if dp := getDiffPanelState(s); dp != nil {
 				diffPanelMu.Lock()
@@ -642,7 +632,7 @@ func (s *chatState) fetchGitPRDetail(number int, seq uint64) {
 		return
 	}
 
-	threadID := s.gitPRThreadID()
+	threadID := s.chatSelectedThreadID()
 	go func() {
 		detail, err := client.GitPRDetail(context.Background(), threadID, number)
 		st.mu.Lock()
@@ -690,7 +680,7 @@ func (s *chatState) fetchGitPRConflicts(number int, base string, detailSeq uint6
 		return
 	}
 
-	threadID := s.gitPRThreadID()
+	threadID := s.chatSelectedThreadID()
 	st.mu.Lock()
 	if st.detailSeq != detailSeq || st.selected != number {
 		st.mu.Unlock()
@@ -1134,23 +1124,6 @@ func renderGitPRListError(s *chatState, errText string) {
 		})
 }
 
-func gitPRCIIcon(checksState string) (*ui.SVG, style.Color, string) {
-	switch gitPRCheckState(checksState) {
-	case "success":
-		return IconCircleCheck(), ThemeSuccess(), locale.T("gitPRChecksPassed")
-	case "failure":
-		return IconCircleX(), ThemeDanger(), locale.T("gitPRChecksFailed")
-	case "pending":
-		return IconClock(), ThemeWarning(), locale.T("gitPRChecksPending")
-	default:
-		return nil, style.Transparent, ""
-	}
-}
-
-func gitPRListSecondLine(pr git.PRSummary) string {
-	return gitPRListSecondLineParts(pr.Number, pr.Author, gitPRUpdatedLabel(pr.UpdatedAt))
-}
-
 func gitPRListSecondLineParts(number int, author, updatedLabel string) string {
 	parts := []string{fmt.Sprintf("#%d", number)}
 	if trimmed := strings.TrimSpace(author); trimmed != "" {
@@ -1240,33 +1213,6 @@ func gitPRCIIconFn(checksState string) (*ui.SVG, func() style.Color, string) {
 	default:
 		return nil, nil, ""
 	}
-}
-
-// gitPRListMeta 拼出列表第二行：作者与分支。
-func gitPRListMeta(pr git.PRSummary) string {
-	var parts []string
-	if author := strings.TrimSpace(pr.Author); author != "" {
-		parts = append(parts, author)
-	}
-	head := strings.TrimSpace(pr.HeadBranch)
-	base := strings.TrimSpace(pr.BaseBranch)
-	switch {
-	case head != "" && base != "":
-		parts = append(parts, head+" → "+base)
-	case head != "":
-		parts = append(parts, head)
-	case base != "":
-		parts = append(parts, "→ "+base)
-	}
-	return strings.Join(parts, " · ")
-}
-
-// renderGitPRTag 渲染一个小号状态标签。
-func renderGitPRTag(key, text string) {
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	Badge(key, text, ToneNeutral)
 }
 
 // renderGitPRDetailPaneLive 渲染响应式的右侧详情列，仅在选中编号或加载态/错误态切换时重建详情主体。
@@ -1747,7 +1693,7 @@ func renderGitPRDetailLive(s *chatState, st *gitPRDialogState, initialDetail git
 
 			ui.Show(func() bool { return tabSig.Get() == "changes" }, func() {
 				dp := getDiffPanelState(s)
-				tid := s.gitPRThreadID()
+				tid := s.chatSelectedThreadID()
 				changesPane := ui.Column().Key("modal-git-pr-changes").
 					Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(Space3))
 				changesPane.Draw(func(_ *ui.Painter, r ui.Rect) {
@@ -2229,7 +2175,7 @@ func preparePRReview(s *chatState, number int) {
 	if dp == nil {
 		return
 	}
-	tid := s.gitPRThreadID()
+	tid := s.chatSelectedThreadID()
 	diffPanelMu.Lock()
 	changed := dp.scope != "pr" || dp.prNumber != number
 	dp.scope, dp.prNumber = "pr", number
@@ -2253,7 +2199,7 @@ func openReviewPR(s *chatState, number int) {
 	}
 	s.closeGitPRDialog()
 	inspectorSelect(s, sidePaneGitID, false)
-	inspectorFollowPause(s, s.gitPRThreadID())
+	inspectorFollowPause(s, s.chatSelectedThreadID())
 	preparePRReview(s, number)
 }
 
@@ -2262,19 +2208,6 @@ func gitPRActionTip(busy, self, reason string) string {
 		return locale.T("gitActionBusyWait")
 	}
 	return reason
-}
-
-func gitPRMergeMethodLabel(method string) string {
-	switch method {
-	case "squash":
-		return locale.T("gitPRSquashMergeDetail")
-	case "merge":
-		return locale.T("gitPRMergeCommitDetail")
-	case "rebase":
-		return locale.T("gitPRRebaseMergeDetail")
-	default:
-		return method
-	}
 }
 
 // renderGitPRConflicts 渲染冲突文件数量与路径列表。
@@ -2316,12 +2249,6 @@ func renderGitPRConflicts(s *chatState, detail git.PRDetail) {
 				}
 			}
 		})
-}
-
-// renderGitPRSectionTitle 渲染小节标题。
-func renderGitPRSectionTitle(text string) {
-	ui.Text(text).
-		Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 }
 
 // gitPRCheckURLSafe 判断 CI 检查链接是否允许在浏览器中打开。

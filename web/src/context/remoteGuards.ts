@@ -63,12 +63,6 @@ export const isThreadSummary = (value: unknown): value is RemoteThreadSummary =>
   );
 };
 
-export const isThreadsChangedParams = (value: unknown): value is import('../types/contract').ThreadsChangedParams => {
-  if (!isRecord(value) || typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision)) return false;
-  if (!Array.isArray(value.threads) || !value.threads.every(isThreadSummary)) return false;
-  return Array.isArray(value.removedThreadIDs) && value.removedThreadIDs.every((id) => typeof id === 'string');
-};
-
 /**
  * 把推送来的摘要合并进列表行。keepListOrder 为 true 时保留该行在当前列表里的 section/orderKey：
  * 订阅快照、事件等摘要带的是不含列表上下文的默认排序键，直接覆盖会让该行跳位甚至沉到最底部。

@@ -136,9 +136,6 @@ type mentionedThread struct {
 	Messages []wire.ThreadMessage
 }
 
-// MentionedThread 为外部调用提供导出别名。
-type MentionedThread = mentionedThread
-
 // mentionTrimmedNotice 在被引用或转发的历史有截断时追加到导言里。
 const mentionTrimmedNotice = "Parts of this history were trimmed or dropped to stay within the size budget, so it may be incomplete."
 

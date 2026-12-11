@@ -383,7 +383,7 @@ func buildPaletteItems(s *chatState) []paletteItem {
 			cs.openTasksWindowTarget(taskCenterTarget{Kind: "attention"})
 		}},
 	)
-	if automationCanCreate(s) {
+	if s.hasLoadedProjects() {
 		items = append(items, paletteItem{id: "cmd-new-automation", kind: "command", title: locale.T("sidePalNewAutomation"), run: func(cs *chatState) {
 			paletteWithTasksWindow(cs, "automations", func(ts *chatState) {
 				ks := getKanbanState(ts)

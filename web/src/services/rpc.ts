@@ -174,7 +174,6 @@ export interface PushSubscribeParams {
   p256dh: string;
   auth: string;
 }
-export type RemotePushSubscribeParams = PushSubscribeParams;
 
 export interface PushSubscribeResult {
   subscribed: boolean;
@@ -184,7 +183,6 @@ export type RemotePushSubscribeResult = PushSubscribeResult;
 export interface PushUnsubscribeParams {
   endpoint: string;
 }
-export type RemotePushUnsubscribeParams = PushUnsubscribeParams;
 
 export interface PushUnsubscribeResult {
   unsubscribed: boolean;

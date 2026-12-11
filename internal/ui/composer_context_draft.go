@@ -109,10 +109,6 @@ func openComposerContextDraftModal(s *chatState, focusLocalID string) {
 	s.invalidate()
 }
 
-func openComposerContextDraftForAttachment(s *chatState, localID string) {
-	openComposerContextDraftModal(s, localID)
-}
-
 func closeComposerContextDraftModal(s *chatState) {
 	st := getComposerContextDraftState(s)
 	if st == nil {

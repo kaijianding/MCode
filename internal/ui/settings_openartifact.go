@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -106,20 +105,6 @@ func openArtifactClient(st *SettingsState) (OpenArtifactClient, bool) {
 	return oa, ok
 }
 
-func sameOpenArtifactClient(a, b OpenArtifactClient) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
-	if ta != tb {
-		return false
-	}
-	if !ta.Comparable() {
-		return true
-	}
-	return a == b
-}
-
 func ensureOpenArtifactLoaded(st *SettingsState) {
 	if st == nil {
 		return
@@ -134,7 +119,7 @@ func ensureOpenArtifactLoaded(st *SettingsState) {
 	needLoad := false
 
 	openArtifactUI.mu.Lock()
-	if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
+	if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) {
 		oldCancel = openArtifactUI.downloadCancel
 		openArtifactUI.owner = st
 		openArtifactUI.client = client
@@ -200,7 +185,7 @@ func loadOpenArtifactStatus(st *SettingsState, client OpenArtifactClient) {
 	version := client.OpenArtifactVersion()
 
 	openArtifactUI.mu.Lock()
-	if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
+	if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) {
 		openArtifactUI.mu.Unlock()
 		return
 	}
@@ -258,7 +243,7 @@ func setOpenArtifactEnabled(st *SettingsState, enabled bool) {
 			st.mu.Unlock()
 
 			openArtifactUI.mu.Lock()
-			if openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) {
+			if openArtifactUI.owner == st && sameClientRef(openArtifactUI.client, client) {
 				openArtifactUI.toggleBusy = false
 				openArtifactUI.toggleErr = err.Error()
 			}
@@ -269,7 +254,7 @@ func setOpenArtifactEnabled(st *SettingsState, enabled bool) {
 
 		ready, stateErr := client.OpenArtifactState()
 		openArtifactUI.mu.Lock()
-		if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
+		if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) {
 			openArtifactUI.mu.Unlock()
 			return
 		}
@@ -334,7 +319,7 @@ func setOpenArtifactPrewarm(st *SettingsState, enabled bool) {
 			st.mu.Unlock()
 
 			openArtifactUI.mu.Lock()
-			if openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) {
+			if openArtifactUI.owner == st && sameClientRef(openArtifactUI.client, client) {
 				openArtifactUI.prewarmBusy = false
 				openArtifactUI.prewarmErr = err.Error()
 			}
@@ -345,7 +330,7 @@ func setOpenArtifactPrewarm(st *SettingsState, enabled bool) {
 
 		ready, stateErr := client.OpenArtifactState()
 		openArtifactUI.mu.Lock()
-		if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
+		if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) {
 			openArtifactUI.mu.Unlock()
 			return
 		}
@@ -368,7 +353,7 @@ func pollOpenArtifactState(st *SettingsState, client OpenArtifactClient, pollGen
 		<-ticker.C
 
 		openArtifactUI.mu.Lock()
-		active := openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) && openArtifactUI.pollGen == pollGen
+		active := openArtifactUI.owner == st && sameClientRef(openArtifactUI.client, client) && openArtifactUI.pollGen == pollGen
 		openArtifactUI.mu.Unlock()
 		if !active {
 			return
@@ -385,7 +370,7 @@ func pollOpenArtifactState(st *SettingsState, client OpenArtifactClient, pollGen
 		ready, stateErr := client.OpenArtifactState()
 
 		openArtifactUI.mu.Lock()
-		if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) || openArtifactUI.pollGen != pollGen {
+		if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) || openArtifactUI.pollGen != pollGen {
 			openArtifactUI.mu.Unlock()
 			return
 		}
@@ -444,7 +429,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 			lastPct = pct
 
 			openArtifactUI.mu.Lock()
-			if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) || !openArtifactUI.downloading || openArtifactUI.downloadPct == pct {
+			if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) || !openArtifactUI.downloading || openArtifactUI.downloadPct == pct {
 				openArtifactUI.mu.Unlock()
 				return
 			}
@@ -454,7 +439,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 		})
 
 		openArtifactUI.mu.Lock()
-		if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
+		if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) {
 			openArtifactUI.mu.Unlock()
 			return
 		}
@@ -480,7 +465,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 
 		ready, stateErr := client.OpenArtifactState()
 		openArtifactUI.mu.Lock()
-		if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
+		if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) {
 			openArtifactUI.mu.Unlock()
 			return
 		}
@@ -491,7 +476,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 		if enabled && !ready {
 			if startErr := client.SetOpenArtifactEnabled(true); startErr != nil {
 				openArtifactUI.mu.Lock()
-				if openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) {
+				if openArtifactUI.owner == st && sameClientRef(openArtifactUI.client, client) {
 					openArtifactUI.toggleErr = startErr.Error()
 				}
 				openArtifactUI.mu.Unlock()
@@ -500,7 +485,7 @@ func startOpenArtifactNodeDownload(st *SettingsState) {
 			}
 			ready, stateErr = client.OpenArtifactState()
 			openArtifactUI.mu.Lock()
-			if openArtifactUI.owner != st || !sameOpenArtifactClient(openArtifactUI.client, client) {
+			if openArtifactUI.owner != st || !sameClientRef(openArtifactUI.client, client) {
 				openArtifactUI.mu.Unlock()
 				return
 			}
@@ -557,7 +542,7 @@ func checkOpenArtifactUpdate(st *SettingsState) {
 		}
 
 		openArtifactUI.mu.Lock()
-		if openArtifactUI.owner == st && sameOpenArtifactClient(openArtifactUI.client, client) {
+		if openArtifactUI.owner == st && sameClientRef(openArtifactUI.client, client) {
 			openArtifactUI.updating = false
 			if strings.TrimSpace(version) != "" {
 				openArtifactUI.version = version
@@ -582,13 +567,6 @@ func renderOpenArtifactErrorText(errFn func() string) {
 			Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.MinWidth(0)).
 			Tooltip(errFn)
 	})
-}
-
-// openArtifactFeatureEnabled 供设置行判断 OpenArtifact 是否启用，未启用时该行禁用。
-func openArtifactFeatureEnabled(st *SettingsState) bool {
-	st.cfgMu.Lock()
-	defer st.cfgMu.Unlock()
-	return st.cfg.OpenArtifact.Enabled
 }
 
 // openArtifactFeatureVisible 判断 OpenArtifact 附属设置是否显示。

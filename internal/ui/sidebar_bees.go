@@ -87,18 +87,6 @@ func SetBeeShowAll(parentID string, showAll bool) {
 	bumpAllSidebarBeesSignals()
 }
 
-// ToggleBeeShowAll 切换指定父会话「手动显示全部子代理」状态。
-func ToggleBeeShowAll(parentID string) {
-	sidebarBeesMu.Lock()
-	if sidebarBeeShowAll[parentID] {
-		delete(sidebarBeeShowAll, parentID)
-	} else {
-		sidebarBeeShowAll[parentID] = true
-	}
-	sidebarBeesMu.Unlock()
-	bumpAllSidebarBeesSignals()
-}
-
 // ResetBeeShowAll 清空手动展开全部子代理状态，供测试或重置使用。
 func ResetBeeShowAll() {
 	sidebarBeesMu.Lock()

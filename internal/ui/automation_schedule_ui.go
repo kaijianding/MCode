@@ -310,9 +310,6 @@ func automationIntervalUnitLabel(unit string) string {
 	}
 }
 
-// 间隔分钟档位：固定八档
-var intervalMinuteOptions = []int{5, 15, 30, 60, 120, 240, 720, 1440}
-
 // formatIntervalMinutesText 把秒数转成间隔选择器的分钟文本，非预设值（如 90 秒即 1.5 分钟）保持原样。
 func formatIntervalMinutesText(seconds int) string {
 	if seconds <= 0 {

@@ -77,10 +77,6 @@ export function usagePercentColor(usedPercent: number): string {
   return usageColor(usedPercent);
 }
 
-function pad2(value: number): string {
-  return value < 10 ? `0${value}` : String(value);
-}
-
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(100, value));
@@ -106,26 +102,6 @@ export function formatQuotaBalance(
   const value = String(Math.round(balance * 100) / 100);
   const cleanUnit = (unit ?? '').trim();
   return t.remainingWithUnit(value, cleanUnit);
-}
-
-/** 与桌面端 formatQuotaReadAge 一致：读取时间转成「刚刚 / 3 分钟前 / 2 小时前 / 1月2日 15:04」。 */
-export function formatQuotaReadAge(
-  readAt?: string | null,
-  now: number = Date.now(),
-  t = msg(componentsMessages)
-): string {
-  const raw = (readAt ?? '').trim();
-  if (!raw) return '';
-  const readMs = new Date(raw).getTime();
-  if (!Number.isFinite(readMs)) return '';
-  if (readMs >= now) return t.justNow;
-  const age = now - readMs;
-  if (age < 60 * 1000) return t.justNow;
-  if (age < 60 * 60 * 1000) return t.minutesAgo(Math.floor(age / (60 * 1000)));
-  if (age < 24 * 60 * 60 * 1000) return t.hoursAgo(Math.floor(age / (60 * 60 * 1000)));
-  const at = new Date(readMs);
-  const time = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
-  return t.monthDayTime(at.getMonth() + 1, at.getDate(), time);
 }
 
 /** 一个额度窗口该显示什么：要么百分比，要么一段文字（不含进度条）。 */
@@ -163,27 +139,6 @@ export function quotaGroupPlan(budgets: RemoteQuotaBudget[]): string {
     }
   }
   return '';
-}
-
-/** 账号组里第一个已知的读取时间（照桌面 quotaGroupReadAt），全部未知时为 null。 */
-export function quotaGroupReadAt(budgets: RemoteQuotaBudget[]): string | null {
-  for (const budget of budgets) {
-    for (const quotaWindow of budget.windows) {
-      const readAt = (quotaWindow.readAt ?? '').trim();
-      if (readAt) return readAt;
-    }
-  }
-  return null;
-}
-
-/** 账号组是否整组已停用：每个窗口都带 disabled 才算（照桌面 groupQuotaWindowsByAccount 的 acc.disabled）。 */
-export function quotaGroupDisabled(budgets: RemoteQuotaBudget[]): boolean {
-  return (
-    budgets.length > 0 &&
-    budgets.every(
-      (budget) => budget.windows.length > 0 && budget.windows.every((quotaWindow) => quotaWindow.disabled === true)
-    )
-  );
 }
 
 function is5hWindow(quotaWindow: RemoteQuotaWindow): boolean {

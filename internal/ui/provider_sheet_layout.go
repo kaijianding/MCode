@@ -88,30 +88,10 @@ func consumeProviderSheetJumpRow(st *SettingsState) string {
 	return row
 }
 
-// providerSheetAdvancedOpen 返回高级折叠区状态；供应商变化时收起。
-func providerSheetAdvancedOpen(st *SettingsState, kind, id string) bool {
-	key := kind + "/" + id
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.providerAdvancedKey != key {
-		st.providerAdvancedOpen = false
-		st.providerAdvancedKey = key
-	}
-	return st.providerAdvancedOpen
-}
-
 // setProviderSheetAdvancedOpenLocked 记录高级折叠状态；调用方必须已经持有 st.mu。
 func setProviderSheetAdvancedOpenLocked(st *SettingsState, kind, id string, open bool) {
 	st.providerAdvancedOpen = open
 	st.providerAdvancedKey = kind + "/" + id
-}
-
-// setProviderSheetAdvancedOpen 记录高级折叠状态并安排重绘。
-func setProviderSheetAdvancedOpen(st *SettingsState, kind, id string, open bool) {
-	st.mu.Lock()
-	setProviderSheetAdvancedOpenLocked(st, kind, id, open)
-	st.mu.Unlock()
-	st.invalidate()
 }
 
 // providerSheetSectionForRow 把搜索命中的行映射到它所在的节；映射不到时返回空串。

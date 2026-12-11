@@ -4,9 +4,6 @@
 import { msg } from '../i18n';
 import { logicUtilsMessages } from '../i18n/messages/logicUtils';
 
-/** 昵称留空时的默认称呼。 */
-export const STEWARD_FALLBACK_NAME = '总管';
-
 /** 侧栏标签：昵称「阿默」→「阿默 · 总管」，昵称留空 →「总管」。 */
 export function stewardLabel(nickname: string | null | undefined): string {
   const fallback = msg(logicUtilsMessages).stewardFallbackName;

@@ -13,12 +13,6 @@ func StackedSettingRow(key, title string, control func()) ui.Element {
 	return settingRow(key, title, true, nil, control)
 }
 
-// SettingRowKeyed 与 SettingRow 同布局，但行自身的 key 与内部子控件前缀分开传：
-// 设置搜索用行 key（如 row-theme-color-card）定位，控件前缀不进入设置索引。
-func SettingRowKeyed(rowKey, controlKey, title string, control func()) ui.Element {
-	return settingRowParts(rowKey, controlKey, title, false, nil, control)
-}
-
 func settingRow(key, title string, stacked bool, decorate func(ui.Element) ui.Element, control func()) ui.Element {
 	return settingRowParts(key, key, title, stacked, decorate, control)
 }

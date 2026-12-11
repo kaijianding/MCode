@@ -1125,11 +1125,6 @@ func loadLastSwarmSelection() LastSwarmSelection {
 	return loadLastSwarmSelectionForScene(false)
 }
 
-// loadLastSwarmQuickSelection 返回快速对话（projectID 为空）最近一次 Swarm 记录的副本；没有记录时返回零值。
-func loadLastSwarmQuickSelection() LastSwarmSelection {
-	return loadLastSwarmSelectionForScene(true)
-}
-
 func loadLastSwarmSelectionForScene(quick bool) LastSwarmSelection {
 	lastModelSelectionMu.Lock()
 	defer lastModelSelectionMu.Unlock()

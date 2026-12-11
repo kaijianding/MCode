@@ -224,16 +224,6 @@ func renderComposerCapsuleDismissStore(key string, dismissLabel func() string, o
 	})
 }
 
-// composerCapsules 收集本帧要显示的胶囊，排序固定为状态类（后台任务、继续提示）
-// 在左、内容类（运行中改动）在右。待办进度不在胶囊行里，见 renderComposerPlanBar。
-func composerCapsules(s *chatState, threadID string, continueKind continuePillKind, lastMessageID string, isRunning, isEditing, hasContent bool) []composerCapsule {
-	return composerCapsulesWithTick(ui.Current(), s, threadID, continueKind, lastMessageID, isRunning, isEditing, hasContent, true)
-}
-
-func composerCapsulesForKey(s *chatState, threadID string, continueKind continuePillKind, lastMessageID string, isRunning, isEditing, hasContent bool) []composerCapsule {
-	return composerCapsulesWithTick(ui.Current(), s, threadID, continueKind, lastMessageID, isRunning, isEditing, hasContent, false)
-}
-
 func composerCapsulesForKeyWithContext(c *ui.Context, s *chatState, threadID string, continueKind continuePillKind, lastMessageID string, isRunning, isEditing, hasContent bool) []composerCapsule {
 	return composerCapsulesWithTick(c, s, threadID, continueKind, lastMessageID, isRunning, isEditing, hasContent, false)
 }

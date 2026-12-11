@@ -11,14 +11,6 @@ import (
 const (
 	// kanbanBadgeIconSize 是任务卡状态徽标里的小图标边长。
 	kanbanBadgeIconSize float32 = 10
-	// kanbanDetailChromeHeight 是任务详情弹窗标题与底部操作占用的总高度。
-	kanbanDetailChromeHeight float32 = 70
-	// kanbanDetailLogMaxHeight 是详情里执行日志滚动区的最大高度。
-	kanbanDetailLogMaxHeight float32 = 180
-	// kanbanDetailDiffMaxHeight 是详情里改动差异滚动区的最大高度。
-	kanbanDetailDiffMaxHeight float32 = 220
-	// kanbanCardHoverBorder 是任务卡悬停时的描边宽度。
-	kanbanCardHoverBorder float32 = 1.5
 )
 
 // filterKanbanTasks 按查询串过滤任务：标题、备注、最近活动或失败原因包含该串即保留，

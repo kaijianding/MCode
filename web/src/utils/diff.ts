@@ -1,13 +1,5 @@
 // Git Unified Diff 纯文本安全行解析器与按文件分组
 
-export interface DiffLine {
-  id: number;
-  type: 'add' | 'del' | 'hunk' | 'header' | 'context';
-  text: string;
-  oldLineNumber?: number | null;
-  newLineNumber?: number | null;
-}
-
 export interface ParsedDiffLine {
   id: string;
   type: 'add' | 'del' | 'hunk' | 'header' | 'context';
@@ -41,72 +33,6 @@ export interface DiffComment {
   lineText: string;
   content: string;
   createdAt: number;
-}
-
-// 原始统一 Diff 逐行解析器（保持向后兼容，增补行号）
-export function parseUnifiedDiff(diffText: string): DiffLine[] {
-  if (!diffText) return [];
-  const rawLines = diffText.split(/\r?\n/);
-  const result: DiffLine[] = [];
-
-  let curOld = 0;
-  let curNew = 0;
-  let inHunk = false;
-
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    let type: DiffLine['type'] = 'context';
-    let oldLineNumber: number | null = null;
-    let newLineNumber: number | null = null;
-
-    if (
-      line.startsWith('diff --git') ||
-      line.startsWith('index ') ||
-      line.startsWith('--- ') ||
-      line.startsWith('+++ ')
-    ) {
-      type = 'header';
-      inHunk = false;
-    } else if (line.startsWith('@@')) {
-      type = 'hunk';
-      inHunk = true;
-      const match = line.match(/^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/);
-      if (match) {
-        curOld = parseInt(match[1], 10);
-        curNew = parseInt(match[3], 10);
-      }
-    } else if (line.startsWith('+')) {
-      type = 'add';
-      if (inHunk) {
-        newLineNumber = curNew;
-        curNew++;
-      }
-    } else if (line.startsWith('-')) {
-      type = 'del';
-      if (inHunk) {
-        oldLineNumber = curOld;
-        curOld++;
-      }
-    } else {
-      type = 'context';
-      if (inHunk) {
-        oldLineNumber = curOld;
-        newLineNumber = curNew;
-        curOld++;
-        curNew++;
-      }
-    }
-
-    result.push({
-      id: i,
-      type,
-      text: line,
-      oldLineNumber,
-      newLineNumber
-    });
-  }
-
-  return result;
 }
 
 // 将 Unified Diff 按文件拆分并结构化解析

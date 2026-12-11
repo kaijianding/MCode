@@ -15,10 +15,6 @@ type snapPub[T any] struct {
 	seq uint64
 }
 
-func newSnapPub[T any](init T, equal func(a, b T) bool) snapPub[T] {
-	return snapPub[T]{sig: ui.NewSignalFunc(init, equal)}
-}
-
 func newComparableSnapPub[T comparable](init T) snapPub[T] {
 	return snapPub[T]{sig: ui.NewSignal(init)}
 }

@@ -11,10 +11,9 @@ import (
 
 const (
 	// shortcutHelpWidth/Height 是快捷键浮层的默认尺寸。
-	shortcutHelpKey                 = "modal-drag-shortcut-help"
-	shortcutHelpWidth       float32 = 560
-	shortcutHelpHeight      float32 = 420
-	shortcutHelpWindowInset float32 = 80
+	shortcutHelpKey            = "modal-drag-shortcut-help"
+	shortcutHelpWidth  float32 = 560
+	shortcutHelpHeight float32 = 420
 	// shortcutHelpHeaderHeight 是浮层标题行的高度。
 	shortcutHelpHeaderHeight float32 = 52
 )

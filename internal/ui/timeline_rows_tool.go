@@ -150,22 +150,6 @@ func (s *chatState) observeToolRun(m Message, now time.Time) (elapsed, idleFor t
 	return elapsed, idleFor, true
 }
 
-// threadIsBusy 判断指定会话这一轮是否还没结束（会话自己在跑或名下子线程仍在跑）；
-// 会话 ID 为空或找不到该会话时按「不在运行」处理。
-func (s *chatState) threadIsBusy(threadID string) bool {
-	if s == nil || threadID == "" {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, th := range s.threads {
-		if th.ID == threadID {
-			return th.IsRunning || th.SwarmBusy
-		}
-	}
-	return false
-}
-
 // runningCommandBadge 返回运行中命令卡片上的时长文本与「长时间无输出」标记；
 // 后台任务的文本以「后台 · 」开头且不判停滞。不是运行中的命令或后台任务，或时间戳解析不了时返回空文本。
 // 当前会话确实还在运行时才按秒取下一帧（与 renderBeeWindow 同一套机制），让时长每秒刷新；
@@ -192,7 +176,7 @@ func (s *chatState) runningCommandBadge(c *ui.Context, m Message) (text string, 
 			return "", false
 		}
 	}
-	threadID := selectedThreadIDSnapshot(s)
+	threadID := s.chatSelectedThreadID()
 	s.mu.Lock()
 	ensureCommandActivityLocked(s, m)
 	s.mu.Unlock()

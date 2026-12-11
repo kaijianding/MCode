@@ -514,7 +514,7 @@ func renderTodoCard(s *chatState, m Message, items []todoItem) {
 	if s != nil {
 		s.bindUIContext(ui.Current())
 	}
-	running := s.isThreadRunning(selectedThreadIDSnapshot(s))
+	running := s.isThreadRunning(s.chatSelectedThreadID())
 	expandedFn := func() bool {
 		if s == nil {
 			return false

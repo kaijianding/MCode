@@ -149,12 +149,6 @@ export interface JsonRpcResponse<T = unknown> {
   };
 }
 
-export interface JsonRpcNotification<T = unknown> {
-  jsonrpc: '2.0';
-  method: string;
-  params: T;
-}
-
 export type ConnectionState =
   | 'unpaired'
   | 'connecting'

@@ -19,9 +19,7 @@ const (
 	panelHeaderHeight float32 = 56
 	// memoryEditTextAreaHeight 是编辑记忆正文输入框的高度。
 	memoryEditTextAreaHeight float32 = 240
-	// memoryNewTextAreaHeight 是新建记忆正文输入框的高度。
-	memoryNewTextAreaHeight float32 = 140
-	memoryTabHeight         float32 = ControlMD
+	memoryTabHeight          float32 = ControlMD
 )
 
 // memoryPanelSnapshot 复制渲染需要的状态，避免渲染过程长时间持锁。
@@ -88,7 +86,7 @@ func snapshotMemoryPanel(s *chatState) memoryPanelSnapshot {
 	if st == nil {
 		return memoryPanelSnapshot{}
 	}
-	hasThread := selectedThreadIDSnapshot(s) != ""
+	hasThread := s.chatSelectedThreadID() != ""
 	backend := "nmem"
 	if s.client != nil {
 		backend = s.client.MemoryBackend()

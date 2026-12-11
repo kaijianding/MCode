@@ -1414,44 +1414,6 @@ func filterOutFocusZone(ths []Thread, stateGroups map[string]sidebarStateGroup) 
 	return out
 }
 
-// renderSidebarFoldRow 渲染侧栏内的次级折叠行（如「已休眠会话（N）」「更早（N）」）。
-func renderSidebarFoldRow(m sidebarMetrics, key, label, accessibleLabel string, open bool, onToggle func()) {
-	secondaryText := ThemeSecondaryText()
-	hoverBg := ThemeHover()
-
-	row := ui.Row().Key(key).
-		Style(
-			style.Height(m.rowHeight),
-			style.Padding(m.padY, m.padX),
-			style.Margin(1, ListInset, 1, ListInset+m.folderIndent),
-			style.Gap(Space2),
-			style.Align(style.Center),
-			style.Radius(RowCornerRadius),
-			style.Hover(style.Background(hoverBg)),
-		).
-		Label(accessibleLabel).
-		Focusable()
-	focusRing(row)
-
-	row.OnClick(func() {
-		if onToggle != nil {
-			onToggle()
-		}
-	})
-
-	row.Children(func() {
-		chevronIcon := IconChevronRight()
-		if open {
-			chevronIcon = IconChevronDown()
-		}
-		ui.Icon(chevronIcon).
-			Style(style.Width(sidebarTinyIconSize), style.Height(sidebarTinyIconSize), style.TextColor(secondaryText))
-
-		ui.Text(label).
-			Style(style.FontSize(sidebarFontBind(FontSizeDormantTitle)), style.TextColor(secondaryText), style.Grow(1), style.SingleLine(true))
-	})
-}
-
 // renderSidebarFooterBar 渲染分页操作与休眠会话开关共用的底栏。
 func renderSidebarFooterBar(s *chatState, m sidebarMetrics, projectID string, hasMore, canFold func() bool, hiddenCount func() int, hasDormant func() bool, dormantCount func() int, dormantOpen func() bool, onToggleDormant func()) ui.Element {
 	bar := ui.Column().Key("thread-footer-"+projectID).
@@ -1805,17 +1767,6 @@ func (s *chatState) sidebarThreadBusy(f *sidebarFrameData, th Thread) bool {
 	return s.threadHasRunningBees(th.ID)
 }
 
-func sidebarFocusZoneWanted(s *chatState) bool {
-	if s == nil {
-		return false
-	}
-	q := ""
-	if ptr := getSearchQuery(s); ptr != nil {
-		q = strings.TrimSpace(*ptr)
-	}
-	return q == "" && s.sidebarFilter == sidebarFilterAll && !s.activityViewEnabled()
-}
-
 func computeSidebarMatchingThreads(s *chatState) []Thread {
 	now := sidebarProjectNow()
 	snap := s.sidebarSnapshotForFrame(now)
@@ -1828,29 +1779,6 @@ func computeSidebarMatchingThreads(s *chatState) []Thread {
 		s, lowerQuery, s.activityViewEnabled(), snap.key.filter, snap.key.chatsProjID, snap.projects, snap.threadsByProj, now,
 	)
 	return matchingThreads
-}
-
-func (s *chatState) sidebarThreadSelectedAndHighlighted(threadID string) (selected bool, highlighted bool) {
-	if s == nil || threadID == "" {
-		return false, false
-	}
-	s.mu.Lock()
-	selected = s.selectedThreadID == threadID
-	idx := s.searchHighlightIndex
-	s.mu.Unlock()
-	if idx >= 0 {
-		q := ""
-		if ptr := getSearchQuery(s); ptr != nil {
-			q = strings.TrimSpace(*ptr)
-		}
-		if q != "" {
-			matches := computeSidebarMatchingThreads(s)
-			if idx < len(matches) && matches[idx].ID == threadID {
-				highlighted = true
-			}
-		}
-	}
-	return selected, highlighted
 }
 
 func (s *chatState) sidebarLiveThread(projectID string, fallback Thread) Thread {
@@ -4037,54 +3965,6 @@ func sidebarRunningLabelAt(th Thread, runStart, now time.Time) string {
 	}
 }
 
-// renderSidebarStatusSlot 渲染会话行尾的单一状态位。
-func renderSidebarStatusSlot(s *chatState, thVal Thread, secondaryText style.Color) {
-	switch s.sidebarStatusSlotKind(thVal) {
-	case sidebarStatusPending:
-		// 待审批用警示三角加一行同样的短字说明原因，比单个图标更明确；
-		// 宽度紧张时只截断文字，行高保持不变。
-		ui.Row().Key("pending-mark-"+thVal.ID).
-			Style(style.Margin(0, 2, 0, 2), style.Gap(Space1), style.Align(style.Center)).
-			Label(locale.T("sideThreadNeedsApproval")).
-			Children(func() {
-				ui.Icon(IconAlertTriangle()).
-					Style(style.Width(sidebarRowActionIconSize), style.Height(sidebarRowActionIconSize), style.TextColor(style.Palette.Warning))
-				ui.Text(locale.T("sideThreadNeedsApproval")).
-					Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.TextColor(style.Palette.Warning), style.SingleLine(true))
-			})
-	case sidebarStatusRunning:
-		// 运行中用相对时长说明这一轮已经跑了多久；同一时间只占行尾，不再显示相对时间。
-		ui.Text(sidebarRunningLabelAt(thVal, s.threadRunStart(thVal.ID), time.Now())).
-			Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.TextColor(secondaryText), style.SingleLine(true))
-	case sidebarStatusWaiting:
-		// 回合已结束但仍有后台任务在跑：强调色时钟加「后台 N」，与运行中的时长文案区分开。
-		label := locale.T("sideThreadBg")
-		if thVal.BackgroundTasks > 1 {
-			label = locale.T("sideThreadBgCount", "count", thVal.BackgroundTasks)
-		}
-		ui.Row().Key("waiting-bg-"+thVal.ID).
-			Style(style.Margin(0, 2, 0, 2), style.Gap(Space1), style.Align(style.Center)).
-			Label(locale.T("sideThreadWaitingBgLabel")).
-			Tooltip(locale.T("sideThreadWaitingBgTip", "count", thVal.BackgroundTasks)).
-			Children(func() {
-				ui.Icon(IconClock()).
-					Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(ThemeAccent))
-				ui.Text(label).
-					Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.TextColor(ThemeAccent), style.SingleLine(true))
-			})
-	case sidebarStatusUnread:
-		// 仍在忙的会话不算未读，见 hasThreadUnread。
-		ui.Box().Key("unread-dot-"+thVal.ID).
-			Style(style.Width(Space2), style.Height(Space2), style.Radius(RadiusPill), style.Background(ThemeAccent), style.Margin(0, 2, 0, 2))
-	case sidebarStatusPinned:
-		ui.Icon(IconPin()).
-			Style(style.Width(sidebarRowMetaIconSize), style.Height(sidebarRowMetaIconSize), style.TextColor(secondaryText), style.Margin(0, 2, 0, 0))
-	case sidebarStatusTime:
-		ui.Text(formatRelativeTime(threadActivityTime(thVal))).
-			Style(style.FontSize(sidebarFontBind(FontSizeRelativeTime)), style.TextColor(secondaryText))
-	}
-}
-
 // projectPathByID 返回项目的工作目录；项目列表里没有该 ID 时返回空串。
 func (s *chatState) projectPathByID(projectID string) string {
 	if s == nil || projectID == "" {
@@ -4627,16 +4507,6 @@ func (s *chatState) forwardThread(projectID, threadID string) {
 		s.closeWorkspace()
 		s.selectThread(newThreadID)
 	}()
-}
-
-// isThreadForwarding 返回指定会话是否正处于转发请求进行中。
-func (s *chatState) isThreadForwarding(threadID string) bool {
-	if s == nil || threadID == "" {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.forwardInflight[threadID]
 }
 
 // forwardThreadByID 将指定会话（为空时取当前选中会话）转发为新会话。

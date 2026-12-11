@@ -143,19 +143,6 @@ func (ps *modelsPageState) providerSearchInput(providerID string) *ui.Signal[str
 	return q
 }
 
-// magpieListScrollState 返回 Magpie 端点模型列表的滚动状态，首次使用时创建。
-func (ps *modelsPageState) magpieListScrollState(key string) *ui.ScrollState {
-	if ps.magpieListScroll == nil {
-		ps.magpieListScroll = make(map[string]*ui.ScrollState)
-	}
-	if s, ok := ps.magpieListScroll[key]; ok {
-		return s
-	}
-	s := ui.NewScrollState()
-	ps.magpieListScroll[key] = s
-	return s
-}
-
 // Client 独立写配置，设置页的预算等控件仍通过 st.save 写入，必须同步快照。
 // 写 cfg 要同时持有 mu 与 cfgMu（顺序 mu → cfgMu），渲染路径在 mu 下读 cfg；
 // 本函数不调 save/invalidate，避免在持锁时重入 st.mu。

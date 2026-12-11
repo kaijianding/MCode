@@ -12,8 +12,6 @@ import (
 	"mcode/internal/locale"
 )
 
-const settingsRowTitleMinWidth float32 = 160
-
 // settingsPage 是一个设置页的声明：标题、图标、检索词与按顺序排列的 section。
 // 页面只声明，渲染、索引、重置、锁定全部由下面的渲染器与派生函数统一处理。
 type settingsPage struct {
@@ -62,16 +60,6 @@ func settingsSectionTitle(st *SettingsState, section settingsSection) string {
 		}
 	}
 	return section.resolvedTitle()
-}
-
-// withSettingsModule 批量复制分节并设置模块分组名。
-func withSettingsModule(module string, sections ...settingsSection) []settingsSection {
-	out := make([]settingsSection, len(sections))
-	for i, sec := range sections {
-		sec.Module = module
-		out[i] = sec
-	}
-	return out
 }
 
 // setting 是一行的唯一声明：标题、检索词、锁定键与控件。
@@ -841,11 +829,6 @@ func setSettingsSectionExpandedFor(st *SettingsState, sectionID string, expanded
 		return
 	}
 	setSettingsSectionExpanded(sectionID, expanded)
-}
-
-// isSettingsSectionExpanded 返回分节当前是否处于展开状态；非折叠分节恒为 true。
-func isSettingsSectionExpanded(section settingsSection) bool {
-	return isSettingsSectionExpandedFor(nil, section)
 }
 
 // setSettingsSectionExpanded 更新折叠分节的展开状态（按分节 ID 存储）。

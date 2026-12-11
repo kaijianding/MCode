@@ -320,11 +320,6 @@ func minimapShown(entries []minimapEntry) bool {
 	return len(entries) >= minimapMinEntries
 }
 
-// minimapRailSpacing 返回刻度间距：条目少时用宽松间距，条目多时压缩到最紧间距。
-func minimapRailSpacing(count int) float32 {
-	return minimapRailSpacingInBudget(count, minimapRailMaxHeight)
-}
-
 func minimapRailSpacingInBudget(count int, maxHeight float32) float32 {
 	// 每根刻度占一行：count 行、每行刻度加间距，就是轨道需要的总高。
 	roomy := float32(count) * (minimapTickHeight + minimapRailSpacingRoomy)

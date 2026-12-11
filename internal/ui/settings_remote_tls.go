@@ -95,18 +95,6 @@ var remoteTLSSection = settingsSection{
 	},
 }
 
-// remoteTLSVisible 判断 HTTPS 区块是否出现：运行中或曾配置过证书相关项时才显示。
-func remoteTLSVisible(st *SettingsState) bool {
-	st.domainSignal(settingsDomainRemote).Get()
-	st.domainSignal(settingsDomainCfg).Get()
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return remoteServiceRunning(st.remote.status) ||
-		strings.TrimSpace(st.cfg.Remote.TLSListen) != "" ||
-		strings.TrimSpace(st.cfg.Remote.TLSDomain) != "" ||
-		st.remote.tls.StartedURL != ""
-}
-
 // remoteTLSEnabled 判断 HTTPS 是否已启用，用来渐进展示域名、端口、Token 与证书操作。
 func remoteTLSEnabled(st *SettingsState) bool {
 	if st == nil {
@@ -116,15 +104,6 @@ func remoteTLSEnabled(st *SettingsState) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return strings.TrimSpace(st.cfg.Remote.TLSListen) != ""
-}
-
-// remoteTLSDisabledStatus 说明端口与 Token 为什么现在不可改。
-func remoteTLSDisabledStatus(st *SettingsState, _ bool) string {
-	st.domainSignal(settingsDomainCfg).Get()
-	if remoteTLSEnabled(st) {
-		return ""
-	}
-	return locale.T("setPageRemoteTLSEnableFirst")
 }
 
 // remoteTLSToggleControl 是 HTTPS 开关：开启时按当前端口建立监听，关闭时清空监听地址。
@@ -725,7 +704,7 @@ func remoteCertCoversDomain(domains []string, host string) bool {
 
 // loadRemoteTLSStatus 异步获取远程 TLS 证书状态与 Token 保存情况。
 func loadRemoteTLSStatus(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -760,7 +739,7 @@ func loadRemoteTLSStatus(st *SettingsState) {
 
 // saveRemoteCloudflareToken 异步保存或清除 Cloudflare API Token。
 func saveRemoteCloudflareToken(st *SettingsState, token string) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -821,7 +800,7 @@ func updateRemoteTLSStatus(st *SettingsState, status RemoteTLSStatus, err error,
 }
 
 func issueRemoteTLSCertificate(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -844,7 +823,7 @@ func issueRemoteTLSCertificate(st *SettingsState) {
 }
 
 func importRemoteTLSCertificate(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -895,7 +874,7 @@ func importRemoteTLSCertificate(st *SettingsState) {
 }
 
 func removeRemoteTLSCertificate(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}

@@ -3,7 +3,6 @@ package remote
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sort"
 	"strings"
 
@@ -66,7 +65,7 @@ func handleRequestsAlwaysAllowedRevoke(ctx context.Context, d *Dispatcher, c Con
 	// 存储层对不存在的键幂等返回 nil，两种项目键都撤一遍即可，不必判断键到底记在哪一处。
 	for _, project := range alwaysAllowProjectKeys(ctx, d, projectID) {
 		if err := backend.RevokeAlwaysAllowed(project, key); err != nil {
-			return nil, alwaysAllowWrapError(err)
+			return nil, wrapExtRejectedError(err)
 		}
 	}
 	return wire.AlwaysAllowedRevokeResult{Keys: alwaysAllowListKeys(ctx, d, backend, projectID)}, nil
@@ -122,16 +121,4 @@ func alwaysAllowProjectKeys(ctx context.Context, d *Dispatcher, projectID string
 		break
 	}
 	return keys
-}
-
-// alwaysAllowWrapError 把存储写入错误转成可读的拒绝错误，避免按内部错误脱敏后前端只看到笼统提示。
-func alwaysAllowWrapError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var extErr *ExtError
-	if errors.As(err, &extErr) {
-		return extErr
-	}
-	return &ExtError{Code: wire.ErrCodeOperationRejected, Message: err.Error()}
 }

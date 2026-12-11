@@ -180,25 +180,6 @@ func openItemInFinder(path string) {
 	mygo.Shell.ShowItemInFolder(path)
 }
 
-// openDirectoryPath 在系统文件管理器中打开指定目录。
-func openDirectoryPath(path string) {
-	if path == "" {
-		return
-	}
-	_ = mygo.Shell.OpenPath(path)
-}
-
-// getGlobalSkillsDir 返回全局统一 Skills 目录路径（若不存在则自动创建）。
-func getGlobalSkillsDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	dir := filepath.Join(home, ".agents", "skills")
-	_ = os.MkdirAll(dir, 0755)
-	return dir
-}
-
 // skillAgentLabel 返回 Agent 徽标的可读名称；未知 Agent 回退为首字母大写。
 func skillAgentLabel(agent string) string {
 	switch strings.ToLower(agent) {
@@ -243,11 +224,6 @@ type skillEntry struct {
 	Name        string
 	Description string
 	Members     []agentconf.Skill
-}
-
-type skillAgentOption struct {
-	agent string
-	label string
 }
 
 // mergeSkills 按 strings.ToLower(Name)+"\x00"+Digest 将多 Agent 重复扫描的技能归并为一行，
@@ -770,13 +746,6 @@ func sameSkill(a, b agentconf.Skill) bool {
 		strings.EqualFold(strings.TrimSpace(a.Scope), strings.TrimSpace(b.Scope)) &&
 		strings.EqualFold(strings.TrimSpace(a.Plugin), strings.TrimSpace(b.Plugin)) &&
 		a.ID() == b.ID()
-}
-
-// injectedBase 返回本页列表对应的项目目录与家目录，用于判断某条技能是否落在 mcode 注入提示词的
-// 根目录之下。两个值取自与扫描同源的 agentConfWriteOptions，避免切项目后徽章与列表错位。
-func (s *SettingsState) injectedBase() (projectDir, home string) {
-	opts := s.agentConfWriteOptions()
-	return opts.ProjectDir, opts.Home
 }
 
 func entryInjected(projectDir, home string, members []agentconf.Skill) bool {

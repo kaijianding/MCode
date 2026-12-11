@@ -420,28 +420,6 @@ func flashTimelineRowStyle(s *chatState, item timelineItem, base style.Attr) sty
 	)
 }
 
-// flashTimelineRow 给跳转落点所在行加上淡出高亮：背景用强调色的 14% 透明度、2pt 描边用 50%，
-// 1.4s 内淡到透明；动画 key 带跳转序号，连续两次跳转时从头重播。减少动效时直接给静态高亮，
-// 直到 flashMessageID 被清除后自然消失。未命中目标时原样返回。
-func flashTimelineRow(s *chatState, item timelineItem, row ui.Element) ui.Element {
-	if s == nil {
-		return row
-	}
-	anim, _ := timelineFlashAnimation(s, item)
-	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		if k := anim.Peek(); k > 0 {
-			p.Fill(r, ThemeAccent().Alpha(0.14*k), 0)
-			p.Border(r, ThemeAccent().Alpha(0.5*k), 2, 0)
-		}
-	})
-	ui.Effect(func() {
-		_ = anim.Get()
-		_ = ThemeAccent()
-		row.Repaint()
-	})
-	return row
-}
-
 // turnEndDuration 从界面现有的字段推导本回合生成时长：回合完成时间减去本回合用户消息的发送时间。
 // 用户消息只带 CreatedAt（可能为空或不是 RFC3339）、助手消息只带完成时间，两者都拿得到且结束晚于开始时
 // 返回 true，否则返回 false，调用方不显示输出速度。这个区间包含工具调用等非生成时间。
@@ -1117,12 +1095,6 @@ func (s *chatState) loadedForwardedContext(threadID string) (ForwardedContext, b
 		return ForwardedContext{}, false
 	}
 	return st.contexts[threadID], true
-}
-
-func (s *chatState) hasForwardedContextBody(threadID string) bool {
-	s.loadForwardedContext(threadID)
-	fc, loaded := s.loadedForwardedContext(threadID)
-	return loaded && strings.TrimSpace(fc.Content) != ""
 }
 
 func parseForwardedTurns(content string) []forwardedTurn {

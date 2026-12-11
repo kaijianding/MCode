@@ -1101,27 +1101,6 @@ func kanbanColumnIcon(colKey string) *ui.SVG {
 	}
 }
 
-// kanbanColumnCountBadge 渲染列头计数徽标；搜索时显示「过滤后/总数」。
-func kanbanColumnCountBadge(key string, filtered, total int, searching bool) {
-	text := fmt.Sprintf("%d", filtered)
-	if searching {
-		text = fmt.Sprintf("%d/%d", filtered, total)
-	}
-	Badge(key+"-badge", text, ToneNeutral).Label(key + "-" + text)
-}
-
-// kanbanBoardColumnWidth 计算看板单列宽度：至少 270，窗口够宽时五列均分内容区。
-// 窄窗口下回落到 270，由外层横向滚动容纳，不再压窄列。
-func kanbanBoardColumnWidth(s *chatState) float32 {
-	c := ui.Current()
-	winWidth := c.Size().Peek().Width
-	avail := winWidth - 2*16 // 内容区左右各 16pt padding
-	if s == nil || s.tasksWindowView == "" {
-		avail -= float32(2 * kanbanModalInset)
-	}
-	return kanbanColumnWidthFor(avail-1, len(kanbanColumnDefs), 0)
-}
-
 func kanbanColumnWidthFor(boardWidth float32, expandedCount, collapsedCount int) float32 {
 	if expandedCount <= 0 {
 		return KanbanColumnMinWidth

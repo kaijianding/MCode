@@ -34,15 +34,7 @@ func GetInitSubmodules() bool {
 type WorktreeAddOption func(*worktreeAddOptions)
 
 type worktreeAddOptions struct {
-	initSubmodules *bool
-	referenced     string
-}
-
-// WithInitSubmodules 显式指定是否初始化子模块。
-func WithInitSubmodules(enabled bool) WorktreeAddOption {
-	return func(o *worktreeAddOptions) {
-		o.initSubmodules = &enabled
-	}
+	referenced string
 }
 
 // WithCloneReferenced 指定需要克隆的被忽略路径引用。
@@ -107,9 +99,6 @@ func (r *Runner) WorktreeAdd(ctx context.Context, root, path, branch, base strin
 		}
 	}
 	shouldInit := GetInitSubmodules()
-	if cfg.initSubmodules != nil {
-		shouldInit = *cfg.initSubmodules
-	}
 
 	if shouldInit && HasSubmodules(path) {
 		if _, err := r.run(ctx, path, nil, "submodule", "update", "--init", "--recursive"); err != nil {

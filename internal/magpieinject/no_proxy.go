@@ -1,8 +1,7 @@
 package magpieinject
 
-// 本文件把 pi 原有的 NO_PROXY 补全逻辑原样搬过来，供 claude 等 agent 共用。
-// 来源：internal/providers/pi/pi.go 的 mergeNoProxy 与 withLoopbackNoProxy。
-// pi 自己那份保持不动，避免行为回归。
+// 本文件把 pi 原有的 NO_PROXY 补全逻辑抽出来，供 pi、claude 等 agent 共用。
+// 来源：原 internal/providers/pi/pi.go 的 mergeNoProxy 与 withLoopbackNoProxy。
 
 import "strings"
 

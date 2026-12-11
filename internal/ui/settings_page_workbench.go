@@ -152,9 +152,6 @@ var advancedKanban = settingsSection{
 	},
 }
 
-// advancedWorkbench 保留供兼容引用。
-var advancedWorkbench = advancedKanban
-
 var pageWorkbench = settingsPage{
 	ID:       "workbench",
 	Title:    "工作台",

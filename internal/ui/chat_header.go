@@ -1037,7 +1037,7 @@ func syncChatHeaderGit(s *chatState, threadID string) (*chatHeaderState, GitStat
 		prOpen := st.open
 		prThreadID := st.threadID
 		st.mu.Unlock()
-		if prOpen && prThreadID != "" && prThreadID != s.gitPRThreadID() {
+		if prOpen && prThreadID != "" && prThreadID != s.chatSelectedThreadID() {
 			s.closeGitPRDialog()
 		}
 	}
@@ -1128,19 +1128,6 @@ type headerPRKey struct {
 	draft  bool
 }
 
-// renderChatHeaderGit 加载 Git 状态并渲染分支胶囊或非 Git 初始化入口；提交按钮在右栏 Git 面板里。
-func renderChatHeaderGit(s *chatState, threadID string) {
-	hs, st, ok := syncChatHeaderGit(s, threadID)
-	if !ok {
-		if hs != nil && hs.isNotGitRepo(threadID) {
-			renderGitInitCapsule(s, hs, threadID)
-		}
-		return
-	}
-	renderGitBranchCapsule(s, hs, threadID, st)
-	renderGitPRHeaderChip(s, hs, threadID, st)
-}
-
 func renderChatHeaderGitReactive(s *chatState, hs *chatHeaderState, tidFn func() string, collapseLeftFn func() bool) {
 	gitModeMemo := ui.NewMemo(func() headerGitMode {
 		if collapseLeftFn() {
@@ -1217,11 +1204,6 @@ func threadGitSyncing(s *chatState, threadID string) bool {
 	syncing := ps.syncing
 	ps.mu.Unlock()
 	return syncing
-}
-
-// renderGitInitCapsule 在非 Git 仓库时于分支胶囊位置渲染「初始化 Git」按钮与确认浮层。
-func renderGitInitCapsule(s *chatState, hs *chatHeaderState, threadID string) {
-	renderGitInitCapsuleReactive(s, hs, func() string { return threadID })
 }
 
 func renderGitInitCapsuleReactive(s *chatState, hs *chatHeaderState, tidFn func() string) {
@@ -1462,23 +1444,6 @@ func (s *chatState) headerScriptsButtonVisible(threadID string) bool {
 	return threadID != "" && s.headerProjectDir(threadID) != ""
 }
 
-// renderChatHeaderActionGroup 渲染标题栏右侧的动作按钮组（「打开方式」「执行命令」）。
-func renderChatHeaderActionGroup(s *chatState, threadID string) {
-	ui.Row().Key("chat-header-actions-group").
-		Style(style.Gap(Space1), style.Align(style.Center)).
-		Children(func() {
-			if chatHeaderActionsRenderHook != nil {
-				chatHeaderActionsRenderHook()
-			}
-			if s.headerProjectDir(threadID) != "" {
-				renderHeaderOpenInButton(s, threadID)
-			}
-			if s.headerScriptsButtonVisible(threadID) {
-				renderHeaderScriptsMenuButton(s, threadID)
-			}
-		})
-}
-
 func renderChatHeaderActionGroupReactive(s *chatState, actionMemo *ui.Memo[headerActionKey]) {
 	ui.Show(func() bool {
 		ak := actionMemo.Get()
@@ -1503,11 +1468,6 @@ func renderChatHeaderActionGroupReactive(s *chatState, actionMemo *ui.Memo[heade
 				})
 			})
 	})
-}
-
-// renderGitBranchCapsule 渲染分支胶囊：整体是一个按钮，点开分支与同步浮层；Git 面板走右栏按钮或 ⇧⌘G。
-func renderGitBranchCapsule(s *chatState, hs *chatHeaderState, threadID string, _ GitState) {
-	renderGitBranchCapsuleReactive(s, hs, func() string { return threadID })
 }
 
 func renderGitBranchCapsuleReactive(s *chatState, hs *chatHeaderState, tidFn func() string) {
@@ -1661,11 +1621,6 @@ func renderGitBranchCapsuleReactive(s *chatState, hs *chatHeaderState, tidFn fun
 	})
 }
 
-// renderGitPRHeaderChip 在分支胶囊右侧渲染当前分支的 PR 状态标签。
-func renderGitPRHeaderChip(s *chatState, hs *chatHeaderState, threadID string, _ GitState) {
-	renderGitPRHeaderChipReactive(s, hs, func() string { return threadID })
-}
-
 func renderGitPRHeaderChipReactive(s *chatState, hs *chatHeaderState, tidFn func() string) {
 	c := ui.Current()
 	prMemo := ui.NewMemo(func() headerPRKey {
@@ -1778,12 +1733,6 @@ func renderGitPRHeaderChipReactive(s *chatState, hs *chatHeaderState, tidFn func
 			})
 		})
 	})
-}
-
-// renderGitCountBadge 渲染图标按钮右上角的数字角标：用 Absolute 叠在按钮容器上，
-// 不占布局宽度也不撑高按钮；强调色底、白字，超过 99 显示 99+。
-func renderGitCountBadge(key string, count int) {
-	renderGitCountBadgeReactive(key, func() int { return count })
 }
 
 func renderGitCountBadgeReactive(key string, countFn func() int) {
@@ -2047,18 +1996,6 @@ func (s *chatState) threadProvider(threadID string) string {
 	return ""
 }
 
-// threadModel 返回指定会话的模型 ID，找不到时返回空字符串。
-func (s *chatState) threadModel(threadID string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, th := range s.threads {
-		if th.ID == threadID {
-			return th.Model
-		}
-	}
-	return ""
-}
-
 // threadPersona 返回指定会话当前的人设值：空串表示从未设置，"none" 表示用户选了无人设。
 func (s *chatState) threadPersona(threadID string) string {
 	s.mu.Lock()
@@ -2101,21 +2038,6 @@ func personaMenuWriteValue(current, id string) (string, bool) {
 		return "", false
 	}
 	return id, true
-}
-
-// runtimeModeSummary 返回权限档位的说明文字，未知档位返回空字符串。
-func runtimeModeSummary(mode string) string {
-	for _, opt := range runtimeModeOptions {
-		if opt.mode == mode {
-			return opt.summary
-		}
-	}
-	return ""
-}
-
-// headerRuntimeModeSupported 判断 provider 是否支持该档位。
-func headerRuntimeModeSupported(provider, mode string) bool {
-	return true
 }
 
 // setHeaderRuntimeMode 切换指定会话的权限档位并持久化。

@@ -796,12 +796,6 @@ func (t textFuncControl) withWidth(width float32) textFuncControl {
 	return t
 }
 
-// withSubmit 覆盖回车提交的动作；默认与 set 相同。
-func (t textFuncControl) withSubmit(fn func(st *SettingsState, text string)) textFuncControl {
-	t.submit = fn
-	return t
-}
-
 // withSecret 把输入框改为密码样式。
 func (t textFuncControl) withSecret() textFuncControl {
 	t.secret = true

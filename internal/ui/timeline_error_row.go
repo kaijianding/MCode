@@ -57,12 +57,6 @@ func errorRetryVisible(isLastMessage, threadRunning bool) bool {
 	return isLastMessage && !threadRunning
 }
 
-// errorRetryPrompt 返回这条错误之前最近一条用户消息的正文，供只需要正文的调用方使用；
-// 附件部分由 errorRetryTargetFor 一并返回，找不到消息时返回空。
-func errorRetryPrompt(messages []Message, errorID string) string {
-	return errorRetryTargetFor(messages, errorID).text
-}
-
 // errorDetailKey 返回错误详情展开状态在展开状态表里的键（复用 expandedTool，不新增状态字段）。
 func errorDetailKey(messageID string) string {
 	return "err-full:" + messageID

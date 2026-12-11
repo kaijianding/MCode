@@ -136,12 +136,6 @@ func (a *claudeTaskAccumulator) addAt(m Message, msgIdx int) bool {
 	return true
 }
 
-// claudeTaskPlan 按创建顺序聚合 Claude 的增量任务消息。
-func claudeTaskPlan(msgs []Message) ([]todoItem, int) {
-	items, _, last := claudeTaskPlanWithStarts(msgs)
-	return items, last
-}
-
 // claudeTaskPlanWithStarts 同时返回每条任务最近一次标为进行中的消息下标。
 func claudeTaskPlanWithStarts(msgs []Message) ([]todoItem, []int, int) {
 	var tasks claudeTaskAccumulator

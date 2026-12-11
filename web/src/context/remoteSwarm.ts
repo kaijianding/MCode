@@ -19,14 +19,6 @@ export function isSwarmCapabilitySupported(capabilities: RemoteCapabilityDeclara
   );
 }
 
-/**
- * 便捷 Hook：获取当前连接是否支持编排
- */
-export function useSwarmSupported(): boolean {
-  const { capabilities } = useRemoteStatic();
-  return isSwarmCapabilitySupported(capabilities);
-}
-
 export interface UseThreadSwarmResult {
   state: RemoteSwarmState | null;
   loading: boolean;

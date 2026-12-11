@@ -479,7 +479,7 @@ func renderTurnFilesCard(s *chatState, m Message) {
 	keyMemo := ui.NewMemo(func() turnFilesRenderKey {
 		_ = s.timelineToolDiffSignal().Get()
 		_ = s.selectionSignal().Get()
-		threadID := selectedThreadIDSnapshot(s)
+		threadID := s.chatSelectedThreadID()
 		files := turnFilesForTurn(s, threadID, m.TurnIndex)
 		if len(files) == 0 {
 			return turnFilesRenderKey{threadID: threadID}

@@ -73,10 +73,6 @@ export function registerGalleryItem(item: GalleryItem): () => void {
   };
 }
 
-export function getGalleryItem(key: string): GalleryItem | undefined {
-  return registry.get(key);
-}
-
 // compareDocumentPosition 的位标记，避免依赖全局 Node
 const POSITION_DISCONNECTED = 1;
 const POSITION_PRECEDING = 2;

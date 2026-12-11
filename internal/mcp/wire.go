@@ -12,13 +12,6 @@ type rpcRequest struct {
 	Params  json.RawMessage  `json:"params"`
 }
 
-type rpcResponse struct {
-	JSONRPC string           `json:"jsonrpc"`
-	ID      *json.RawMessage `json:"id"`
-	Result  any              `json:"result,omitempty"`
-	Error   *jsonRPCError    `json:"error,omitempty"`
-}
-
 type jsonRPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`

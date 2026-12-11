@@ -307,12 +307,6 @@ func browserMaybeSyncNavigation(s *chatState, tab *browserTab) {
 	}
 }
 
-func browserTabVisible(tab *browserTab) bool {
-	previewMu.Lock()
-	defer previewMu.Unlock()
-	return tab.visible
-}
-
 func browserNavigateHistory(s *chatState, tab *browserTab, forward bool) {
 	previewMu.Lock()
 	page, ok := tab.page.(browserHistoryPage)

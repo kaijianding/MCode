@@ -20,9 +20,6 @@ import (
 	"mcode/internal/providers/loginenv"
 )
 
-// githubReposLimit 是 gh repo list 拉取的仓库数量上限。
-const githubReposLimit = 50
-
 var errGitMissing = errors.New("未找到 git 命令")
 
 func showGitInstallButton(gitMissing bool, goos string) bool {
@@ -31,8 +28,7 @@ func showGitInstallButton(gitMissing bool, goos string) bool {
 
 // GitHub 克隆面板的卡片宽度与仓库列表高度。
 const (
-	githubCloneCardWidth   float32 = 460
-	githubCloneReposHeight float32 = 220
+	githubCloneCardWidth float32 = 460
 )
 
 // githubCloneResult 是后台任务（gh 列仓库、目录选择、git clone）回传给 UI 线程的结果，

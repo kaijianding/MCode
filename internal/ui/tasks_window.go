@@ -401,16 +401,6 @@ func (s *chatState) consumePendingTasksTarget() {
 	}
 }
 
-func (s *chatState) closeTasksWindow() {
-	if s.window != nil {
-		if win := s.window(); win != nil {
-			win.Close()
-			return
-		}
-	}
-	s.closeWorkspace()
-}
-
 func (s *chatState) setTasksWindowView(view string) {
 	ks := getKanbanState(s)
 	if view != "automations" && view != "attention" {

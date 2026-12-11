@@ -152,19 +152,6 @@ func TreesStartedAfterIn(table []Proc, rootPID int, since time.Time) []Proc {
 	return out
 }
 
-// TreesStartedAfter 读取一次快照，返回 rootPID 下本次启动的子树。
-func TreesStartedAfter(rootPID int, since time.Time) ([]Proc, error) {
-	if rootPID <= 0 || since.IsZero() {
-		return nil, errors.New("procs: rootPID 必须为正数，since 不能为空")
-	}
-	table, err := Snapshot()
-	if err != nil {
-		return nil, err
-	}
-	PopulateTreeTimes(table, rootPID)
-	return TreesStartedAfterIn(table, rootPID, since), nil
-}
-
 // parseLStart 解析 lstart 的五段字段（星期 月份 日 时刻 年）。
 // ps 的 lstart 输出的是本机时区时间，因此按 time.Local 解析，得到正确的绝对时刻。
 func parseLStart(weekday, month, day, clock, year string) (time.Time, bool) {

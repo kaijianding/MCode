@@ -548,19 +548,9 @@ func summarizeRemoteUserAgent(ua string) string {
 	return strings.Join(parts, " · ")
 }
 
-func (st *SettingsState) remoteClient() Client {
-	st.mu.Lock()
-	chat := st.chat
-	st.mu.Unlock()
-	if chat != nil {
-		return chat.client
-	}
-	return nil
-}
-
 // loadRemoteStatus 异步获取远程控制服务状态。
 func loadRemoteStatus(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -593,7 +583,7 @@ func loadRemoteStatus(st *SettingsState) {
 
 // setRemoteEnabled 启用或停用远程控制服务，持久化配置后调用客户端接口更新状态。
 func setRemoteEnabled(st *SettingsState, enabled bool) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -657,7 +647,7 @@ func setRemoteEnabled(st *SettingsState, enabled bool) {
 // loadRemotePairing 异步拉取或换发设备配对码，并生成/缓存配对二维码 Bitmap。
 // revokeAll 为 true 时先撤销所有已配对设备再换发新码。
 func loadRemotePairing(st *SettingsState, refresh, revokeAll bool) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -736,7 +726,7 @@ func loadRemotePairing(st *SettingsState, refresh, revokeAll bool) {
 // pollRemotePairing 静默拉取一次配对状态，用于手机上完成配对后自动刷新界面。
 // 它既不占用 st.remote.busy，也不重新签发配对码：只有状态或配对码变化时才更新本地状态并重绘。
 func pollRemotePairing(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -801,7 +791,7 @@ func pollRemotePairing(st *SettingsState) {
 
 // restartRemote 异步重启远程控制服务并刷新状态。
 func restartRemote(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -838,7 +828,7 @@ func restartRemote(st *SettingsState) {
 
 // loadRemoteDevices 异步获取已授权设备列表。
 func loadRemoteDevices(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -870,7 +860,7 @@ func loadRemoteDevices(st *SettingsState) {
 
 // revokeRemoteDevice 异步撤销指定设备的授权，成功后重新拉取设备列表。
 func revokeRemoteDevice(st *SettingsState, deviceID string) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -907,7 +897,7 @@ func revokeRemoteDevice(st *SettingsState, deviceID string) {
 
 // renameRemoteDevice 异步重命名指定设备，成功后重新拉取设备列表。
 func renameRemoteDevice(st *SettingsState, deviceID, name string) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -954,7 +944,7 @@ func renameRemoteDevice(st *SettingsState, deviceID, name string) {
 
 // sendRemoteTestPush 异步发送一条测试推送，便于在手机上确认推送链路（VAPID、订阅、service worker）是否打通。
 func sendRemoteTestPush(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -1893,7 +1883,7 @@ func renderPushTestButton(st *SettingsState) {
 
 // restartRemoteAfterPushChange 异步重启远程控制服务，让推送开关在运行中的服务上立即生效；服务未运行时只刷新状态。
 func restartRemoteAfterPushChange(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}

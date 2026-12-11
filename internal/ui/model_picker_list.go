@@ -160,14 +160,6 @@ func renderModelPickerListPageWithProps(p ModelPickerProps, state *ModelPickerSt
 	})
 }
 
-// renderModelPickerListRegion 渲染搜索框下方的列表：固定为按 Agent 折叠的分组列表，
-// 搜索词非空时同一套卡片只显示命中的模型并强制展开。
-func renderModelPickerListRegion(p ModelPickerProps, state *ModelPickerState, side ModelPickerSide,
-	selection ModelSelection, querySig *ui.Signal[string],
-	providers []ProviderInfo, pinned []modelPickerPinnedEntry, onPick func(ProviderInfo, ModelInfo)) {
-	renderModelPickerListRegionWithProps(p, state, side, querySig, nil)
-}
-
 type modelPickerListSnapshot struct {
 	props     ModelPickerProps
 	selection ModelSelection

@@ -441,7 +441,7 @@ func openArtifactAccentHex(color s.Color) string {
 func registerOpenArtifactThemeClient(client OpenArtifactClient) {
 	c := themeHost.Load()
 	openArtifactThemeSync.mu.Lock()
-	if !sameOpenArtifactClient(openArtifactThemeSync.client, client) {
+	if !sameClientRef(openArtifactThemeSync.client, client) {
 		openArtifactThemeSync.client = client
 		openArtifactThemeSync.sent = false
 	}
@@ -769,18 +769,6 @@ func watchChatMarkdownTheme(s *chatState) {
 		return markdownThemeKeyFor(c)
 	}, func(_, _ markdownThemeKey) {
 		ensureChatMarkdown(s)
-	})
-}
-
-func watchEditorStateAppearance(st *editor.State, fontSizeFn func() float32) {
-	if st == nil || fontSizeFn == nil {
-		return
-	}
-	ui.Watch(fontSizeFn, func(sz, _ float32) {
-		if st.Font.Size != sz {
-			st.Font.Size = sz
-			st.Refresh()
-		}
 	})
 }
 

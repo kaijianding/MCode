@@ -23,7 +23,6 @@ import (
 
 // 设置页局部尺寸：以下取值不在 tokens.go 的刻度上，单独命名以保持现有布局与对齐。
 const (
-	settingsTinyIcon       float32 = 11 // 22px 圆形小按钮内的图标
 	settingsSwatchIcon     float32 = 18 // 外观预览色块内的图标
 	settingsSelectedBorder float32 = 2  // 外观预览选中态的描边粗细
 )
@@ -40,7 +39,6 @@ const (
 	settingsFieldMediumWidth   float32 = 160 // 会话过滤输入框宽度
 	settingsSidePanelWidth     float32 = 220 // 工作台侧栏宽度
 	settingsModelsPanelWidth   float32 = 330 // 模型页自定义接口面板宽度
-	settingsEditorPopoverWidth float32 = 360 // Swarm 编辑浮层宽度
 	settingsPresetPopoverWidth float32 = 480 // 预设编辑浮层宽度
 )
 

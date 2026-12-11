@@ -51,16 +51,6 @@ func messageMediaKey(threadID, messageID, mediaID, variant string) string {
 	return threadID + "\x00" + messageID + "\x00" + mediaID + "\x00" + variant
 }
 
-// selectedThreadIDSnapshot 按现有加锁约定读取当前会话 ID。
-func selectedThreadIDSnapshot(s *chatState) string {
-	if s == nil {
-		return ""
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.selectedThreadID
-}
-
 // cachedMessageMedia 返回已加载的消息媒体图片，首次调用时在独立 goroutine 中开始加载，
 // 加载完成后触发重绘（与 cachedPreviewImage 的写法一致）。客户端不支持该接口、
 // 会话/消息/媒体 ID 缺失时返回 nil。

@@ -232,31 +232,6 @@ var (
 	localTextPreviewCache = map[string]localTextPreviewEntry{}
 )
 
-// localTextPreviewLines 读文件的全部预览行；目录、过大、读不了或含 NUL 的文件返回 nil。
-// 命中最近 1 个 path 缓存时不再访问文件系统。
-func localTextPreviewLines(path string) []string {
-	localFilePreviewMu.Lock()
-	if localFilePreviewCache.valid && localFilePreviewCache.kind == localPreviewText && localFilePreviewCache.path == path {
-		lines := localFilePreviewCache.lines
-		localFilePreviewMu.Unlock()
-		return lines
-	}
-	localFilePreviewMu.Unlock()
-
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		localFilePreviewMu.Lock()
-		localFilePreviewCache = localFilePreviewCacheEntry{valid: true, path: path, kind: localPreviewText, info: info, err: err}
-		localFilePreviewMu.Unlock()
-		return nil
-	}
-	lines := localTextPreviewLinesWithInfo(path, info)
-	localFilePreviewMu.Lock()
-	localFilePreviewCache = localFilePreviewCacheEntry{valid: true, path: path, kind: localPreviewText, info: info, lines: lines}
-	localFilePreviewMu.Unlock()
-	return lines
-}
-
 func localTextPreviewLinesWithInfo(path string, info os.FileInfo) []string {
 	localTextPreviewMu.Lock()
 	entry, cached := localTextPreviewCache[path]

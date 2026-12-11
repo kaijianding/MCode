@@ -31,10 +31,6 @@ import (
 // 包级变量便于单元测试中缩短。
 var piMagpieFetchTimeout = 5 * time.Second
 
-// piMagpieDefaultModel 是网关没列出某个已勾选模型时用的默认元数据，
-// 保证勾了就能在 pi 里选到（网关暂时不可用时也不至于少模型）。
-var piMagpieDefaultModel = magpieinject.DefaultModel()
-
 // piMagpieTarget 是一个启用的 Magpie 自定义端点及其 pi 注入所需的派生值。
 type piMagpieTarget struct {
 	endpoint   config.CustomEndpointConfig

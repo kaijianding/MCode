@@ -146,14 +146,6 @@ function capacityRetryKey(threadID: string, messageID: string): string {
   return `${threadID}\u0000${messageID}`;
 }
 
-/** 读一读当前退避进度（只读，供渲染与调试）。 */
-export function readCapacityRetryState(
-  threadID: string,
-  messageID: string
-): CapacityRetryState | undefined {
-  return capacityRetryStates.get(capacityRetryKey(threadID, messageID));
-}
-
 /**
  * 驱动满载/限流错误的自动重试，与 internal/ui/timeline_error_retry.go:216 的 tickCapacityRetry 等价：
  * 返回还要等多久、已经重试几次、是否正在等待、是否该发了。到次数上限或已被取消就不再重试。

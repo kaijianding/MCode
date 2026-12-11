@@ -3,9 +3,6 @@ package git
 import (
 	"bytes"
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -14,33 +11,6 @@ import (
 type Ref struct {
 	Name   string
 	Commit string
-}
-
-// captureWorkingTreeForDiff 使用隔离的临时 index 将当前工作区的全部文件状态（含未跟踪新增文件）
-// 快照为一棵临时 tree 对象，供 DiffText 对比工作区时使用。全程不修改用户 index 和 HEAD。
-func (r *Runner) captureWorkingTreeForDiff(ctx context.Context, root string) (string, error) {
-	tmpDir, err := os.MkdirTemp("", "mcode-git-difftext-tree-*")
-	if err != nil {
-		return "", fmt.Errorf("create temp dir for working tree: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	tmpIndex := filepath.Join(tmpDir, "index")
-	env := []string{"GIT_INDEX_FILE=" + tmpIndex}
-
-	if r.hasCommits(ctx, root) {
-		if _, err := r.run(ctx, root, env, "read-tree", "HEAD"); err != nil {
-			return "", fmt.Errorf("difftext read-tree HEAD: %w", err)
-		}
-	}
-	if _, err := r.run(ctx, root, env, "add", "-A", "--", "."); err != nil {
-		return "", fmt.Errorf("difftext add working tree: %w", err)
-	}
-	treeOut, err := r.run(ctx, root, env, "write-tree")
-	if err != nil {
-		return "", fmt.Errorf("difftext write-tree: %w", err)
-	}
-	return strings.TrimSpace(string(treeOut)), nil
 }
 
 // ListRefs 列出匹配指定前缀的 Git 引用，并按 refname 字典序升序排序。
@@ -96,7 +66,7 @@ func (r *Runner) diffRevRange(ctx context.Context, root, from, to string, paths 
 	}
 	targetTo := to
 	if targetTo == "" {
-		worktreeTree, err := r.captureWorkingTreeForDiff(ctx, root)
+		worktreeTree, err := r.captureWorkingTree(ctx, root)
 		if err != nil {
 			return nil, err
 		}

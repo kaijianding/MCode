@@ -210,21 +210,6 @@ func (s *chatState) composerQuotaOpenSignal() *ui.Signal[quotaOpenSnapshot] {
 	return sig
 }
 
-func (s *chatState) publishComposerQuotaOpen() {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	p := &s.composerView.quotaOpenPub
-	snap := quotaOpenSnapshot{open: s.composerView.quotaOpen, key: s.composerView.quotaPopoverKey}
-	seq := p.nextLocked()
-	hasSig := p.sig != nil
-	s.mu.Unlock()
-	if hasSig {
-		p.post(s, seq, snap)
-	}
-}
-
 func (s *chatState) composerAuxSignal() *ui.Signal[uint64] {
 	return composerPubSignal(s, func(v *composerViewState) *snapPub[uint64] { return &v.auxDataPub })
 }
@@ -875,9 +860,6 @@ func composerShellRadii(hero bool) (float32, float32) {
 func composerCardMaxHeight(viewportHeight float32) float32 {
 	return min(viewportHeight*0.4, 384) // token-exempt: 设计规定的视口比例和高度上限
 }
-
-// composerSendIconFadeKey 是发送按钮图标淡入进度在元素动画通道里的键。
-const composerSendIconFadeKey = "composer-send-icon-fade"
 
 type composerRenderSnap struct {
 	selectedID              string
@@ -3028,15 +3010,6 @@ func renderComposerModelSelectorReactive(s *chatState, snapMemo *composerSnapCac
 	renderModelPickerReactive(propsMemo.Peek(), propsMemo)
 }
 
-func renderModelSelector(s *chatState, currentThread *Thread, providers []ProviderInfo, defaultProvider string, hasMessages bool, rowWidth float32) {
-	syncComposerModelSelectorLoads(s, currentThread, providers, defaultProvider)
-	onReload := func() {
-		s.publishComposerAux()
-		s.invalidate()
-	}
-	renderModelPicker(buildComposerModelPickerProps(s, currentThread, providers, defaultProvider, hasMessages, rowWidth, onReload))
-}
-
 func buildComposerModelPickerProps(s *chatState, currentThread *Thread, providers []ProviderInfo, defaultProvider string, hasMessages bool, rowWidth float32, onReload func()) ModelPickerProps {
 	if currentThread == nil {
 		return modelPickerCatalogFor(s).apply(ModelPickerProps{
@@ -3413,14 +3386,6 @@ func (s *chatState) projectIDForRememberLocked(threadID string) string {
 		return th.ProjectID
 	}
 	return ""
-}
-
-// rememberedFastFor 返回记忆里同一 provider+model 的快速模式；模型不同时按未开启处理。
-func rememberedFastFor(provider, model string) bool {
-	if last, ok := loadLastModelSelection(); ok && last.Provider == provider && last.Model == model {
-		return last.Fast
-	}
-	return false
 }
 
 // threadSnapshotLocked 返回指定会话在本地列表里的副本，找不到时 ok=false。调用方需持有 s.mu。

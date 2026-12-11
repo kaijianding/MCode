@@ -14,15 +14,6 @@ import (
 // revertPreviewTimeout 是加载撤销预览的超时时间（测试中可调小）。
 var revertPreviewTimeout = 15 * time.Second
 
-const (
-	// revertDialogSideMargin 是弹窗卡片左右两侧留白之和（每侧 40）。
-	revertDialogSideMargin float32 = 80
-	// revertListMinHeight 是文件列表在窗口很矮时保留的最小高度。
-	revertListMinHeight float32 = 120
-	// revertDialogChromeHeight 是弹窗标题、统计与底部按钮占用的总高度。
-	revertDialogChromeHeight float32 = 320
-)
-
 // revertDialogState 维护“撤销此轮改动”预览弹窗的状态，按 chatState 附加（同 worktreeUIState）。
 type revertDialogState struct {
 	mu sync.Mutex

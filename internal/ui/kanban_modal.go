@@ -29,12 +29,6 @@ const (
 	kanbanColumnSpacing = 14
 	// kanbanColumnMinWidth 是看板单列的最小宽度：窗口不够宽时横向滚动，而不是把列压窄。
 	kanbanColumnMinWidth = float32(270)
-	// kanbanTopBarHeight 是弹窗顶栏（标题 + 视图切换 + 操作按钮）的高度。
-	kanbanTopBarHeight float32 = 52
-	// kanbanEmptyIconSize 是空态插图的边长。
-	kanbanEmptyIconSize float32 = 36
-	// kanbanOverviewCardMaxHeight 是概览卡片的最大高度，超出后卡片内滚动。
-	kanbanOverviewCardMaxHeight float32 = 420
 	// kanbanDropBorder 是拖拽悬停时列与卡片的描边宽度。
 	kanbanDropBorder float32 = 2
 )
@@ -645,14 +639,6 @@ func renderTasksWindowToolbar(s *chatState, ks *kanbanState, searchQuerySig *ui.
 	})
 }
 
-func renderTasksWindowHeader(s *chatState, ks *kanbanState, p kanbanModalBodyProps) {
-	q := p.automationSearch
-	if p.destination != "automations" {
-		q = ks.searchText
-	}
-	renderTasksWindowToolbar(s, ks, ui.NewSignal(q))
-}
-
 // kanbanModalBodyProps 汇总看板弹窗内容区需要的只读状态快照。
 type kanbanModalBodyProps struct {
 	boardWidth       float32
@@ -690,7 +676,7 @@ func renderTasksAutomationCreate(s *chatState, ks *kanbanState) {
 	button := Button(ButtonOpts{
 		Text:     locale.T("swmTasksNew"),
 		Label:    locale.T("swmAutoNewA11y"),
-		Disabled: func() bool { kanbanStateSignal(s).Get(); return !automationCanCreate(s) },
+		Disabled: func() bool { kanbanStateSignal(s).Get(); return !s.hasLoadedProjects() },
 		Variant:  ButtonPrimary,
 		OnClick: func() {
 			kanbanMu.Lock()

@@ -29,8 +29,6 @@ const (
 const usageStaleAfter = 15 * time.Minute
 
 const (
-	// usageAuthHint 是未登录时给出的可执行指引。
-	usageAuthHint = "请先登录该 Agent 账号"
 	// usageUnsupportedHint 是不支持额度查询时的说明。
 	usageUnsupportedHint = "该 Agent 不支持额度查询"
 )

@@ -123,15 +123,6 @@ func renderAutomationWorkspaceInScope(s *chatState, p automationWorkspaceProps) 
 	renderAutomationScopedBody(s, p)
 }
 
-func automationCanCreate(s *chatState) bool {
-	if s == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.projects) > 0
-}
-
 func watchAutomationProjectPicker(s *chatState, as *automationState, open *ui.Signal[bool]) {
 	watchChange(open.Get, func(v, _ bool) {
 		if !v {
@@ -154,7 +145,7 @@ func watchAutomationProjectPicker(s *chatState, as *automationState, open *ui.Si
 }
 
 func requestNewAutomation(s *chatState, scopeID string, chooseProject func(onChosen func(projectID string))) {
-	if !automationCanCreate(s) {
+	if !s.hasLoadedProjects() {
 		return
 	}
 	chosen := false
@@ -661,7 +652,7 @@ func renderAutomationScopedBody(s *chatState, p automationWorkspaceProps) {
 						Action: func() {
 							chooseOpenSig := ui.NewSignal(false)
 							watchAutomationProjectPicker(s, as, chooseOpenSig)
-							button := Button(ButtonOpts{Text: locale.T("swmAutoNew"), Disabled: func() bool { kanbanStateSignal(s).Get(); return !automationCanCreate(s) }, Variant: ButtonPrimary, OnClick: func() {
+							button := Button(ButtonOpts{Text: locale.T("swmAutoNew"), Disabled: func() bool { kanbanStateSignal(s).Get(); return !s.hasLoadedProjects() }, Variant: ButtonPrimary, OnClick: func() {
 								requestNewAutomation(s, p.ScopeID, func(onChosen func(string)) {
 									automationMu.Lock()
 									as.pendingProjectChoice = onChosen

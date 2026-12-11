@@ -13,8 +13,6 @@ const (
 	onboardingNodeSize = Space8 + Space5
 	// onboardingLinkHeight 是插画节点连线的粗细。
 	onboardingLinkHeight = Space0
-	// onboardingHeroFrameInterval 是欢迎页 Draw 重画的帧间隔（约 30fps）。
-	onboardingHeroFrameInterval = 33 * time.Millisecond
 )
 
 // onboardingEntryStyle 把交错淡入和升起动画合入基础样式。

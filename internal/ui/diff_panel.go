@@ -320,11 +320,6 @@ func diffWorktreeReloadNeeded(loadedWorktree string, resolved bool, current stri
 	return false, true
 }
 
-// renderDiffPanel 渲染右侧代码改动面板。
-func renderDiffPanel(s *chatState) {
-	renderDiffPanelWithHeader(s, true)
-}
-
 // renderDiffPanelBody 渲染供 Git Tab 复用的改动正文（modern 客户端不含外层范围选择器，由 Git Tab 过滤条承载）。
 func renderDiffPanelBody(s *chatState) {
 	renderDiffPanelWithHeader(s, false)

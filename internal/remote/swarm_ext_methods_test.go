@@ -211,7 +211,7 @@ func TestThreadsSwarmResumeServiceError(t *testing.T) {
 
 	// 已有 *ExtError 原样透传。
 	extErr := ExtInvalidParams("Invalid params: 'threadID' must be a valid UUID")
-	wrapped := swarmExtWrapError(extErr)
+	wrapped := wrapExtRejectedError(extErr)
 	var got *ExtError
 	if !errors.As(wrapped, &got) || got.Code != wire.InvalidParams {
 		t.Fatalf("ExtError should pass through, got %+v", wrapped)

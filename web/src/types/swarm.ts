@@ -95,5 +95,3 @@ export interface RemoteSwarmState {
   /** 主会话显式覆盖了只出方案的限制 */
   plansOnlyOverridden?: boolean;
 }
-
-export type SwarmTimelineMessageKind = 'swarm_report' | 'swarm_task';

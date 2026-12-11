@@ -185,7 +185,7 @@ func renderAutoCommitNotice(s *chatState, m Message) ui.Element {
 							if busySig.Get() {
 								return
 							}
-							threadID := selectedThreadIDSnapshot(s)
+							threadID := s.chatSelectedThreadID()
 							if threadID == "" {
 								return
 							}
@@ -218,14 +218,6 @@ func renderAutoCommitNotice(s *chatState, m Message) ui.Element {
 			ui.Box().Key("sys-rule-right-"+m.ID).Label("sys-rule-right-"+m.ID).
 				Style(style.Height(Hairline), style.Grow(1), style.MinWidth(0), style.Background(style.Palette.BorderStrong))
 		})
-}
-
-// formatTurnFinishedText 拼装回合完成块的基础文本：只有「已完成」加上用时与输出 tokens
-// （能推得时），不带模型与工具信息，供没有这些数据的调用方与单元测试使用。
-// 不足 1 秒的时长不显示用时（样本太短，秒级显示没有意义，与不足 0.5 秒不显示速度一致）；
-// 耗时与输出都拿不到时返回空字符串，调用方跳过整块。
-func formatTurnFinishedText(usage TokenUsage, duration time.Duration) string {
-	return formatTurnFinishedSummary("", turnToolStats{}, usage, duration)
 }
 
 // formatTokensPerSecond 把输出速度格式化为「38 t/s」，数值取整。

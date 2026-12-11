@@ -3,7 +3,6 @@ package remote
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 
 	"mcode/internal/remote/wire"
@@ -59,7 +58,7 @@ func handleThreadsSwarmInterrupted(ctx context.Context, d *Dispatcher, c Conn, p
 	}
 	bees, count, err := svc.Interrupted(ctx, p.ThreadID)
 	if err != nil {
-		return nil, swarmExtWrapError(err)
+		return nil, wrapExtRejectedError(err)
 	}
 	return wire.SwarmExtInterruptedResult{Count: count, Bees: bees}, nil
 }
@@ -79,7 +78,7 @@ func handleThreadsSwarmResume(ctx context.Context, d *Dispatcher, c Conn, params
 	}
 	n, err := svc.ResumeInterrupted(ctx, p.ThreadID)
 	if err != nil {
-		return nil, swarmExtWrapError(err)
+		return nil, wrapExtRejectedError(err)
 	}
 	swarmExtNotifyChanged(d, p.ThreadID)
 	return wire.SwarmExtResumeResult{Resumed: n}, nil
@@ -100,7 +99,7 @@ func handleThreadsSwarmDismissInterrupted(ctx context.Context, d *Dispatcher, c 
 	}
 	n, err := svc.DismissInterrupted(ctx, p.ThreadID)
 	if err != nil {
-		return nil, swarmExtWrapError(err)
+		return nil, wrapExtRejectedError(err)
 	}
 	swarmExtNotifyChanged(d, p.ThreadID)
 	return wire.SwarmExtDismissResult{Dismissed: n}, nil
@@ -125,7 +124,7 @@ func handleThreadsSwarmRetryBee(ctx context.Context, d *Dispatcher, c Conn, para
 	}
 	// 参数里的 threadID 可能是 bee 自己的会话，服务侧按 BeeOwner 归一成主会话。
 	if err := svc.RetryBee(ctx, p.ThreadID, p.BeeThreadID); err != nil {
-		return nil, swarmExtWrapError(err)
+		return nil, wrapExtRejectedError(err)
 	}
 	swarmExtNotifyChanged(d, p.ThreadID)
 	return wire.SwarmExtRetryBeeResult{OK: true}, nil
@@ -150,7 +149,7 @@ func handleThreadsSwarmReport(ctx context.Context, d *Dispatcher, c Conn, params
 	}
 	res, err := svc.ReportFull(ctx, p.ThreadID, p.BeeID)
 	if err != nil {
-		return nil, swarmExtWrapError(err)
+		return nil, wrapExtRejectedError(err)
 	}
 	return res, nil
 }
@@ -172,16 +171,4 @@ func swarmExtNotifyChanged(d *Dispatcher, leadThreadID string) {
 		return
 	}
 	d.NotifySwarmChanged(leadThreadID)
-}
-
-// swarmExtWrapError 把业务错误转成可读的拒绝错误，避免统一按内部错误脱敏后前端只看到一条笼统提示。
-func swarmExtWrapError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var extErr *ExtError
-	if errors.As(err, &extErr) {
-		return extErr
-	}
-	return &ExtError{Code: wire.ErrCodeOperationRejected, Message: err.Error()}
 }

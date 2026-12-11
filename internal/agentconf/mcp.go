@@ -1290,7 +1290,7 @@ func parseCodexTOML(content, agent, scope, source string) []MCPServer {
 			eqIdx := strings.Index(trimmed, "=")
 			if eqIdx != -1 {
 				k := strings.TrimSpace(trimmed[:eqIdx])
-				k = parseTOMLTableName(k)
+				k = parseTOMLString(k)
 				if k != "" {
 					setTOMLMapValue(entry, subtable, k, parseTOMLString(strings.TrimSpace(trimmed[eqIdx+1:])))
 				}
@@ -1377,11 +1377,11 @@ func splitTOMLDottedKey(s string) []string {
 		} else if ch == '"' || ch == '\'' {
 			quote = ch
 		} else if ch == '.' {
-			parts = append(parts, parseTOMLTableName(s[start:i]))
+			parts = append(parts, parseTOMLString(s[start:i]))
 			start = i + 1
 		}
 	}
-	return append(parts, parseTOMLTableName(s[start:]))
+	return append(parts, parseTOMLString(s[start:]))
 }
 
 func expandValues(values map[string]string) map[string]string {
@@ -1426,7 +1426,7 @@ func parseInlineStringMap(value string) map[string]string {
 		if i == len(value) || (value[i] == ',' && quote == 0) {
 			part := value[start:i]
 			if eq := strings.Index(part, "="); eq >= 0 {
-				result[parseTOMLTableName(strings.TrimSpace(part[:eq]))] = parseTOMLString(strings.TrimSpace(part[eq+1:]))
+				result[parseTOMLString(strings.TrimSpace(part[:eq]))] = parseTOMLString(strings.TrimSpace(part[eq+1:]))
 			}
 			start = i + 1
 			continue
@@ -1474,23 +1474,6 @@ func stripComment(line string) string {
 		}
 	}
 	return line
-}
-
-// parseTOMLTableName 去除表名可能的引号。
-func parseTOMLTableName(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 {
-		if s[0] == '"' && s[len(s)-1] == '"' {
-			if unq, err := strconv.Unquote(s); err == nil {
-				return unq
-			}
-			return s[1 : len(s)-1]
-		}
-		if s[0] == '\'' && s[len(s)-1] == '\'' {
-			return s[1 : len(s)-1]
-		}
-	}
-	return s
 }
 
 // parseTOMLString 解析字符串字面量。

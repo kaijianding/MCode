@@ -65,10 +65,10 @@ func ParsePlanLimits(raw json.RawMessage, now time.Time) (PlanLimits, error) {
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return PlanLimits{}, fmt.Errorf("%s: %w", locale.T("provCopilotQuotaParseFailed"), err)
 	}
-	snapshots := planObject(root["quotaSnapshots"])
+	snapshots := decodeObject(root["quotaSnapshots"])
 	windows := make([]credits.Window, 0, len(quotaWindows))
 	for _, entry := range quotaWindows {
-		snapshot := planObject(snapshots[entry.key])
+		snapshot := decodeObject(snapshots[entry.key])
 		if snapshot == nil {
 			continue
 		}
@@ -105,7 +105,7 @@ func planFromRaw(root map[string]json.RawMessage) string {
 	if plan := planText(root["copilot_plan"]); plan != "" {
 		return plan
 	}
-	user := planObject(planObject(root["authInfo"])["copilotUser"])
+	user := decodeObject(decodeObject(root["authInfo"])["copilotUser"])
 	return planText(user["copilot_plan"])
 }
 
@@ -144,18 +144,6 @@ func clampUsedPercent(value float64) float64 {
 		return 100
 	}
 	return value
-}
-
-// planObject 把一个 JSON 值解成对象；缺失、null 或类型不符时返回 nil。
-func planObject(raw json.RawMessage) map[string]json.RawMessage {
-	if len(raw) == 0 {
-		return nil
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil
-	}
-	return m
 }
 
 // planText 读取字符串值；缺失、null 或类型不符时返回空串。

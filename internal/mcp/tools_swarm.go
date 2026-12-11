@@ -41,11 +41,6 @@ func (s *Server) swarmHooks() *SwarmHooks {
 	return s.swarm
 }
 
-// swarmAvailable 判断请求所在的会话能否使用 swarm_delegate；没有会话作用域的共享端点一律不能。
-func (s *Server) swarmAvailable(ctx context.Context) bool {
-	return swarmUsable(s.swarmHooks(), ctx)
-}
-
 // swarmUsable 用调用方已取到的钩子做判定，tools/list 与 tools/call 因此共用同一条规则，
 // 也让 tools/call 之后复用同一个钩子指针，避免两次取钩子之间被 SetSwarm(nil) 置空。
 func swarmUsable(hooks *SwarmHooks, ctx context.Context) bool {

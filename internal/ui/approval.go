@@ -1816,14 +1816,6 @@ func renderQuestionPickerCell(s *chatState, approval Approval, draft *questionDr
 	return cell
 }
 
-// questionRowBackground 按悬停、选中、按下三个动画进度混出选项行底色（按下盖过选中，选中盖过悬停）。
-func questionRowBackground(hover, sel, press float32) style.Color {
-	return style.Transparent.
-		Mix(ThemeOverlayHover(), hover).
-		Mix(ThemeOverlaySelected(), sel).
-		Mix(ThemeOverlayPressed(), press)
-}
-
 // renderQuestionSlot 渲染选项左侧的序号位：单选圆形、多选方形；选中后序号换成 accent 底白色勾。
 // glyph 不为空时在未选中态画图标，否则画 digit；序号与勾在 sel 进度的前后半段依次淡出淡入。
 func renderQuestionSlot(key string, digit string, glyph *ui.SVG, multi bool, responding func() bool, sel *ui.Animated) {

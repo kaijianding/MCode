@@ -200,59 +200,6 @@ func withNodeEnvProxy(env []string) []string {
 	return append(env, "NODE_OPTIONS=--use-env-proxy")
 }
 
-// mergeNoProxy 把 localhost、127.0.0.1、::1 合并进逗号分隔的代理忽略名单：
-// 保留原值，已有的项不重复追加。
-func mergeNoProxy(val string) string {
-	required := []string{"localhost", "127.0.0.1", "::1"}
-	if strings.TrimSpace(val) == "" {
-		return strings.Join(required, ",")
-	}
-	parts := strings.Split(val, ",")
-	seen := make(map[string]bool)
-	for _, p := range parts {
-		trimmed := strings.ToLower(strings.TrimSpace(p))
-		if trimmed != "" {
-			seen[trimmed] = true
-		}
-	}
-	res := val
-	for _, req := range required {
-		if !seen[strings.ToLower(req)] {
-			if res != "" && !strings.HasSuffix(res, ",") {
-				res += ","
-			}
-			res += req
-			seen[strings.ToLower(req)] = true
-		}
-	}
-	return res
-}
-
-// withLoopbackNoProxy 把 localhost、127.0.0.1、::1 合并进 NO_PROXY 和 no_proxy：
-// 保留原值，已有的项不重复追加，变量不存在就新建。
-func withLoopbackNoProxy(env []string) []string {
-	keys := []string{"NO_PROXY", "no_proxy"}
-	result := make([]string, len(env))
-	copy(result, env)
-
-	for _, key := range keys {
-		prefix := key + "="
-		found := false
-		for i := len(result) - 1; i >= 0; i-- {
-			if strings.HasPrefix(result[i], prefix) {
-				val := result[i][len(prefix):]
-				result[i] = prefix + mergeNoProxy(val)
-				found = true
-				break
-			}
-		}
-		if !found {
-			result = append(result, prefix+mergeNoProxy(""))
-		}
-	}
-	return result
-}
-
 // buildEnv 构造子进程环境变量列表：
 // 1. 从 base 中剔除所有以 "PWD=" 开头的项，避免原样继承父进程的环境变量 PWD；
 // 2. 当 workDir 非空时追加 "PWD=" + workDir，保证子进程 PWD 与工作目录一致；

@@ -914,11 +914,10 @@ func swarmHasConflicts(h SwarmBee) bool {
 
 // 浮动面板的尺寸、边距与停靠参数。
 const (
-	swarmPanelWidth   float32 = 420 // 浮动面板宽度
-	swarmPanelMargin  float32 = 8   // 面板与容器边缘的最小边距
-	swarmPanelDockGap float32 = 24  // 距左右边缘小于该值时吸附停靠
-	swarmPanelAnchorY float32 = 64  // 默认位置左上角 y（相对窗口内容区，位于会话头下方）
-	swarmPanelRadius  float32 = 22  // 面板圆角：面板宽 420、内容成组，取比浮层常规更大的一档
+	swarmPanelMargin  float32 = 8  // 面板与容器边缘的最小边距
+	swarmPanelDockGap float32 = 24 // 距左右边缘小于该值时吸附停靠
+	swarmPanelAnchorY float32 = 64 // 默认位置左上角 y（相对窗口内容区，位于会话头下方）
+	swarmPanelRadius  float32 = 22 // 面板圆角：面板宽 420、内容成组，取比浮层常规更大的一档
 )
 
 // swarmHaloSpec 描述 Swarm 标题按钮光环的静态描边样式。
@@ -2967,7 +2966,6 @@ const (
 	swarmReportIDPrefix        = "- ID: "
 	swarmReportTruncatedPrefix = "(Summary truncated: "
 	// 旧版（中文）写法，识别时需兼容。
-	legacySwarmReportIDPrefix        = "- ID："
 	legacySwarmReportTruncatedPrefix = "（汇报总结已截断："
 )
 

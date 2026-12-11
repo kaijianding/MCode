@@ -71,7 +71,7 @@ func agentMagpieModeOf(setting AgentMagpieSetting) string {
 // loadAgentMagpie 异步拉取指定 agent 的 magpie 设置；同一 agent 重复调用时保持单次在途，
 // 各 agent 的缓存互相独立。
 func (st *SettingsState) loadAgentMagpie(agent string) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -140,7 +140,7 @@ func (st *SettingsState) reloadAgentMagpie(agent string) {
 // toggleAgentMagpieModel 切换单个模型的勾选：先乐观更新本地 Selected 并重绘，
 // 再异步保存；保存失败时把该端点的 Selected 回滚到切换前的取值并记录错误。
 func (st *SettingsState) toggleAgentMagpieModel(agent, endpointID, modelID string, selected bool) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -212,7 +212,7 @@ func (st *SettingsState) toggleAgentMagpieModel(agent, endpointID, modelID strin
 
 // setAgentMagpieEndpointModels 一次保存某 agent 在一个端点上的完整勾选列表。
 func (st *SettingsState) setAgentMagpieEndpointModels(agent, endpointID string, ids []string) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -282,7 +282,7 @@ func (st *SettingsState) setAgentMagpieEndpointModels(agent, endpointID string, 
 // setAgentMagpieMode 切换 agent 的 magpie 使用方式：先乐观更新界面，
 // 保存失败时回滚到切换前的取值并记录错误，成功后重新加载设置。
 func (st *SettingsState) setAgentMagpieMode(agent, mode string) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -327,7 +327,7 @@ func (st *SettingsState) setAgentMagpieMode(agent, mode string) {
 // 先乐观更新本地字段并重绘，再异步保存；失败时回滚并记录错误。
 // 写全局配置时 settings.json 的 model 与档位映射都跟着变，成功后重读设置。
 func (st *SettingsState) setAgentMagpieDefault(agent, endpointID, modelID string) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -374,7 +374,7 @@ func (st *SettingsState) setAgentMagpieDefault(agent, endpointID, modelID string
 // runAgentMagpieGlobalAction 对全局配置执行 reapply 或 keep：
 // 失败时记录错误，成功后重新加载设置让状态行与按钮同步。
 func (st *SettingsState) runAgentMagpieGlobalAction(agent, action string) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}

@@ -4,7 +4,6 @@ import { msg } from '../../i18n';
 import { threadMessages } from '../../i18n/messages/thread';
 import type { RemoteFollowUp } from '../../types/contract';
 import type { RemoteThreadAction } from '../../context/RemoteContext';
-import type { RemoteSwarmBee } from '../../types/swarm';
 import { kanbanColumnLabel } from '../../utils/taskStatus';
 
 export function isUnresolvedAction(action?: RemoteThreadAction | null): boolean {
@@ -20,39 +19,6 @@ export function queueGroupID(followUp: RemoteFollowUp): string {
 
 export function linkedTaskColumnLabel(value: string): string {
   return kanbanColumnLabel(value);
-}
-
-export function formatHelperDuration(seconds: number): string {
-  const t = msg(threadMessages);
-  if (seconds < 60) return t.helperDurationSeconds(seconds);
-  const mins = Math.floor(seconds / 60);
-  const remainingSecs = seconds % 60;
-  if (mins < 60) return t.helperDurationMinutes(mins, remainingSecs);
-  const hours = Math.floor(mins / 60);
-  const remainingMins = mins % 60;
-  return t.helperDurationHours(hours, remainingMins);
-}
-
-export function getHelperDurationText(bee?: RemoteSwarmBee, nowMs = Date.now()): string {
-  if (!bee?.startedAt) return '';
-  const startMs = new Date(bee.startedAt).getTime();
-  if (Number.isNaN(startMs)) return '';
-  const t = msg(threadMessages);
-
-  if (bee.status === 'running') {
-    const elapsedSecs = Math.max(0, Math.floor((nowMs - startMs) / 1000));
-    return t.helperElapsed(formatHelperDuration(elapsedSecs));
-  }
-
-  if (bee.finishedAt) {
-    const finishMs = new Date(bee.finishedAt).getTime();
-    if (!Number.isNaN(finishMs)) {
-      const durationSecs = Math.max(0, Math.floor((finishMs - startMs) / 1000));
-      return t.helperDuration(formatHelperDuration(durationSecs));
-    }
-  }
-
-  return '';
 }
 
 export function getHelperStatusDisplay(status?: string, t = msg(threadMessages)): { label: string; className: string } {

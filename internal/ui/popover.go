@@ -5,13 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// popoverCardShadow 给弹出层卡片补上统一的外阴影（ElevPopover，深浅主题的透明度由 elevationShadows 处理）。
-// 阴影写进元素的底座样式，所以要先于该元素自己的 .Style 调用：.Style 在底座之上合并，
-// 而 BaseStyle 会重置此前设置的 Style。
-func popoverCardShadow(card ui.Element) ui.Element {
-	return card.BaseStyle(elevationShadowAttr(ElevPopover))
-}
-
 // popoverRiseOffset 返回浮层出现时该移开的距离（DIP）：向下展开（Below*）时从下往上抬，
 // 向上展开（Above*）时从上往下落。面板的实际落点由框架在空间不够时翻转，
 // 而 Enter 样式在构建时就要定下来，所以方向只跟着调用方要求的落点走。

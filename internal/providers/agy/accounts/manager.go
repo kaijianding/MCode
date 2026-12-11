@@ -160,33 +160,6 @@ func (m *Manager) Get(id string) (Account, bool) {
 	return Account{}, false
 }
 
-// effectiveAccountStateLocked 检查账号是否有效启用（未关闭、非停用/封禁/失效且未在冷却中）。
-// 调用方必须持有 m.mu。不得调用 Pick/Route 或更改绑定、权重、默认账号。
-func (m *Manager) effectiveAccountStateLocked(acc Account, now time.Time) (bool, string) {
-	override := m.routing.Accounts[acc.ID]
-	enabled := acc.On
-	if override.On != nil {
-		enabled = *override.On
-	}
-	if !enabled {
-		return false, fmt.Sprintf("agy: account %s is turned off", acc.ID)
-	}
-	if acc.Status == StatusDisabled {
-		return false, fmt.Sprintf("agy: account %s is disabled", acc.ID)
-	}
-	if acc.Status == StatusForbidden {
-		return false, fmt.Sprintf("agy: account %s is forbidden (%s)", acc.ID, acc.StatusReason)
-	}
-	if acc.Status == StatusInvalid {
-		return false, fmt.Sprintf("agy: account %s needs re-login", acc.ID)
-	}
-	if m.router != nil && m.router.Cooling(acc.ID, now) {
-		coolingUntil := m.router.CoolingUntil(acc.ID)
-		return false, fmt.Sprintf("agy: account %s is cooling until %s", acc.ID, coolingUntil.Local().Format("15:04:05"))
-	}
-	return true, ""
-}
-
 // acquireAccountGate 获取单账号操作门闩，确保同账号刷新操作严格串行化。
 // 在等待门闩时不持有任何业务互斥锁。
 func (m *Manager) acquireAccountGate(ctx context.Context, id string) (release func(), err error) {

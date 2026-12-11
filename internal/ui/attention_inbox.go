@@ -175,9 +175,9 @@ func (s *chatState) toggleAttentionInbox() {
 	s.invalidate()
 }
 
-// sameAttentionClient 判断两个 Client 是否为同一实例：动态类型不可比较时按同一实例处理，
+// sameClientRef 判断两个客户端引用是否为同一实例：动态类型不可比较时按同一实例处理，
 // 避免界面每帧重复注销并重建订阅。
-func sameAttentionClient(a, b Client) bool {
+func sameClientRef(a, b any) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
@@ -316,7 +316,7 @@ func (s *chatState) ensureAttentionWatch() {
 	}
 
 	st.mu.Lock()
-	if st.watching && sameAttentionClient(st.watchFor, s.client) {
+	if st.watching && sameClientRef(st.watchFor, s.client) {
 		st.mu.Unlock()
 		return
 	}

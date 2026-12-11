@@ -20,7 +20,7 @@ const modalDragRemoteTailscaleReset = "modal-drag-remote-tailscale-reset"
 
 // loadRemoteTailscaleStatus 异步拉取内嵌 Tailscale 入口的状态，结果写回 remotePageState。
 func loadRemoteTailscaleStatus(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -55,7 +55,7 @@ func loadRemoteTailscaleStatus(st *SettingsState) {
 // 不碰 tailscaleBusy，否则每次轮询都会让开关闪一下禁用。
 // 失败时保留旧状态，也不写错误文案：轮询不该把页面弄脏。
 func refreshRemoteTailscaleStatus(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -86,7 +86,7 @@ func refreshRemoteTailscaleStatus(st *SettingsState) {
 
 // setRemoteTailscaleEnabled 保存开关并异步通知后端启停内嵌节点，返回值用于刷新状态。
 func setRemoteTailscaleEnabled(st *SettingsState, enabled bool) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -147,7 +147,7 @@ func setRemoteTailscaleEnabled(st *SettingsState, enabled bool) {
 
 // resetRemoteTailscale 退出 tailnet 并清掉本机节点状态，完成后重新拉取一次状态。
 func resetRemoteTailscale(st *SettingsState) {
-	client := st.remoteClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -501,15 +501,6 @@ var remoteTailscaleNodeSection = settingsSection{
 			Status:   remoteTailscaleResetStatus,
 		},
 	},
-}
-
-// remoteTailscaleVisible 判断 Tailscale 开关区块是否出现：停服且从未启用时整块收起。
-func remoteTailscaleVisible(st *SettingsState) bool {
-	st.domainSignal(settingsDomainRemote).Get()
-	st.domainSignal(settingsDomainCfg).Get()
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return remoteServiceRunning(st.remote.status) || st.cfg.Remote.TailscaleEnabled() || st.remote.tailscaleErr != ""
 }
 
 // remoteTailscaleEnabledState 判断开关是否打开。

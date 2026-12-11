@@ -15,14 +15,6 @@ import (
 	"mcode/internal/mcp"
 )
 
-// mcpFoldEnabled 读出折叠开关；折叠关闭时 foldThreshold 为 -1。
-func mcpFoldEnabled(st *SettingsState) (bool, bool) {
-	uiSt := getMCPUIState(st)
-	uiSt.mu.Lock()
-	defer uiSt.mu.Unlock()
-	return uiSt.foldThreshold >= 0, false
-}
-
 func setMCPFoldEnabled(st *SettingsState, on bool) {
 	uiSt := getMCPUIState(st)
 	uiSt.mu.Lock()

@@ -383,7 +383,7 @@ func turnWorkRunningCommands(items []timelineItem) []Message {
 // renderTurnChecklistToggle 渲染回合头右侧可独立点击的步骤清单入口：胶囊形小进度标记（标记 + done/total），
 // 没有箭头；作为回合头折叠按钮的兄弟元素存在，点击只开合清单卡片，不触及「用时」折叠体。
 func renderTurnChecklistToggle(s *chatState, m Message, items []todoItem) {
-	running := s.isThreadRunning(selectedThreadIDSnapshot(s))
+	running := s.isThreadRunning(s.chatSelectedThreadID())
 	expandedFn := func() bool {
 		if s != nil {
 			_ = s.timelineExpandedRevSignal().Get()

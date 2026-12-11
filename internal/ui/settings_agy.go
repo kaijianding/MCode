@@ -188,8 +188,8 @@ func (st *SettingsState) reloadSettingsQuota(syncer *settingsQuotaSync, client C
 	}
 }
 
-// agyClient 获取关联的 Client 实例；未关联时返回 nil。
-func (st *SettingsState) agyClient() Client {
+// chatClient 获取关联的 Client 实例；未关联时返回 nil。
+func (st *SettingsState) chatClient() Client {
 	st.mu.Lock()
 	chat := st.chat
 	st.mu.Unlock()
@@ -201,7 +201,7 @@ func (st *SettingsState) agyClient() Client {
 
 // loadAgy 异步拉取账号列表、默认账号 ID 与路由配置，并在需要时刷新额度快照。
 func (st *SettingsState) loadAgy(refreshQuota bool) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -279,7 +279,7 @@ func (st *SettingsState) loadAgy(refreshQuota bool) {
 
 // refreshAgyQuota 刷新额度：all 为 true（手动点按钮）刷新全部有效账号，false（打开页面）只刷近期用过的。
 func (st *SettingsState) refreshAgyQuota(all bool) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -351,7 +351,7 @@ func (st *SettingsState) refreshAgyQuotaAll(client Client) error {
 
 // updateAgyRouting 原子更新并保存全局路由配置。
 func (st *SettingsState) updateAgyRouting(mutate func(cfg *multiaccount.Config)) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -441,7 +441,7 @@ func renderAgyRefreshQuota(st *SettingsState) {
 func renderAgyAccountsSection(st *SettingsState) {
 	c := ui.Current()
 	st.bindUI(c)
-	client := st.agyClient()
+	client := st.chatClient()
 
 	// 1. 账号列表部分
 	renderSettingsSection("sec-agy-accounts", locale.T("setExtAgySecAccounts"), func() {
@@ -937,7 +937,7 @@ var agyLoginSection = settingsSection{
 
 // renderAgyBrowserLoginBody 画浏览器一键登录块：发起与取消按钮及错误原文。
 func renderAgyBrowserLoginBody(st *SettingsState) {
-	client := st.agyClient()
+	client := st.chatClient()
 	isBusy := func() bool {
 		st.domainSignal(settingsDomainAgy).Get()
 		st.mu.Lock()
@@ -1208,7 +1208,7 @@ func (st *SettingsState) noteAgyQuotaRefresh(accID string, err error) {
 
 // startBrowserLogin 封装 agy 一键登录流程及后台等待；targetID 非空时表示重新登录已有账号。
 func (st *SettingsState) startBrowserLogin(targetID string) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -1362,7 +1362,7 @@ func registerAgyProviderSheetSections() {
 
 // renderAgyTerminalLoginBody 画终端登录块：生成命令、复制命令、采纳登录与错误原文。
 func renderAgyTerminalLoginBody(st *SettingsState) {
-	client := st.agyClient()
+	client := st.chatClient()
 	termLoginIDMemo := ui.NewMemo(func() string {
 		st.domainSignal(settingsDomainAgy).Get()
 		st.mu.Lock()

@@ -489,11 +489,6 @@ func (uiSt *mcpPageUIState) syncNewThreadDisabled(st *SettingsState, scanKey str
 	uiSt.mu.Unlock()
 }
 
-// openMCPServerDetail 打开指定 MCP 服务的详情弹窗并触发一次工具探测。
-func openMCPServerDetail(st *SettingsState, uiSt *mcpPageUIState, srv agentconf.MCPServer) {
-	openMCPServerDetailIn(st, uiSt, st.agentConfWriteOptions().ProjectDir, srv)
-}
-
 func openMCPServerDetailIn(st *SettingsState, uiSt *mcpPageUIState, projectDir string, srv agentconf.MCPServer) {
 	key := mcp.EndpointKey(srv.Agent, srv.Scope, srv.Name)
 	probeKey := mcpProbeKey(projectDir, srv)
@@ -508,11 +503,6 @@ func openMCPServerDetailIn(st *SettingsState, uiSt *mcpPageUIState, projectDir s
 	uiSt.mu.Unlock()
 	openSettingsSheet(st, "mcp-detail", "")
 	startMCPToolProbeIn(st, uiSt, projectDir, srv)
-}
-
-// toggleMCPServerEnabled 切换 MCP 服务的启用状态。
-func toggleMCPServerEnabled(st *SettingsState, uiSt *mcpPageUIState, srv agentconf.MCPServer, newEnabled, fromList bool) {
-	toggleMCPServerEnabledIn(st, uiSt, st.agentConfWriteOptions().ProjectDir, srv, newEnabled, fromList)
 }
 
 // toggleMCPServerEnabledIn 按指定项目目录切换 MCP 服务的启用状态：未信任的仓库服务在列表快捷开关上

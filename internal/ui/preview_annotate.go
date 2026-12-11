@@ -1222,11 +1222,6 @@ func previewSubmitFeedback(s *chatState, token previewPageToken) {
 	}()
 }
 
-// previewFeedbackBeeAwaitingFinalize 只读内存中的当前窗口编排状态，判断目标 bee 是否处于待定稿。
-func previewFeedbackBeeAwaitingFinalize(s *chatState, beeThreadID string) bool {
-	return previewFeedbackFinalizeState(s, beeThreadID) == previewFinalizeAwaiting
-}
-
 type previewFinalizeState int
 
 const (

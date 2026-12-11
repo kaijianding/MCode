@@ -59,9 +59,6 @@ const splitSessionKind = "split_session"
 // provider 压缩过后端落一条独立系统消息，时间线里渲染成一条细线，与分割线并列，不进回合折叠。
 const contextCompactedKind = "context_compacted"
 
-// contextCompactedNotice 是压缩边界行没有任何正文时的兑底文案。
-const contextCompactedNotice = "已压缩上下文"
-
 const autoCommitKind = "auto_commit"
 const autoCommitUndoneKind = "auto_commit_undone"
 
@@ -414,9 +411,6 @@ type todoItem struct {
 
 // todoTextKeys 是待办项正文的候选字段名；plan 类工具用 step，todos 类用 content。
 var todoTextKeys = []string{"content", "step", "text", "task", "title"}
-
-// todoProgressBarHeight 是待办进度条的轨道高度（pt），圆角取完整胶囊。
-const todoProgressBarHeight float32 = 2
 
 // toolRunStallAfter 是「输出多久没变化算空闲」的阈值。
 const toolRunStallAfter = 30 * time.Second

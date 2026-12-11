@@ -135,12 +135,6 @@ func swarmBeePulseInfo(s *chatState, leadID, threadID string) (bool, uint64, tim
 	return true, seq, since
 }
 
-// swarmBeePulsing 报告某个子代理浮窗是否还在激活脉冲期内（刚被打开或选中）。
-func swarmBeePulsing(s *chatState, leadID, threadID string) bool {
-	pulsing, _, _ := swarmBeePulseInfo(s, leadID, threadID)
-	return pulsing
-}
-
 // swarmPulseGlowAlpha 计算脉冲进度 t∈[0,1] 的光环强度：呼吸两次后平滑淡出到 0。
 func swarmPulseGlowAlpha(t float32) float32 {
 	if t <= 0 {

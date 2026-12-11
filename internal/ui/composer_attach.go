@@ -687,14 +687,6 @@ func (s *chatState) addPathAttachmentToThreadWithInfo(threadID, absPath, name st
 	return true
 }
 
-// threadAttachmentsLocked 返回指定会话当前持有的附件列表；调用方需持有 s.mu。
-func (s *chatState) threadAttachmentsLocked(threadID string) []composerAttachment {
-	if threadID == s.selectedThreadID {
-		return s.attachments
-	}
-	return s.drafts[threadID].Attachments
-}
-
 // removeThreadAttachmentsLocked 按本地 ID 或上传 ID 清理指定会话的临时附件；调用方需持有 s.mu。
 func (s *chatState) removeThreadAttachmentsLocked(threadID string, localIDs, uploadedIDs []string) {
 	if len(localIDs) == 0 && len(uploadedIDs) == 0 {

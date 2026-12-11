@@ -23,7 +23,6 @@ type automationEnableClient interface {
 }
 
 const (
-	automationListWidth   float32 = 320
 	automationNarrowWidth float32 = 1000
 	// automationPromptMinHeight 是任务指令输入框的最小高度。
 	automationPromptMinHeight float32 = 90
@@ -1225,18 +1224,4 @@ func filterAutomationStatusWithOrigin(autos []Automation, query string, filter i
 		}
 	}
 	return out
-}
-
-// renderAutomationWorkspace 渲染自动化工作区主视图。
-func renderAutomationWorkspace(s *chatState) {
-	renderAutomationWorkspaceWithSearch(s, "")
-}
-
-// renderAutomationWorkspaceWithSearch 带搜索词渲染自动化工作区并协调详情。
-// 调用处（看板「自动化」标签页）应传入看板搜索框文本 ks.searchText；
-// 传空串时等价于不过滤。
-func renderAutomationWorkspaceWithSearch(s *chatState, searchText string) {
-	if s != nil {
-		renderAutomationWorkspaceInScope(s, automationWorkspaceProps{ScopeID: s.currentWorkspaceProjectID(), SearchText: searchText})
-	}
 }

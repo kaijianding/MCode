@@ -27,9 +27,6 @@ import (
 // 推到底部，所以先垫出一屏。解除锚定时这块空白一并撤掉。
 const chatAnchorBottomPad float32 = 1200
 
-// anchorPadKey 是底部垫高动画在宿主元素（时间线的 chatBody）上的通道名。
-const anchorPadKey = "chat-anchor-pad"
-
 // anchorGlideWaitFrames 是“等几何量”最多等几帧：锚点行被虚拟化到视口外时拿不到它的
 // 上一帧位置，等这么多帧还拿不到就退化成改动前的即时跳转，别让视口一直悬着。
 const anchorGlideWaitFrames = 3

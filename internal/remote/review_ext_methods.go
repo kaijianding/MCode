@@ -58,7 +58,7 @@ func handleThreadsReviewGet(ctx context.Context, d *Dispatcher, c Conn, params j
 	}
 	result, err := backend.ReviewGet(ctx, p)
 	if err != nil {
-		return nil, revertExtWrapError(err)
+		return nil, wrapExtRejectedError(err)
 	}
 	return result, nil
 }

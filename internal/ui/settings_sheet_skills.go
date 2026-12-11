@@ -19,11 +19,6 @@ func renderSkillsSearchBox(query *ui.Signal[string]) {
 	})
 }
 
-// 技能开关写入 agentconf 而非 config.Config，失败时保留原值。
-func renderSkillToggle(st *SettingsState, key, title string, members []agentconf.Skill) {
-	renderSkillToggleIn(st, key, st.agentConfWriteOptions().ProjectDir, title, members)
-}
-
 func renderSkillToggleIn(st *SettingsState, key, projectDir, title string, members []agentconf.Skill) {
 	allEnabled := len(members) > 0
 	for _, sk := range members {

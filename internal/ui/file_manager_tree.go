@@ -603,16 +603,6 @@ func fileTreeApplyListingPlanLocked(st *fileManagerState, tree *fileTreeState, d
 	return opened, openFile, openAdd, openDel
 }
 
-// fileTreeForgetLocked 从树状态中移除 path 及其子树。调用方持 fileManagerMu。
-func fileTreeForgetLocked(st *fileManagerState, tree *fileTreeState, path string) {
-	openDel := fileTreeForgetPlanLocked(st, tree, path)
-	if tree != nil && tree.open != nil {
-		for _, key := range openDel {
-			tree.open.Delete(key)
-		}
-	}
-}
-
 // fileTreeForgetPlanLocked 移除 path 及其子树，并返回需在解锁后从 tree.open 删除的路径。调用方持 fileManagerMu。
 func fileTreeForgetPlanLocked(st *fileManagerState, tree *fileTreeState, path string) (openDel []string) {
 	if path == "" {
@@ -1032,28 +1022,6 @@ func fileTreeOpenSnapshot(tree *fileTreeState) map[string]struct{} {
 		result[path] = struct{}{}
 	}
 	return result
-}
-
-// fileTreeOpenChanged 报告展开集合是否变化，并返回新展开的目录。
-func fileTreeOpenChanged(before map[string]struct{}, tree *fileTreeState) (bool, []string) {
-	changed := len(before) != tree.open.PeekLen()
-	var opened []string
-	for _, path := range tree.open.PeekKeys() {
-		if _, ok := before[path]; !ok {
-			changed = true
-			opened = append(opened, path)
-		}
-	}
-	if !changed {
-		for path := range before {
-			if !tree.open.PeekHas(path) {
-				changed = true
-				break
-			}
-		}
-	}
-	sort.Strings(opened)
-	return changed, opened
 }
 
 // fileTreePreferenceLocked 汇总需要落盘的树状态：展开路径、活动文件、滚动锚点与排序设置。

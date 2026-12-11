@@ -25,7 +25,7 @@ var piMagpieRefreshRPCTimeout = 30 * time.Second
 
 // loadPiMagpieEndpoints 异步拉取 Magpie 端点与已勾选模型；重复调用时保持单次在途。
 func (st *SettingsState) loadPiMagpieEndpoints() {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -147,7 +147,7 @@ func piMagpieNextSelection(ep PiMagpieEndpoint, modelID string, selected bool) [
 // togglePiMagpieModel 切换单个模型的勾选：先乐观更新本地 Selected 并重绘，
 // 再异步保存；保存失败时把该端点的 Selected 回滚到切换前的取值并记录错误。
 func (st *SettingsState) togglePiMagpieModel(endpointID, modelID string, selected bool) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -233,19 +233,6 @@ func refreshCatalogProviders(st *SettingsState, client Client) {
 	st.catalogStale = true
 	st.mu.Unlock()
 	refreshCustomEndpointProviders(st, client)
-}
-
-// magpieAgentMode 返回指定 agent 当前的 Magpie 使用方式；未加载时按运行时注入处理。
-func magpieAgentMode(st *SettingsState, agent string) string {
-	st.mu.Lock()
-	state := st.agentMagpieFor(agent)
-	mode := agentMagpieModeOf(state.setting)
-	needsLoad := !state.loaded && !state.loading && state.err == ""
-	st.mu.Unlock()
-	if needsLoad {
-		st.loadAgentMagpie(agent)
-	}
-	return mode
 }
 
 // magpieEndpointsFor 返回指定 agent 的 Magpie 端点快照、加载状态与保存错误。

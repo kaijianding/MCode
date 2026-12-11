@@ -87,18 +87,6 @@ export const GIT_EXT_METHODS = {
   prCreateUrl: 'git.pr.createUrl'
 } as const;
 
-/** 写操作依赖的方法名清单，用于一次性判断宿主是否支持整套 Git 写能力。 */
-export const GIT_WRITE_METHODS = [
-  GIT_EXT_METHODS.push,
-  GIT_EXT_METHODS.pull,
-  GIT_EXT_METHODS.fetch,
-  GIT_EXT_METHODS.checkout,
-  GIT_EXT_METHODS.createBranch,
-  GIT_EXT_METHODS.merge,
-  GIT_EXT_METHODS.generateCommitMessage,
-  GIT_EXT_METHODS.prCreateUrl
-] as const;
-
 /**
  * 能力判断：capabilities 的 methods 里有该方法即为支持。
  * 拿不到 capabilities（未连接）时返回 false，调用方据此隐藏入口或提前报错。
@@ -109,13 +97,6 @@ export function gitExtMethodSupported(
 ): boolean {
   if (!capabilities) return false;
   return capabilities.methods.includes(method);
-}
-
-/** 能力判断：GIT_WRITE_METHODS 里的方法全部支持时才算支持 Git 写操作。 */
-export function gitWriteSupported(
-  capabilities: RemoteCapabilityDeclaration | null | undefined
-): boolean {
-  return GIT_WRITE_METHODS.every((method) => gitExtMethodSupported(capabilities, method));
 }
 
 /** 列出工作区改动文件，供分文件提交时逐项勾选。 */

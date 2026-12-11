@@ -292,7 +292,7 @@ func remotePairingVisible(st *SettingsState) bool {
 func remoteStatusValue(st *SettingsState, _ bool) string {
 	st.domainSignal(settingsDomainRemote).Get()
 	st.domainSignal(settingsDomainCfg).Get()
-	hasClient := st.remoteClient() != nil
+	hasClient := st.chatClient() != nil
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if hasClient && !st.remote.statusLoaded {

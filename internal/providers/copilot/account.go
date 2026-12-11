@@ -44,11 +44,11 @@ func ParseAccount(raw json.RawMessage) (Account, error) {
 	if err := json.Unmarshal(raw, &root); err != nil {
 		return Account{}, fmt.Errorf("%s: %w", locale.T("provCopilotAuthParseFailed"), err)
 	}
-	auth := planObject(root["authInfo"])
+	auth := decodeObject(root["authInfo"])
 	if auth == nil {
 		return Account{}, errors.New(locale.T("provCopilotNotLoggedIn"))
 	}
-	user := planObject(auth["copilotUser"])
+	user := decodeObject(auth["copilotUser"])
 	return Account{
 		Login:           planText(auth["login"]),
 		Plan:            planLabel(planText(user["copilot_plan"])),

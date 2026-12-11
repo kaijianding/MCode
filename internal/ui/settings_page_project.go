@@ -557,13 +557,6 @@ func projectHasThreads(st *SettingsState) bool {
 	return chatProjectHasThreadsLocked(chat, projectID)
 }
 
-func formatProjectCountTitle(base string, count int) string {
-	if count <= 0 {
-		return base
-	}
-	return fmt.Sprintf("%s (%d)", base, count)
-}
-
 func projectScriptsSectionTitle(st *SettingsState) string {
 	_, selected, _, ok := projectPageSelection(st)
 	if !ok {

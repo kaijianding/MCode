@@ -22,8 +22,6 @@ const (
 	// toolOutputMaxHeight 是详情正文滚动区的最大高度（紧凑模式 180），再高就在区内滚动。
 	toolOutputMaxHeight        float32 = 220
 	toolOutputMaxHeightCompact float32 = 180
-	// toolOutputPreviewLines 是详情区保留的首/尾预览行数。
-	toolOutputPreviewLines = 30
 	// toolOutputFollowThreshold 是「算作贴底」的像素阈值：离开底部超过它就不再跟随新输出。
 	toolOutputFollowThreshold float32 = 4
 )
@@ -33,10 +31,6 @@ const (
 const (
 	// toolDialogMargin 是工具输出弹窗相对窗口宽高预留的边距（两侧合计）。
 	toolDialogMargin float32 = 80
-	// toolDialogMinBodyHeight 是正文滚动区在窗口很矮时保留的最小高度。
-	toolDialogMinBodyHeight float32 = 120
-	// toolDialogChromeHeight 是标题行与底部按钮占用的总高度。
-	toolDialogChromeHeight float32 = 220
 )
 
 func (s *chatState) toolOutputScrollStateFor(id string) *ui.ScrollState {

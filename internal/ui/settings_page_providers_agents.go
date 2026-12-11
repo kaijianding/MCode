@@ -223,7 +223,7 @@ func providerRowName(st *SettingsState, id string) string {
 }
 
 func (st *SettingsState) loadProviderRows() {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -640,9 +640,7 @@ func providerRowNotInstalled(st *SettingsState, id string) bool {
 const (
 	// Provider 行右侧操作区的固定列宽：快捷按钮、启用开关、展开箭头。
 	// 某个控件不存在时保留等宽占位，使各行的状态与操作列保持对齐。
-	providerActionSlotWidth float32 = 52
 	providerSwitchSlotWidth float32 = 36
-	providerArrowSlotWidth  float32 = 14
 )
 
 // providerKind 区分三类 Provider 的状态推导方式：CLI 型（codex/claude 与 CLI harness）
@@ -948,7 +946,7 @@ func providerConfiguredBin(st *SettingsState, id string) string {
 }
 
 func (st *SettingsState) checkProviderUpdate(id string) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}
@@ -1006,7 +1004,7 @@ func saveProviderRowSettingWithKey(st *SettingsState, id, apiKey string, mutate 
 }
 
 func saveProviderRowSettingMarked(st *SettingsState, id, apiKey, marker string, mutate func(s *ProviderSetting)) {
-	client := st.agyClient()
+	client := st.chatClient()
 	if client == nil {
 		return
 	}

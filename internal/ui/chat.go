@@ -26,9 +26,6 @@ const TrafficLightInset float32 = 78
 // chatHeaderBaseInset 是侧边栏显示时聊天标题栏的常规水平内边距。
 const chatHeaderBaseInset float32 = 20
 
-// chatHeaderHeight 为内容 28、上下内边距各 8 与底部分隔线 1 之和。
-const chatHeaderHeight = HeaderHeight
-
 const chatHeroAppIconSize float32 = 72
 
 // chatHeroFontSize 是空态引导大标语的字号：字阶最高到 TypePageTitle，这一处展示标题单独取值。

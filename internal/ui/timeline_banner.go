@@ -298,7 +298,7 @@ func renderProviderNoticeBanner(s *chatState, m Message, kind providerNoticeKind
 						Style(style.FontSize(scaledFontBind(TypeFootnote)), style.TextColor(fg.Alpha(0.85)))
 				}
 				if s != nil && providerNoticeOpensSettings(kind, m.ErrKind) {
-					providerID := s.threadProvider(selectedThreadIDSnapshot(s))
+					providerID := s.threadProvider(s.chatSelectedThreadID())
 					Button(ButtonOpts{
 						Key:     "provider-banner-settings-" + m.ID,
 						Text:    locale.T("tlBannerOpenProviderSettings"),

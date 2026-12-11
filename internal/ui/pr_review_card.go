@@ -346,7 +346,7 @@ func openPRReviewLocation(s *chatState, path string, line int) {
 	if s == nil || p == "" {
 		return
 	}
-	threadID := selectedThreadIDSnapshot(s)
+	threadID := s.chatSelectedThreadID()
 	if threadID == "" {
 		return
 	}
@@ -960,7 +960,7 @@ func renderPRReviewCard(s *chatState, b *markdown.CodeBlockView) {
 			}
 
 			blockIndex := b.SourceLine()
-			threadID := selectedThreadIDSnapshot(s)
+			threadID := s.chatSelectedThreadID()
 			cardKey := prReviewCardStateKey{chat: s, threadID: threadID, blockIndex: blockIndex}
 
 			dp := getDiffPanelState(s)

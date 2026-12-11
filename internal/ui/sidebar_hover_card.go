@@ -29,8 +29,6 @@ const (
 	sidebarHoverCardWarm = 3 * time.Second
 	// sidebarHoverCardWidth 是卡片宽度。
 	sidebarHoverCardWidth float32 = 312
-	// sidebarHoverCardIn 是卡片入场（右移 4px + 淡入）的时长。
-	sidebarHoverCardIn = 160 * time.Millisecond
 	// sidebarMarqueeDelay 是悬停后开始滚动的延迟。
 	sidebarMarqueeDelay = 600 * time.Millisecond
 	// sidebarMarqueeMinOverflow 是启用跑马灯的最小溢出宽度（px）：差得太少不值得滚。
@@ -318,13 +316,6 @@ func sidebarHoverCardStatusInfo(s *chatState, thVal Thread) (string, Status) {
 	default:
 		return "sideHoverStatusIdle", StatusIdle
 	}
-}
-
-// sidebarHoverCardStatus 返回会话当前状态的短文案：运行中 / 待审批 / 失败 / 空闲。
-// 运行与待审批优先于回合终态：仍在跑或等审批时，上一轮的结束状态已经没有意义。
-func sidebarHoverCardStatus(s *chatState, thVal Thread) string {
-	key, _ := sidebarHoverCardStatusInfo(s, thVal)
-	return locale.T(key)
 }
 
 // sidebarMarqueeDuration 返回跑马灯单程时长：max(3.8s, 2.4s + 溢出px/30)。

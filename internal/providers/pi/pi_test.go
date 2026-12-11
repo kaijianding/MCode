@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"mcode/internal/harness"
+	"mcode/internal/magpieinject"
 	"mcode/internal/procutil"
 )
 
@@ -642,7 +643,7 @@ func TestWithNodeEnvProxy(t *testing.T) {
 
 func TestWithLoopbackNoProxy(t *testing.T) {
 	// 既没有 NO_PROXY 也没有 no_proxy 时，两者均新建
-	env := withLoopbackNoProxy([]string{"PATH=/bin"})
+	env := magpieinject.WithLoopbackNoProxy([]string{"PATH=/bin"})
 	hasUpper, hasLower := false, false
 	for _, e := range env {
 		if strings.HasPrefix(e, "NO_PROXY=") {
@@ -663,7 +664,7 @@ func TestWithLoopbackNoProxy(t *testing.T) {
 	}
 
 	// 已有项保留且不重复追加
-	env = withLoopbackNoProxy([]string{"NO_PROXY=example.com,127.0.0.1", "no_proxy=localhost"})
+	env = magpieinject.WithLoopbackNoProxy([]string{"NO_PROXY=example.com,127.0.0.1", "no_proxy=localhost"})
 	for _, e := range env {
 		if strings.HasPrefix(e, "NO_PROXY=") {
 			if e != "NO_PROXY=example.com,127.0.0.1,localhost,::1" {
