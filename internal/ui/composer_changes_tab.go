@@ -14,11 +14,18 @@ import (
 // threadChangeStatsTTL 是空闲状态下改动统计缓存的刷新间隔。
 // 统计走 statOnly 只跑一次 numstat，开销小；空闲 15 秒重取一次，
 // 覆盖会话在后台跑完、切回时 lastRunning 没经历 true→false 的情况。
-const threadChangeStatsTTL = 15 * time.Second
+var (
+	threadChangeStatsTTL       = 15 * time.Second
+	threadChangeStatsIdleSlack = 50 * time.Millisecond
+)
 
 // threadChangeStatsIdleStop 是空闲刷新停止的阈值：会话结束超过该时长后不再按 TTL 重拉，
 // 避免长期后台的老会话每 15 秒起一次 numstat。首次加载、运行刚结束与 dirty 补刷不受限制。
 const threadChangeStatsIdleStop = 6 * time.Hour
+
+func shouldIdleRefreshThreadChangeStats(endedAt time.Time) bool {
+	return endedAt.IsZero() || time.Since(endedAt) <= threadChangeStatsIdleStop
+}
 
 var (
 	threadChangeStatsMu     sync.Mutex
@@ -40,6 +47,7 @@ type threadChangeStatsEntry struct {
 	loading     bool
 	dirty       bool
 	loadedAt    time.Time
+	endedAt     time.Time
 	lastRunning bool
 	// idleRefresh 是下一次空闲重拉的定时器。数字没变时不再整窗重绘，
 	// 不能再靠下一次渲染来发现 TTL 到期，所以由它自己叫醒一次。
@@ -71,6 +79,10 @@ func (s *chatState) ensureThreadChangeStats(threadID string, isRunning bool, end
 	}
 	wasRunning := entry.lastRunning
 	entry.lastRunning = isRunning
+	entry.endedAt = endedAt
+	if isRunning || !shouldIdleRefreshThreadChangeStats(endedAt) {
+		stopThreadChangeStatsIdleRefreshLocked(entry)
+	}
 	if wasRunning && !isRunning && entry.loading {
 		entry.dirty = true
 	}
@@ -88,11 +100,15 @@ func (s *chatState) ensureThreadChangeStats(threadID string, isRunning bool, end
 		// 运行刚结束，改动可能已经变化，强制刷新一次。
 		// 结束超过 6 小时后定时器已经停掉；这一轮新的结束时间让它重新挂上。
 		needLoad = true
-	case !isRunning && time.Since(entry.loadedAt) > threadChangeStatsTTL &&
-		(endedAt.IsZero() || time.Since(endedAt) <= threadChangeStatsIdleStop):
+	case !isRunning && time.Since(entry.loadedAt) >= threadChangeStatsTTL &&
+		shouldIdleRefreshThreadChangeStats(endedAt):
 		needLoad = true
 	}
 	if !needLoad {
+		if !isRunning && !entry.loading && !entry.loadedAt.IsZero() &&
+			entry.idleRefresh == nil && shouldIdleRefreshThreadChangeStats(endedAt) {
+			scheduleThreadChangeStatsIdleRefreshLocked(s, threadID, entry)
+		}
 		threadChangeStatsMu.Unlock()
 		return
 	}
@@ -111,57 +127,80 @@ func (s *chatState) ensureThreadChangeStats(threadID string, isRunning bool, end
 		}
 
 		threadChangeStatsMu.Lock()
+		cur := threadChangeStatsStates[s]
+		if cur == nil || cur.byThread[tid] != entry {
+			threadChangeStatsMu.Unlock()
+			return
+		}
+		entry.loading = false
+		entry.loadedAt = time.Now()
 		changed := false
-		if st.byThread[tid] == entry {
-			entry.loading = false
-			entry.loadedAt = time.Now()
-			// 出错或解析失败时清零，不提示。
-			if err != nil || entry.additions != add || entry.deletions != del || entry.files != files {
-				entry.additions, entry.deletions, entry.files = add, del, files
+		// 出错或解析失败时清零，不提示；原本全零时跳过重绘。
+		if err != nil {
+			if entry.additions != 0 || entry.deletions != 0 || entry.files != 0 {
+				entry.additions, entry.deletions, entry.files = 0, 0, 0
 				changed = true
 			}
-			// 数字没变就不请求重绘：空闲会话每 15 秒重拉一次，整窗重建会让界面抖一下。
+		} else if entry.additions != add || entry.deletions != del || entry.files != files {
+			entry.additions, entry.deletions, entry.files = add, del, files
+			changed = true
 		}
-		stillIdle := false
-		if st.byThread[tid] == entry {
-			// 用回写时的运行态判断是否还该挂定时器。
-			stillIdle = !entry.lastRunning
+		shouldRedraw := changed || entry.dirty
+		if !entry.lastRunning && shouldIdleRefreshThreadChangeStats(entry.endedAt) {
+			scheduleThreadChangeStatsIdleRefreshLocked(s, tid, entry)
 		}
 		threadChangeStatsMu.Unlock()
-		// 数字变了，或刚结束一轮（下一次渲染要重挂 TTL 定时器）才重绘。
-		// 数字没变时下一次渲染不会来检查 TTL，改由定时器叫醒一次。
-		if changed || !stillIdle {
+		if shouldRedraw {
 			s.publishComposerAux()
 			s.invalidate()
-		} else {
-			scheduleThreadChangeStatsIdleRefresh(s, tid, entry)
 		}
 	}(threadID, entry)
 }
 
-// scheduleThreadChangeStatsIdleRefresh 在会话仍空闲时挂一次定时器，到期只发布一次统计，
-// 让下一次渲染重新走进 ensureThreadChangeStats。会话已重新开始运行、条目已被替换时不挂；
-// 结束满 threadChangeStatsIdleStop 后由 ensureThreadChangeStats 自己停止 TTL 刷新，不再挂。
-func scheduleThreadChangeStatsIdleRefresh(s *chatState, threadID string, entry *threadChangeStatsEntry) {
-	if s == nil || entry == nil {
+// scheduleThreadChangeStatsIdleRefreshLocked 在会话仍空闲且未超阈值时挂一次定时器，
+// 到期后直接触发 ensureThreadChangeStats，不再借助重绘来驱动 TTL。调用方需持有 threadChangeStatsMu。
+func scheduleThreadChangeStatsIdleRefreshLocked(s *chatState, threadID string, entry *threadChangeStatsEntry) {
+	if s == nil || entry == nil || entry.idleRefresh != nil {
 		return
 	}
-	threadChangeStatsMu.Lock()
-	defer threadChangeStatsMu.Unlock()
-	st := threadChangeStatsStates[s]
-	if st == nil || st.byThread[threadID] != entry || entry.idleRefresh != nil {
-		return
+	delay := threadChangeStatsTTL - time.Since(entry.loadedAt)
+	if delay < 0 {
+		delay = 0
 	}
-	entry.idleRefresh = time.AfterFunc(threadChangeStatsTTL, func() {
+	delay += threadChangeStatsIdleSlack
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
 		threadChangeStatsMu.Lock()
 		cur := threadChangeStatsStates[s]
-		if cur != nil && cur.byThread[threadID] == entry {
+		active := cur != nil && cur.byThread[threadID] == entry && entry.idleRefresh == timer
+		if active {
 			entry.idleRefresh = nil
 		}
 		threadChangeStatsMu.Unlock()
-		s.publishComposerAux()
-		s.invalidate()
+		if !active {
+			return
+		}
+
+		s.mu.Lock()
+		closed := s.closed
+		selected := s.selectedThreadID
+		running := false
+		if !closed && selected == threadID {
+			for _, th := range s.threads {
+				if th.ID == threadID {
+					running = th.IsRunning || th.SwarmBusy
+					break
+				}
+			}
+		}
+		s.mu.Unlock()
+		if closed || selected != threadID || running {
+			return
+		}
+
+		s.ensureThreadChangeStats(threadID, false, threadEndedAt(s, threadID))
 	})
+	entry.idleRefresh = timer
 }
 
 // stopThreadChangeStatsIdleRefreshLocked 停掉条目上的空闲重拉定时器。调用方需持有 threadChangeStatsMu。
@@ -173,16 +212,19 @@ func stopThreadChangeStatsIdleRefreshLocked(entry *threadChangeStatsEntry) {
 	entry.idleRefresh = nil
 }
 
-// threadEndedAt 返回会话最后一轮的结束时间；该轮仍在运行或没有可解析的完成时间时返回零值。
+// threadEndedAt 返回会话最后一轮的结束时间；该轮仍在运行、不属于当前选中会话或没有可解析的完成时间时返回零值。
 // 不用 Thread.UpdatedAt：改名等操作也会刷新它，那不是会话结束时间。
-// 先读消息释放 s.mu 再进统计缓存，避免与持有 threadChangeStatsMu 的路径形成反向加锁顺序。
+// 扫描全程持 s.mu，防止与 UpsertMessages 原地写切片发生数据竞争；且在进统计缓存前调用，不与 threadChangeStatsMu 交叉持锁。
 func threadEndedAt(s *chatState, threadID string) time.Time {
 	if s == nil || threadID == "" {
 		return time.Time{}
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.selectedThreadID != threadID {
+		return time.Time{}
+	}
 	msgs := s.messages
-	s.mu.Unlock()
 
 	maxTurn := 0
 	found := false
@@ -233,6 +275,7 @@ func trimThreadChangeStatsLocked(st *threadChangeStats, keep string) {
 		if oldestID == "" {
 			return
 		}
+		stopThreadChangeStatsIdleRefreshLocked(st.byThread[oldestID])
 		delete(st.byThread, oldestID)
 	}
 }
@@ -259,9 +302,14 @@ func invalidateThreadChangeStats(s *chatState, threadID string) {
 	}
 }
 
-// releaseThreadChangeStats 在窗口关闭时清理改动统计缓存。
+// releaseThreadChangeStats 在窗口关闭时停掉全部空闲定时器并清理改动统计缓存。
 func releaseThreadChangeStats(s *chatState) {
 	threadChangeStatsMu.Lock()
+	if st := threadChangeStatsStates[s]; st != nil {
+		for _, e := range st.byThread {
+			stopThreadChangeStatsIdleRefreshLocked(e)
+		}
+	}
 	delete(threadChangeStatsStates, s)
 	threadChangeStatsMu.Unlock()
 }

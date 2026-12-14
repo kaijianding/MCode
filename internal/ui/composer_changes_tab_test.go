@@ -256,4 +256,3 @@ func TestThreadChangesTabOpensSessionScope(t *testing.T) {
 		return !inspectorPaneOpen(s, sidePaneGitID)
 	})
 }
-
