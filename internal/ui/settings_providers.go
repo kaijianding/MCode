@@ -44,11 +44,13 @@ type customEndpointsPageState struct {
 	editHasAPIKey     bool // 编辑已有端点时带入 HasAPIKey，仅用于提示是否已保存 API Key
 
 	// Magpie 菜单栏额度供应商草稿
-	editQuotaProviders     map[string]bool
-	quotaProviderList      []string
-	quotaProviderLoading   bool
-	quotaProviderErr       string
-	quotaProviderLoadedFor string
+	editQuotaProviders      map[string]bool
+	quotaProviderList       []string
+	quotaProviderLoading    bool
+	quotaProviderManual     bool
+	quotaProviderRefreshSeq uint64
+	quotaProviderErr        string
+	quotaProviderLoadedFor  string
 
 	// 测试状态
 	testing    bool
@@ -88,6 +90,7 @@ func clearCustomEndpointPersonaDrafts(st *SettingsState) {
 	st.endpoints.editQuotaProviders = nil
 	st.endpoints.quotaProviderList = nil
 	st.endpoints.quotaProviderLoading = false
+	st.endpoints.quotaProviderManual = false
 	st.endpoints.quotaProviderErr = ""
 	st.endpoints.quotaProviderLoadedFor = ""
 }
@@ -557,16 +560,29 @@ func testMagpiePersonas(st *SettingsState) {
 
 // loadMagpieQuotaProviders 异步读取 Magpie 端点卡片上出现的供应商列表。
 func loadMagpieQuotaProviders(st *SettingsState, endpointID string) {
+	loadMagpieQuotaProvidersWith(st, endpointID, false)
+}
+
+// refreshMagpieQuotaProviders 手动刷新 Magpie 端点卡片上出现的供应商列表。
+func refreshMagpieQuotaProviders(st *SettingsState, endpointID string) {
+	loadMagpieQuotaProvidersWith(st, endpointID, true)
+}
+
+func loadMagpieQuotaProvidersWith(st *SettingsState, endpointID string, manual bool) {
 	client := st.chatClient()
 	if client == nil || strings.TrimSpace(endpointID) == "" {
 		return
 	}
 	st.mu.Lock()
 	if st.endpoints.quotaProviderLoading && st.endpoints.quotaProviderLoadedFor == endpointID {
+		if manual {
+			st.endpoints.quotaProviderManual = true
+		}
 		st.mu.Unlock()
 		return
 	}
 	st.endpoints.quotaProviderLoading = true
+	st.endpoints.quotaProviderManual = manual
 	st.endpoints.quotaProviderErr = ""
 	st.endpoints.quotaProviderLoadedFor = endpointID
 	st.mu.Unlock()
@@ -579,13 +595,18 @@ func loadMagpieQuotaProviders(st *SettingsState, endpointID string) {
 			st.mu.Unlock()
 			return
 		}
+		wasManual := st.endpoints.quotaProviderManual
 		st.endpoints.quotaProviderLoading = false
+		st.endpoints.quotaProviderManual = false
 		if err != nil {
 			st.endpoints.quotaProviderErr = err.Error()
 			st.endpoints.quotaProviderList = nil
 		} else {
 			st.endpoints.quotaProviderErr = ""
 			st.endpoints.quotaProviderList = list
+			if wasManual {
+				st.endpoints.quotaProviderRefreshSeq++
+			}
 		}
 		st.mu.Unlock()
 		st.publish(settingsDomainProviders)

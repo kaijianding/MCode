@@ -455,6 +455,13 @@ func renderGitStashDialog(f *gitStashDialog) {
 							Key:     "modal-git-stash-refresh",
 							Text:    locale.T("gitRefresh"),
 							Variant: ButtonSecondary,
+							Loading: func() bool {
+								gitPaneAreaSignal(f.s, "stash").Get()
+								f.mu.Lock()
+								loading := f.loading
+								f.mu.Unlock()
+								return loading
+							},
 							Disabled: func() bool {
 								gitPaneAreaSignal(f.s, "stash").Get()
 								f.mu.Lock()

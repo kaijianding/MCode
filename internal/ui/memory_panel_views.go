@@ -244,7 +244,7 @@ func renderMemoryModal(s *chatState) {
 				style.Overflow(style.Clip),
 			).
 			Children(func() {
-				renderMemoryHeader(s)
+				renderMemoryHeader(s, readSnap)
 				renderMemoryTabs(s, readSnap)
 				renderMemoryBody(s, readSnap)
 				modalResizeGrips(modalDragMemoryPanel, MemoryPanelWidth, MemoryPanelHeight)
@@ -255,7 +255,7 @@ func renderMemoryModal(s *chatState) {
 }
 
 // renderMemoryHeader 渲染头部（56 高）：图标块、标题与副标题、「完成」。
-func renderMemoryHeader(s *chatState) {
+func renderMemoryHeader(s *chatState, readSnap func() memoryPanelSnapshot) {
 	modalDragHandle(modalDragMemoryPanel, ui.Row().Key("memory-modal-header").
 		Style(style.Height(panelHeaderHeight), style.Width(style.Fill), style.Padding(0, memoryModalPadding), style.Gap(Space4), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, Hairline, 0)).
 		Children(func() {
@@ -277,6 +277,10 @@ func renderMemoryHeader(s *chatState) {
 			Button(ButtonOpts{
 				Icon: IconRefreshCw(),
 				Text: locale.T("sideFileRefresh"),
+				Loading: func() bool {
+					snap := readSnap()
+					return snap.loading || (snap.tab == memoryTabSearch && (snap.searchLoading || snap.allLoading)) || (snap.tab == memoryTabWorking && snap.wmLoading)
+				},
 				OnClick: func() {
 					snap := snapshotMemoryPanel(s)
 					s.reloadMemoryProposals()
@@ -1282,6 +1286,7 @@ func renderMemoryWorkingTab(s *chatState, readSnap func() memoryPanelSnapshot) {
 				Button(ButtonOpts{
 					Icon:    IconRefreshCw(),
 					Text:    locale.T("sideFileRefresh"),
+					Loading: func() bool { return readSnap().wmLoading },
 					OnClick: func() { s.reloadWorkingMemory() },
 					Variant: ButtonSecondary,
 				}).Key("memory-working-refresh-btn")

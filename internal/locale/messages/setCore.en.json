@@ -32,6 +32,7 @@
   "setCoreSettingsDetailLabel": "Settings details",
   "setCoreRefresh": "Refresh",
   "setCoreRefreshing": "Refreshing…",
+  "setCoreExtensionsRefreshedToast": "Extensions refreshed",
   "setCoreSaved": "Saved",
 
   "setCoreSheetLabel": "Settings sheet {title}",

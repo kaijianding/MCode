@@ -2,6 +2,7 @@ package mcodeui
 
 import (
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -109,7 +110,8 @@ func renderMagpieGatewayForm(st *SettingsState, id, keyDraft, webKeyDraft, perso
 	editHasWebKey, editHasAPIKey, personaTestBusy, personaTestShown bool, personaTestErr string, personaTestResult PersonaSourceTestResult,
 	quotaLoading bool, quotaErr string, quotaList []string, editQuotaMap map[string]bool,
 	busy bool, testing, saving bool, editErr string, testErr string, testResult *CustomEndpointTestResult, modes ...string) {
-	st.bindUI(ui.Current())
+	c := ui.Current()
+	st.bindUI(c)
 	mode := "hub"
 	if len(modes) > 0 {
 		mode = modes[0]
@@ -423,26 +425,97 @@ func renderMagpieGatewayForm(st *SettingsState, id, keyDraft, webKeyDraft, perso
 			renderSettingsDivider("div-hub-quota")
 
 			renderSettingRow("row-magpie-gateway-quota", locale.T("setExtMenuBarQuota"), func() {
-				refreshProvidersLabel := locale.T("setExtRefreshProviders")
-				refreshBtn := ui.ButtonBase().Key("btn-hub-quota-refresh").
-					Label(refreshProvidersLabel).
-					Disabled(isBusy).
-					Style(
-						s.Radius(RadiusSM),
-						s.Padding(Space1, Space4),
-						s.Background(ThemeHover),
-						s.Cursor(s.CursorPointer),
-						s.When(func() bool { return !isBusy() }, s.Hover(s.Background(s.Palette.Text.Alpha(0.15)))),
-					)
-				focusRing(refreshBtn)
-				refreshBtn.OnClick(func() {
-					if !isBusy() {
-						loadMagpieQuotaProviders(st, curID.Peek())
+				isQuotaLoading := func() bool {
+					st.domainSignal(settingsDomainProviders).Get()
+					if editing {
+						st.mu.Lock()
+						loading := st.endpoints.quotaProviderLoading
+						st.mu.Unlock()
+						return loading
+					}
+					return quotaLoading
+				}
+				quotaRefreshedSig := ui.NewSignal(false)
+				var cancelQuotaRefreshed func()
+				ui.OnCleanup(func() {
+					if cancelQuotaRefreshed != nil {
+						cancelQuotaRefreshed()
+						cancelQuotaRefreshed = nil
 					}
 				})
-				refreshBtn.Children(func() {
-					ui.Text(refreshProvidersLabel).
-						Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted))
+				st.mu.Lock()
+				lastQuotaSeq := st.endpoints.quotaProviderRefreshSeq
+				st.mu.Unlock()
+				ui.Watch(func() uint64 {
+					st.domainSignal(settingsDomainProviders).Get()
+					st.mu.Lock()
+					seq := st.endpoints.quotaProviderRefreshSeq
+					st.mu.Unlock()
+					return seq
+				}, func(seq, _ uint64) {
+					if seq == 0 || seq == lastQuotaSeq {
+						return
+					}
+					lastQuotaSeq = seq
+					if cancelQuotaRefreshed != nil {
+						cancelQuotaRefreshed()
+						cancelQuotaRefreshed = nil
+					}
+					st.mu.Lock()
+					qErr := st.endpoints.quotaProviderErr
+					st.mu.Unlock()
+					if qErr != "" {
+						quotaRefreshedSig.Set(false)
+						return
+					}
+					quotaRefreshedSig.Set(true)
+					if c != nil {
+						cancelQuotaRefreshed = c.After(1500*time.Millisecond, func() {
+							quotaRefreshedSig.Set(false)
+						})
+					}
+				})
+				quotaRefreshPhaseMemo := ui.NewMemo(func() string {
+					if isQuotaLoading() {
+						return "loading"
+					}
+					if quotaRefreshedSig.Get() {
+						return "refreshed"
+					}
+					return "idle"
+				})
+				ui.DynamicOn(quotaRefreshPhaseMemo.Get, func(phase string) {
+					opts := ButtonOpts{
+						Key:      "btn-hub-quota-refresh",
+						Variant:  ButtonSecondary,
+						Size:     ControlSM,
+						Disabled: func() bool { return isBusy() || isQuotaLoading() },
+						OnClick: func() {
+							if isBusy() || isQuotaLoading() {
+								return
+							}
+							if cancelQuotaRefreshed != nil {
+								cancelQuotaRefreshed()
+								cancelQuotaRefreshed = nil
+							}
+							quotaRefreshedSig.Set(false)
+							refreshMagpieQuotaProviders(st, curID.Peek())
+						},
+					}
+					switch phase {
+					case "loading":
+						opts.Text = locale.T("setExtRefreshing")
+						opts.Label = locale.T("setExtRefreshing")
+						opts.Loading = func() bool { return true }
+					case "refreshed":
+						opts.Icon = IconCheck()
+						opts.Text = locale.T("setExtRefreshed")
+						opts.Label = locale.T("setExtRefreshed")
+					default:
+						opts.Text = locale.T("setExtRefreshProviders")
+						opts.Label = locale.T("setExtRefreshProviders")
+					}
+					Button(opts)
 				})
 			})
 

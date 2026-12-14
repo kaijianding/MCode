@@ -32,6 +32,7 @@
   "setCoreSettingsDetailLabel": "设置详情列",
   "setCoreRefresh": "刷新",
   "setCoreRefreshing": "刷新中…",
+  "setCoreExtensionsRefreshedToast": "扩展列表已刷新",
   "setCoreSaved": "已保存",
 
   "setCoreSheetLabel": "设置面板 {title}",

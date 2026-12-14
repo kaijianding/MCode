@@ -399,6 +399,7 @@ func renderArchiveWorktreeSectionWithTitle(st *SettingsState, title string) {
 					Text:     locale.T("setExtScan"),
 					Variant:  ButtonSecondary,
 					Size:     ControlMD,
+					Loading:  func() bool { return snap.Get().scanning },
 					Disabled: func() bool { v := snap.Get(); return v.scanning || v.purging },
 					OnClick:  func() { loadArchiveWorktrees(st) },
 				})

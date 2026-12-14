@@ -247,6 +247,9 @@ func (s *SettingsState) loadAgentConf(projectDir string) {
 			projReload = entry.reload && (!reload || reloadDir != projectDir)
 			entry.reload = false
 		}
+		if !reload && !projReload {
+			s.finishManualAgentConfRefreshLocked()
+		}
 		s.mu.Unlock()
 
 		s.publish(settingsDomainSkills)
@@ -342,6 +345,9 @@ func (s *SettingsState) loadProjectAgentConf(projectDir string) {
 		}
 		needReload := entry.reload
 		entry.reload = false
+		if !needReload {
+			s.finishManualAgentConfRefreshLocked()
+		}
 		s.mu.Unlock()
 
 		s.publish(settingsDomainSkills)
@@ -379,6 +385,9 @@ func (s *SettingsState) refreshAllAgentConf() {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	s.agentConfManualRefresh = true
+	s.mu.Unlock()
 	curDir := s.currentProjectDir()
 	s.loadAgentConf(curDir)
 	for _, p := range s.projects() {
@@ -387,15 +396,14 @@ func (s *SettingsState) refreshAllAgentConf() {
 		}
 		s.loadProjectAgentConf(p.Path)
 	}
+	s.mu.Lock()
+	if !s.anyAgentConfLoadingLocked() {
+		s.agentConfManualRefresh = false
+	}
+	s.mu.Unlock()
 }
 
-// anyAgentConfLoading 判断全局或任意项目的技能/MCP 是否仍在后台扫描中。
-func (s *SettingsState) anyAgentConfLoading() bool {
-	if s == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *SettingsState) anyAgentConfLoadingLocked() bool {
 	if s.agentConfLoading {
 		return true
 	}
@@ -405,6 +413,32 @@ func (s *SettingsState) anyAgentConfLoading() bool {
 		}
 	}
 	return false
+}
+
+func (s *SettingsState) finishManualAgentConfRefreshLocked() {
+	if !s.agentConfManualRefresh || s.anyAgentConfLoadingLocked() {
+		return
+	}
+	s.agentConfManualRefresh = false
+	if s.agentConfErr != "" {
+		return
+	}
+	for _, entry := range s.projectAgentConf {
+		if entry != nil && entry.err != "" {
+			return
+		}
+	}
+	s.toastMessage = locale.T("setCoreExtensionsRefreshedToast")
+}
+
+// anyAgentConfLoading 判断全局或任意项目的技能/MCP 是否仍在后台扫描中。
+func (s *SettingsState) anyAgentConfLoading() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.anyAgentConfLoadingLocked()
 }
 
 // rescanAfterWrite 在写盘成功后异步重扫对应目录；若该目录正是当前选中项目目录，同时刷新 agentConf。

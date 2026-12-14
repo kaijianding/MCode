@@ -456,17 +456,20 @@ func renderMagpieModelMatrix(st *SettingsState) {
 						}
 					})
 					retryLabel := locale.T("commonRetry")
-					retry := ui.ButtonBase().Key("retry-magpie-matrix").Label(retryLabel)
-					retry.OnClick(func() {
-						for _, agent := range curAgents {
-							if loadErrs[agent] == "" {
-								continue
+					Button(ButtonOpts{
+						Key:     "retry-magpie-matrix",
+						Text:    retryLabel,
+						Label:   retryLabel,
+						Variant: ButtonSecondary,
+						Size:    ControlSM,
+						OnClick: func() {
+							for _, agent := range curAgents {
+								if loadErrs[agent] == "" {
+									continue
+								}
+								retryMagpieMatrixAgent(st, agent)
 							}
-							retryMagpieMatrixAgent(st, agent)
-						}
-					})
-					retry.Children(func() {
-						ui.Text(retryLabel).Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Accent))
+						},
 					})
 				})
 			}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -793,4 +794,148 @@ func TestMemoryPanelListsProjectMemoriesWithoutQuery(t *testing.T) {
 		t.Fatalf("click 刷新 failed: %v", err)
 	}
 	waitFor(t, tt, func() bool { return hasText(tt, "当前项目还没有记忆") })
+}
+
+type blockingMemoryClient struct {
+	*FakeClient
+	mu            sync.Mutex
+	proposalsGate func()
+	workingGate   func()
+}
+
+func (c *blockingMemoryClient) MemoryProposals(projectPath, status string) ([]MemoryProposal, error) {
+	c.mu.Lock()
+	gate := c.proposalsGate
+	c.mu.Unlock()
+	if gate != nil {
+		gate()
+	}
+	return c.FakeClient.MemoryProposals(projectPath, status)
+}
+
+func (c *blockingMemoryClient) WorkingMemory(projectPath string) (string, error) {
+	c.mu.Lock()
+	gate := c.workingGate
+	c.mu.Unlock()
+	if gate != nil {
+		gate()
+	}
+	return c.FakeClient.WorkingMemory(projectPath)
+}
+
+func TestMemoryPanel_RefreshButtonLoadingState(t *testing.T) {
+	fake := NewFakeClient()
+	client := &blockingMemoryClient{FakeClient: fake}
+	s, view := buildRoot(client)
+	t.Cleanup(s.close)
+
+	tt := ui.NewTester(view, 1000, 700)
+	waitFor(t, tt, func() bool { return s.getSelectedProjectPath() != "" })
+	projPath := s.getSelectedProjectPath()
+	fake.SetMemoryProposal(MemoryProposal{
+		ID:          "mp-refresh",
+		ProjectPath: projPath,
+		Title:       "刷新测试提议",
+		Content:     "内容",
+		UnitType:    "fact",
+		Status:      "pending",
+	})
+	fake.SetWorkingMemory("## Working Memory\n\n- 刷新验证\n")
+
+	s.toggleMemoryPanel()
+	waitFor(t, tt, func() bool { return hasText(tt, "刷新测试提议") && hasText(tt, "刷新") })
+
+	// 1. 待审页顶栏刷新按钮进入加载禁用态，完成后恢复。
+	pStarted := make(chan struct{})
+	pRelease := make(chan struct{})
+	var pStartOnce, pReleaseOnce sync.Once
+	releaseProposals := func() { pReleaseOnce.Do(func() { close(pRelease) }) }
+	t.Cleanup(releaseProposals)
+
+	client.mu.Lock()
+	client.proposalsGate = func() {
+		pStartOnce.Do(func() { close(pStarted) })
+		<-pRelease
+	}
+	client.mu.Unlock()
+
+	if err := tt.Click("刷新"); err != nil {
+		t.Fatalf("点击待审刷新失败: %v", err)
+	}
+	select {
+	case <-pStarted:
+	case <-time.After(time.Second):
+		t.Fatal("MemoryProposals 刷新未发起")
+	}
+	waitFor(t, tt, func() bool {
+		btn, ok := tt.AccessByRole(ui.RoleButton, "刷新")
+		return ok && btn.Disabled
+	})
+	releaseProposals()
+	client.mu.Lock()
+	client.proposalsGate = nil
+	client.mu.Unlock()
+	waitFor(t, tt, func() bool {
+		btn, ok := tt.AccessByRole(ui.RoleButton, "刷新")
+		return ok && !btn.Disabled
+	})
+
+	// 2. Working Memory 页同时存在顶栏与正文两个刷新按钮，刷新中均呈禁用态。
+	s.switchMemoryTab(memoryTabWorking)
+	waitFor(t, tt, func() bool { return hasText(tt, "刷新验证") })
+
+	wStarted := make(chan struct{})
+	wRelease := make(chan struct{})
+	var wStartOnce, wReleaseOnce sync.Once
+	releaseWorking := func() { wReleaseOnce.Do(func() { close(wRelease) }) }
+	t.Cleanup(releaseWorking)
+
+	client.mu.Lock()
+	client.workingGate = func() {
+		wStartOnce.Do(func() { close(wStarted) })
+		<-wRelease
+	}
+	client.mu.Unlock()
+
+	var refreshButtons []ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == "刷新" {
+			refreshButtons = append(refreshButtons, info)
+		}
+	}
+	if len(refreshButtons) != 2 {
+		t.Fatalf("Working Memory 页应有 2 个刷新按钮，实际 %d 个", len(refreshButtons))
+	}
+	target := refreshButtons[0]
+	if refreshButtons[1].Bounds.Y > target.Bounds.Y {
+		target = refreshButtons[1]
+	}
+	tt.ClickAt(ui.Point{X: target.Bounds.X + target.Bounds.W/2, Y: target.Bounds.Y + target.Bounds.H/2})
+	select {
+	case <-wStarted:
+	case <-time.After(time.Second):
+		t.Fatal("WorkingMemory 刷新未发起")
+	}
+	waitFor(t, tt, func() bool {
+		disabledCount := 0
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == "刷新" && info.Disabled {
+				disabledCount++
+			}
+		}
+		return disabledCount == 2
+	})
+	releaseWorking()
+	client.mu.Lock()
+	client.workingGate = nil
+	client.mu.Unlock()
+	waitFor(t, tt, func() bool {
+		enabledCount := 0
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == "刷新" && !info.Disabled {
+				enabledCount++
+			}
+		}
+		return enabledCount == 2
+	})
 }

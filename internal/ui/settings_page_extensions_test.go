@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -745,4 +746,68 @@ func TestSyncExtensionsTabArtifactNoDeadlock(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSettingsExtensions_TopRefreshFeedback(t *testing.T) {
+	testenv.TempHome(t)
+	origScanSkills, origScanMCP, origScanStaticAuth := scanSkills, scanMCP, scanStaticAuth
+	t.Cleanup(func() {
+		scanSkills = origScanSkills
+		scanMCP = origScanMCP
+		scanStaticAuth = origScanStaticAuth
+	})
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	releaseRefresh := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseRefresh)
+
+	var scanCalls atomic.Int32
+	scanSkills = func(agentconf.Options) ([]agentconf.Skill, error) {
+		n := scanCalls.Add(1)
+		if n == 1 {
+			return []agentconf.Skill{{Agent: "claude", Scope: "global", Name: "initial-skill", Enabled: true}}, nil
+		}
+		startOnce.Do(func() { close(started) })
+		<-release
+		return []agentconf.Skill{{Agent: "claude", Scope: "global", Name: "refreshed-skill", Enabled: true}}, nil
+	}
+	scanMCP = func(agentconf.Options) ([]agentconf.MCPServer, error) { return nil, nil }
+	scanStaticAuth = func(agentconf.Options) map[string]bool { return map[string]bool{} }
+
+	chat := newChatState(NewFakeClient())
+	t.Cleanup(chat.close)
+	st := NewSettingsState(settingsTestDir(t), nil, chat)
+	st.open = true
+	st.selectSettingsPage("extensions")
+
+	tt := ui.NewTester(func() { renderSettingsDetail(st) }, 1000, 2000)
+	waitFor(t, tt, func() bool {
+		return !st.anyAgentConfLoading() && hasText(tt, "initial-skill") && hasText(tt, "刷新")
+	})
+
+	if err := tt.Click("刷新"); err != nil {
+		t.Fatalf("点击顶栏刷新失败: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("扩展页刷新未发起重扫")
+	}
+
+	waitFor(t, tt, func() bool {
+		btn, ok := tt.AccessByRole(ui.RoleButton, "刷新中…")
+		return ok && btn.Disabled && hasText(tt, "刷新中…")
+	})
+
+	releaseRefresh()
+	waitFor(t, tt, func() bool {
+		return !st.anyAgentConfLoading() && hasText(tt, "refreshed-skill") && hasText(tt, "扩展列表已刷新")
+	})
+	waitFor(t, tt, func() bool {
+		btn, ok := tt.AccessByRole(ui.RoleButton, "刷新")
+		return ok && !btn.Disabled
+	})
+	assertReactiveClean(t, tt, "/settings.go:", "/settings_extra.go:", "/settings_page_extensions.go:", "/settings_page_skills.go:")
 }

@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"mcode/internal/locale"
@@ -403,4 +406,254 @@ func TestCustomEndpointToggle_LeavesOtherDraftUntouched(t *testing.T) {
 	if st.endpoints.endpoints[0].Enabled || st.endpoints.endpoints[1].Enabled {
 		t.Fatalf("列表启用状态错误: %+v", st.endpoints.endpoints)
 	}
+}
+
+type magpieRefreshTestClient struct {
+	*FakeClient
+	refreshFn       func(context.Context) ([]PiMagpieEndpoint, error)
+	quotaProviderFn func(context.Context, string) ([]string, error)
+}
+
+func (c *magpieRefreshTestClient) RefreshPiMagpieEndpoints(ctx context.Context) ([]PiMagpieEndpoint, error) {
+	if c.refreshFn != nil {
+		return c.refreshFn(ctx)
+	}
+	return c.FakeClient.RefreshPiMagpieEndpoints(ctx)
+}
+
+func (c *magpieRefreshTestClient) MagpieQuotaProviders(ctx context.Context, endpointID string) ([]string, error) {
+	if c.quotaProviderFn != nil {
+		return c.quotaProviderFn(ctx, endpointID)
+	}
+	return c.FakeClient.MagpieQuotaProviders(ctx, endpointID)
+}
+
+func TestSettingsMagpieGateway_RefreshFeedback(t *testing.T) {
+	useTestMagpieCatalogRefreshDelays(t)
+	fake := NewFakeClient()
+	gw := CustomEndpoint{ID: "gw", Name: "测试网关", BaseURL: "https://example.com/v1", Enabled: true, Magpie: true, HasAPIKey: true}
+	fake.customEndpoints = []CustomEndpoint{gw}
+	fake.SetPiMagpieEndpoints([]PiMagpieEndpoint{{ID: "gw"}})
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	releaseRefresh := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseRefresh)
+
+	var calls atomic.Int32
+	client := &magpieRefreshTestClient{
+		FakeClient: fake,
+		refreshFn: func(ctx context.Context) ([]PiMagpieEndpoint, error) {
+			calls.Add(1)
+			startOnce.Do(func() { close(started) })
+			<-release
+			return []PiMagpieEndpoint{{ID: "gw", Models: []PiMagpieModel{{ID: "m1"}, {ID: "m2"}}}}, nil
+		},
+	}
+	chat := newChatState(&catalogRefreshWatchClient{Client: client})
+	t.Cleanup(chat.close)
+	st := NewSettingsState(settingsTestDir(t), nil, chat)
+	st.mu.Lock()
+	st.endpoints.loaded = true
+	st.endpoints.endpoints = []CustomEndpoint{gw}
+	st.piMagpie.loaded = true
+	st.piMagpie.endpoints = []PiMagpieEndpoint{{ID: "gw"}}
+	st.mu.Unlock()
+	openMagpieGatewaySheet(st, "gw")
+
+	tt := ui.NewTester(func() {
+		st.bindUI(ui.Current())
+		renderActiveSettingsTreeSheet(st)
+	}, 1200, 4000)
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		quotaReady := st.endpoints.quotaProviderLoadedFor == "gw" && !st.endpoints.quotaProviderLoading
+		st.mu.Unlock()
+		return quotaReady && hasText(tt, "刷新") && hasText(tt, "删除")
+	})
+
+	if err := tt.Click("刷新"); err != nil {
+		t.Fatalf("点击刷新失败: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("RefreshPiMagpieEndpoints 未发起")
+	}
+
+	waitFor(t, tt, func() bool {
+		refreshBtn, ok := tt.AccessByRole(ui.RoleButton, "正在刷新…")
+		delBtn, delOK := tt.AccessByRole(ui.RoleButton, "删除")
+		return ok && refreshBtn.Disabled && delOK && delBtn.Disabled && hasText(tt, "正在刷新…")
+	})
+	_ = tt.Click("正在刷新…")
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("刷新中重复点击不应再次发起请求，calls=%d", got)
+	}
+
+	releaseRefresh()
+	waitFor(t, tt, func() bool { return hasText(tt, "已刷新") })
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("RefreshPiMagpieEndpoints 调用次数 = %d，想要 1", got)
+	}
+
+	tt.Advance(1600 * time.Millisecond)
+	tt.Frame()
+	if hasText(tt, "已刷新") {
+		t.Fatalf("1.5 秒后应退出已刷新态: %v", tt.Texts())
+	}
+	refreshBtn, ok := tt.AccessByRole(ui.RoleButton, "刷新")
+	if !ok || refreshBtn.Disabled {
+		t.Fatalf("恢复后刷新按钮应可点击: %+v, ok=%v", refreshBtn, ok)
+	}
+	assertReactiveClean(t, tt, reactiveProviderFiles...)
+}
+
+func TestSettingsMagpieGateway_RefreshErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ret     []PiMagpieEndpoint
+		err     error
+		wantErr string
+	}{
+		{
+			name:    "rpc_error",
+			err:     errors.New("网关连接超时"),
+			wantErr: "网关连接超时",
+		},
+		{
+			name:    "endpoint_error",
+			ret:     []PiMagpieEndpoint{{ID: "gw", Err: "connection refused"}},
+			wantErr: "连接失败：connection refused",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useTestMagpieCatalogRefreshDelays(t)
+			fake := NewFakeClient()
+			gw := CustomEndpoint{ID: "gw", Name: "测试网关", BaseURL: "https://example.com/v1", Enabled: true, Magpie: true, HasAPIKey: true}
+			fake.customEndpoints = []CustomEndpoint{gw}
+			client := &magpieRefreshTestClient{
+				FakeClient: fake,
+				refreshFn: func(context.Context) ([]PiMagpieEndpoint, error) {
+					return tc.ret, tc.err
+				},
+			}
+			chat := newChatState(&catalogRefreshWatchClient{Client: client})
+			t.Cleanup(chat.close)
+			st := NewSettingsState(settingsTestDir(t), nil, chat)
+			st.mu.Lock()
+			st.endpoints.loaded = true
+			st.endpoints.endpoints = []CustomEndpoint{gw}
+			st.piMagpie.loaded = true
+			st.piMagpie.endpoints = []PiMagpieEndpoint{{ID: "gw"}}
+			st.mu.Unlock()
+			openMagpieGatewaySheet(st, "gw")
+
+			tt := ui.NewTester(func() {
+				st.bindUI(ui.Current())
+				renderActiveSettingsTreeSheet(st)
+			}, 1200, 4000)
+			waitFor(t, tt, func() bool {
+				st.mu.Lock()
+				quotaReady := st.endpoints.quotaProviderLoadedFor == "gw" && !st.endpoints.quotaProviderLoading
+				st.mu.Unlock()
+				return quotaReady && hasText(tt, "刷新")
+			})
+
+			if err := tt.Click("刷新"); err != nil {
+				t.Fatalf("点击刷新失败: %v", err)
+			}
+			waitFor(t, tt, func() bool {
+				st.mu.Lock()
+				refreshing := st.piMagpie.refreshing
+				st.mu.Unlock()
+				return !refreshing && hasText(tt, tc.wantErr)
+			})
+			if hasText(tt, "已刷新") {
+				t.Fatalf("刷新失败时不应显示已刷新: %v", tt.Texts())
+			}
+			if !hasText(tt, "刷新") {
+				t.Fatalf("刷新失败后按钮应恢复为刷新: %v", tt.Texts())
+			}
+		})
+	}
+}
+
+func TestSettingsMagpieGateway_QuotaProvidersRefreshFeedback(t *testing.T) {
+	fake := NewFakeClient()
+	gw := CustomEndpoint{ID: "gw", Name: "测试网关", BaseURL: "https://example.com/v1", Enabled: true, Magpie: true, HasAPIKey: true}
+	fake.customEndpoints = []CustomEndpoint{gw}
+	fake.magpieQuotaProviders = []string{"claude", "codex"}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	releaseQuota := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseQuota)
+
+	var calls atomic.Int32
+	client := &magpieRefreshTestClient{
+		FakeClient: fake,
+		quotaProviderFn: func(context.Context, string) ([]string, error) {
+			if calls.Add(1) == 1 {
+				return []string{"claude"}, nil
+			}
+			startOnce.Do(func() { close(started) })
+			<-release
+			return []string{"claude", "codex"}, nil
+		},
+	}
+	chat := newChatState(client)
+	t.Cleanup(chat.close)
+	st := NewSettingsState(settingsTestDir(t), nil, chat)
+	st.mu.Lock()
+	st.endpoints.loaded = true
+	st.endpoints.endpoints = []CustomEndpoint{gw}
+	st.piMagpie.loaded = true
+	st.piMagpie.endpoints = []PiMagpieEndpoint{{ID: "gw"}}
+	st.mu.Unlock()
+	openMagpieGatewaySheet(st, "gw")
+
+	tt := ui.NewTester(func() {
+		st.bindUI(ui.Current())
+		renderActiveSettingsTreeSheet(st)
+	}, 1200, 4000)
+	waitFor(t, tt, func() bool {
+		st.mu.Lock()
+		ready := st.endpoints.quotaProviderLoadedFor == "gw" && !st.endpoints.quotaProviderLoading
+		st.mu.Unlock()
+		return ready && hasText(tt, "刷新供应商")
+	})
+	if hasText(tt, "已刷新") {
+		t.Fatalf("初始自动加载不应显示已刷新: %v", tt.Texts())
+	}
+
+	if err := tt.Click("刷新供应商"); err != nil {
+		t.Fatalf("点击刷新供应商失败: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("MagpieQuotaProviders 手动刷新未发起")
+	}
+
+	waitFor(t, tt, func() bool {
+		btn, ok := tt.AccessByRole(ui.RoleButton, "正在刷新…")
+		return ok && btn.Disabled && hasText(tt, "正在刷新…")
+	})
+
+	releaseQuota()
+	waitFor(t, tt, func() bool { return hasText(tt, "已刷新") && hasText(tt, trayQuotaProviderLabel("codex")) })
+
+	tt.Advance(1600 * time.Millisecond)
+	tt.Frame()
+	if hasText(tt, "已刷新") {
+		t.Fatalf("1.5 秒后应退出已刷新态: %v", tt.Texts())
+	}
+	btn, ok := tt.AccessByRole(ui.RoleButton, "刷新供应商")
+	if !ok || btn.Disabled {
+		t.Fatalf("恢复后刷新供应商按钮应可点击: %+v, ok=%v", btn, ok)
+	}
+	assertReactiveClean(t, tt, reactiveProviderFiles...)
 }

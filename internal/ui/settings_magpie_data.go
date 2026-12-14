@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -214,7 +215,8 @@ func renderMagpieGatewayListRow(st *SettingsState, gw CustomEndpoint, onOpen fun
 }
 
 func renderMagpieGatewaySheetBody(st *SettingsState, gatewayID string) {
-	if c := ui.Current(); c != nil {
+	c := ui.Current()
+	if c != nil {
 		st.bindUI(c)
 	}
 	ui.Watch(func() bool {
@@ -241,7 +243,7 @@ func renderMagpieGatewaySheetBody(st *SettingsState, gatewayID string) {
 		loadMagpieQuotaProviders(st, gatewayID)
 	}
 	if gatewayID != "" {
-		gatewayByID := func() (gateway CustomEndpoint, busy, confirm bool) {
+		gatewaySnapshot := func() (gateway CustomEndpoint, busy, refreshing, confirm, deleting bool, refreshErr string) {
 			st.mu.Lock()
 			defer st.mu.Unlock()
 			for _, ep := range st.endpoints.endpoints {
@@ -251,10 +253,60 @@ func renderMagpieGatewaySheetBody(st *SettingsState, gatewayID string) {
 				}
 			}
 			busy = st.endpoints.saving || st.endpoints.testing || st.endpoints.personaTestBusy || st.endpoints.toggling || st.endpoints.deletingID != ""
+			refreshing = st.piMagpie.refreshing
 			confirm = st.endpoints.deleteConfirmID == gatewayID
-			return gateway, busy, confirm
+			deleting = st.endpoints.deletingID == gatewayID
+			if st.piMagpie.err != "" {
+				refreshErr = st.piMagpie.err
+			} else {
+				for _, ep := range st.piMagpie.endpoints {
+					if ep.ID == gatewayID && ep.Err != "" {
+						refreshErr = locale.T("setExtConnectFailedErr", "err", ep.Err)
+						break
+					}
+				}
+			}
+			return
 		}
-		gateway, _, _ := gatewayByID()
+		gateway, _, _, _, _, _ := gatewaySnapshot()
+		refreshedSig := ui.NewSignal(false)
+		var cancelRefreshed func()
+		ui.OnCleanup(func() {
+			if cancelRefreshed != nil {
+				cancelRefreshed()
+				cancelRefreshed = nil
+			}
+		})
+		st.mu.Lock()
+		lastRefreshSeq := st.piMagpie.refreshDoneSeq
+		st.mu.Unlock()
+		ui.Watch(func() uint64 {
+			st.domainSignal(settingsDomainProviders).Get()
+			st.mu.Lock()
+			seq := st.piMagpie.refreshDoneSeq
+			st.mu.Unlock()
+			return seq
+		}, func(seq, _ uint64) {
+			if seq == 0 || seq == lastRefreshSeq {
+				return
+			}
+			lastRefreshSeq = seq
+			if cancelRefreshed != nil {
+				cancelRefreshed()
+				cancelRefreshed = nil
+			}
+			gw, _, _, _, _, rErr := gatewaySnapshot()
+			if rErr != "" || !gw.Enabled {
+				refreshedSig.Set(false)
+				return
+			}
+			refreshedSig.Set(true)
+			if c != nil {
+				cancelRefreshed = c.After(1500*time.Millisecond, func() {
+					refreshedSig.Set(false)
+				})
+			}
+		})
 		renderSettingsSection("sec-magpie-gateway-operations", "", func() {
 			renderSettingRow("row-magpie-gateway-enabled", locale.T("setExtEnabled"), func() {
 				// 开关的无障碍标签带上网关名，行内标题保持「启用」。
@@ -263,11 +315,11 @@ func renderMagpieGatewaySheetBody(st *SettingsState, gatewayID string) {
 				toggleFunc(
 					func(*SettingsState) (bool, bool) {
 						st.domainSignal(settingsDomainProviders).Get()
-						g, busy, _ := gatewayByID()
+						g, busy, _, _, _, _ := gatewaySnapshot()
 						return g.Enabled, busy
 					},
 					func(st *SettingsState, on bool) {
-						g, _, _ := gatewayByID()
+						g, _, _, _, _, _ := gatewaySnapshot()
 						toggleCustomEndpointEnabled(st, g, on)
 					},
 				).renderWithRevision(st, enabledSetting, false, st.domainSignal(settingsDomainProviders))
@@ -275,41 +327,120 @@ func renderMagpieGatewaySheetBody(st *SettingsState, gatewayID string) {
 			renderSettingsDivider("div-magpie-gateway-operations")
 			renderSettingRow("row-magpie-gateway-operations", locale.T("setExtManage"), func() {
 				ui.Row().Key("magpie-sheet-operations").Style(s.Gap(settingsCompactPadX)).Children(func() {
-					refreshLabel := locale.T("setExtRefresh")
-					isBusy := func() bool {
+					refreshPhaseMemo := ui.NewMemo(func() string {
 						st.domainSignal(settingsDomainProviders).Get()
-						_, busy, _ := gatewayByID()
-						return busy
-					}
-					refresh := ui.ButtonBase().Key("magpie-sheet-refresh").Label(refreshLabel).Disabled(isBusy)
-					refresh.OnClick(func() {
-						st.refreshPiMagpieEndpoints()
-						st.publish(settingsDomainProviders)
+						_, _, refreshing, _, _, _ := gatewaySnapshot()
+						if refreshing {
+							return "refreshing"
+						}
+						if refreshedSig.Get() {
+							return "refreshed"
+						}
+						return "idle"
 					})
-					refresh.Children(func() { ui.Text(refreshLabel) })
-					delLabel := func() string {
+					ui.DynamicOn(refreshPhaseMemo.Get, func(phase string) {
+						opts := ButtonOpts{
+							Key:     "magpie-sheet-refresh",
+							Variant: ButtonSecondary,
+							Size:    ControlSM,
+							Disabled: func() bool {
+								st.domainSignal(settingsDomainProviders).Get()
+								gw, busy, refreshing, _, _, _ := gatewaySnapshot()
+								return busy || refreshing || !gw.Enabled
+							},
+							OnClick: func() {
+								gw, busy, refreshing, _, _, _ := gatewaySnapshot()
+								if busy || refreshing || !gw.Enabled {
+									return
+								}
+								if cancelRefreshed != nil {
+									cancelRefreshed()
+									cancelRefreshed = nil
+								}
+								refreshedSig.Set(false)
+								st.refreshPiMagpieEndpoints()
+							},
+						}
+						switch phase {
+						case "refreshing":
+							opts.Text = locale.T("setExtRefreshing")
+							opts.Label = locale.T("setExtRefreshing")
+							opts.Loading = func() bool { return true }
+						case "refreshed":
+							opts.Icon = IconCheck()
+							opts.Text = locale.T("setExtRefreshed")
+							opts.Label = locale.T("setExtRefreshed")
+						default:
+							opts.Text = locale.T("setExtRefresh")
+							opts.Label = locale.T("setExtRefresh")
+						}
+						Button(opts)
+					})
+					delPhaseMemo := ui.NewMemo(func() string {
 						st.domainSignal(settingsDomainProviders).Get()
-						_, _, confirm := gatewayByID()
-						if confirm {
-							return locale.T("setExtConfirmDelete")
+						_, _, _, confirm, deleting, _ := gatewaySnapshot()
+						if deleting {
+							return "deleting"
 						}
-						return locale.T("commonDelete")
-					}
-					del := ui.ButtonBase().Key("magpie-sheet-delete").Label(delLabel).Disabled(isBusy)
-					del.OnClick(func() {
-						_, _, confirm := gatewayByID()
 						if confirm {
-							deleteCustomEndpoint(st, gatewayID)
-							closeSettingsSheet(st)
-						} else {
-							st.mu.Lock()
-							st.endpoints.deleteConfirmID = gatewayID
-							st.mu.Unlock()
-							st.publish(settingsDomainProviders)
+							return "confirm"
 						}
+						return "idle"
 					})
-					del.Children(func() { ui.Text(delLabel) })
+					ui.DynamicOn(delPhaseMemo.Get, func(phase string) {
+						opts := ButtonOpts{
+							Key:     "magpie-sheet-delete",
+							Variant: ButtonDanger,
+							Size:    ControlSM,
+							Disabled: func() bool {
+								st.domainSignal(settingsDomainProviders).Get()
+								_, busy, refreshing, _, _, _ := gatewaySnapshot()
+								return busy || refreshing
+							},
+							OnClick: func() {
+								_, busy, refreshing, confirm, _, _ := gatewaySnapshot()
+								if busy || refreshing {
+									return
+								}
+								if confirm {
+									deleteCustomEndpoint(st, gatewayID)
+									closeSettingsSheet(st)
+								} else {
+									st.mu.Lock()
+									st.endpoints.deleteConfirmID = gatewayID
+									st.mu.Unlock()
+									st.publish(settingsDomainProviders)
+								}
+							},
+						}
+						switch phase {
+						case "deleting":
+							opts.Text = locale.T("setExtDeleting")
+							opts.Label = locale.T("setExtDeleting")
+							opts.Loading = func() bool { return true }
+						case "confirm":
+							opts.Text = locale.T("setExtConfirmDelete")
+							opts.Label = locale.T("setExtConfirmDelete")
+						default:
+							opts.Text = locale.T("commonDelete")
+							opts.Label = locale.T("commonDelete")
+						}
+						Button(opts)
+					})
 				})
+			})
+			refreshErrMemo := ui.NewMemo(func() string {
+				st.domainSignal(settingsDomainProviders).Get()
+				_, _, _, _, _, rErr := gatewaySnapshot()
+				return rErr
+			})
+			ui.Show(func() bool { return refreshErrMemo.Get() != "" }, func() {
+				ui.Row().Key("row-magpie-gateway-refresh-err").
+					Style(s.Padding(Space1, settingsRowPadX, Space3, settingsRowPadX)).
+					Children(func() {
+						ui.Text(refreshErrMemo.Get).
+							Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.Danger))
+					})
 			})
 		})
 	}
@@ -356,32 +487,42 @@ func renderMagpiePersonasSheetBody(st *SettingsState) {
 				defer st.mu.Unlock()
 				return st.endpoints.editID
 			})
-			for _, gw := range gateways {
-				gw := gw
-				btn := ui.ButtonBase().Key("persona-gateway-" + gw.ID).Label(gw.Name).Disabled(func() bool { return gw.ID == curIDMemo.Get() })
-				btn.OnClick(func() {
-					st.mu.Lock()
-					activeID := st.endpoints.editID
-					current := customEndpointFormEndpoint(st)
-					var original CustomEndpoint
-					for _, ep := range st.endpoints.endpoints {
-						if ep.ID == activeID {
-							original = ep
-							break
-						}
+			ui.Row().Key("magpie-persona-gateway-tabs").
+				Style(s.Gap(Space2), s.Padding(Space0, Space0, Space2, Space0)).
+				Children(func() {
+					for _, gw := range gateways {
+						gw := gw
+						Button(ButtonOpts{
+							Key:      "persona-gateway-" + gw.ID,
+							Text:     gw.Name,
+							Label:    gw.Name,
+							Variant:  ButtonSecondary,
+							Size:     ControlSM,
+							Disabled: func() bool { return gw.ID == curIDMemo.Get() },
+							OnClick: func() {
+								st.mu.Lock()
+								activeID := st.endpoints.editID
+								current := customEndpointFormEndpoint(st)
+								var original CustomEndpoint
+								for _, ep := range st.endpoints.endpoints {
+									if ep.ID == activeID {
+										original = ep
+										break
+									}
+								}
+								dirty := current.PersonaWebURL != strings.TrimSpace(original.PersonaWebURL) || current.PersonasJSON != strings.TrimSpace(original.PersonasJSON) || current.PersonaRules != original.PersonaRules || st.endpoints.editWebKey != "" || current.Name != strings.TrimSpace(original.Name) || current.BaseURL != strings.TrimSpace(original.BaseURL) || current.Model != strings.TrimSpace(original.Model) || st.endpoints.editAPIKey != ""
+								if !dirty {
+									closeCustomEndpointForm(st)
+									openCustomEndpointForm(st, &gw, endpointFormScopeMagpie)
+								} else {
+									st.endpoints.editErr = locale.T("setExtMagpieSaveOrCancelFirst")
+								}
+								st.mu.Unlock()
+								st.publish(settingsDomainProviders)
+							},
+						})
 					}
-					dirty := current.PersonaWebURL != strings.TrimSpace(original.PersonaWebURL) || current.PersonasJSON != strings.TrimSpace(original.PersonasJSON) || current.PersonaRules != original.PersonaRules || st.endpoints.editWebKey != "" || current.Name != strings.TrimSpace(original.Name) || current.BaseURL != strings.TrimSpace(original.BaseURL) || current.Model != strings.TrimSpace(original.Model) || st.endpoints.editAPIKey != ""
-					if !dirty {
-						closeCustomEndpointForm(st)
-						openCustomEndpointForm(st, &gw, endpointFormScopeMagpie)
-					} else {
-						st.endpoints.editErr = locale.T("setExtMagpieSaveOrCancelFirst")
-					}
-					st.mu.Unlock()
-					st.publish(settingsDomainProviders)
 				})
-				btn.Children(func() { ui.Text(gw.Name) })
-			}
 		}
 		renderMagpieFormSnapshot(st, id, "persona")
 	})

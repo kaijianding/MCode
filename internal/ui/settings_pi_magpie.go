@@ -11,9 +11,11 @@ import (
 // piMagpieState 维护 pi 的 Magpie 端点加载与保存状态。
 type piMagpieState struct {
 	loading        bool
+	refreshing     bool // 手动强制刷新在途标志
 	refreshPending bool
 	force          bool // 下一次加载绕过后端的模型缓存。
 	generation     uint64
+	refreshDoneSeq uint64
 	loaded         bool
 	err            string             // 最近一次加载失败信息
 	endpoints      []PiMagpieEndpoint // 后端返回的 Magpie 端点快照
@@ -25,6 +27,10 @@ var piMagpieRefreshRPCTimeout = 30 * time.Second
 
 // loadPiMagpieEndpoints 异步拉取 Magpie 端点与已勾选模型；重复调用时保持单次在途。
 func (st *SettingsState) loadPiMagpieEndpoints() {
+	st.loadPiMagpieEndpointsWith(false)
+}
+
+func (st *SettingsState) loadPiMagpieEndpointsWith(force bool) {
 	client := st.chatClient()
 	if client == nil {
 		return
@@ -32,9 +38,16 @@ func (st *SettingsState) loadPiMagpieEndpoints() {
 
 	st.mu.Lock()
 	st.piMagpie.generation++
+	if force {
+		st.piMagpie.force = true
+		st.piMagpie.refreshing = true
+	}
 	if st.piMagpie.loading {
 		st.piMagpie.refreshPending = true
 		st.mu.Unlock()
+		if force {
+			st.publishIfBound(settingsDomainProviders)
+		}
 		return
 	}
 	st.piMagpie.loading = true
@@ -43,14 +56,18 @@ func (st *SettingsState) loadPiMagpieEndpoints() {
 	st.publishIfBound(settingsDomainProviders)
 
 	go func() {
+		hadForce := false
 		for {
 			st.mu.Lock()
-			force := st.piMagpie.force
+			runForce := st.piMagpie.force
 			st.piMagpie.force = false
 			st.mu.Unlock()
+			if runForce {
+				hadForce = true
+			}
 			var endpoints []PiMagpieEndpoint
 			var err error
-			if force {
+			if runForce {
 				ctx, cancel := context.WithTimeout(context.Background(), piMagpieRefreshRPCTimeout)
 				endpoints, err = client.RefreshPiMagpieEndpoints(ctx)
 				cancel()
@@ -59,7 +76,7 @@ func (st *SettingsState) loadPiMagpieEndpoints() {
 				endpoints, err = client.PiMagpieEndpoints(ctx)
 				cancel()
 			}
-			if force && err == nil {
+			if runForce && err == nil {
 				// 缓存已是最新，让各 agent 的快照与供应商目录读到同一份。
 				for _, agent := range magpieMatrixAgents {
 					st.reloadAgentMagpie(agent)
@@ -80,14 +97,22 @@ func (st *SettingsState) loadPiMagpieEndpoints() {
 					st.piMagpie.loaded = true
 					st.piMagpie.err = ""
 				}
+				if hadForce {
+					st.piMagpie.refreshDoneSeq++
+					hadForce = false
+				}
 			}
 			if st.piMagpie.refreshPending {
 				st.piMagpie.refreshPending = false
 				generation = st.piMagpie.generation
+				if !st.piMagpie.force && !hadForce {
+					st.piMagpie.refreshing = false
+				}
 				st.mu.Unlock()
 				continue
 			}
 			st.piMagpie.loading = false
+			st.piMagpie.refreshing = false
 			st.mu.Unlock()
 			st.publish(settingsDomainProviders)
 			return
@@ -97,10 +122,7 @@ func (st *SettingsState) loadPiMagpieEndpoints() {
 
 // refreshPiMagpieEndpoints 绕过模型缓存重读 Magpie 端点，完成后同步各 agent 的快照与供应商目录。
 func (st *SettingsState) refreshPiMagpieEndpoints() {
-	st.mu.Lock()
-	st.piMagpie.force = true
-	st.mu.Unlock()
-	st.loadPiMagpieEndpoints()
+	st.loadPiMagpieEndpointsWith(true)
 }
 
 // refreshPiMagpieSnapshots 在勾选保存结束后同步 pi 的两份快照：piMagpie 端点用于模型

@@ -208,14 +208,15 @@ type SettingsState struct {
 	// Open() 会重新从磁盘 Load，光看配置会把锁定态显示成磁盘上的旧档（E-03）。
 	launchMode string
 
-	skills             []agentconf.Skill
-	mcpServers         []agentconf.MCPServer
-	agentConfLoading   bool
-	agentConfActiveDir string
-	agentConfReload    bool
-	agentConfReloadDir string
-	agentConfErr       string
-	agentConfLoaded    bool
+	skills                 []agentconf.Skill
+	mcpServers             []agentconf.MCPServer
+	agentConfLoading       bool
+	agentConfManualRefresh bool
+	agentConfActiveDir     string
+	agentConfReload        bool
+	agentConfReloadDir     string
+	agentConfErr           string
+	agentConfLoaded        bool
 	// agentConfProjectDir 是技能/MCP 列表扫描时用的项目目录：页面展示的条目与写盘目标都以它为准，
 	// 免得切换项目后还在改上一个项目的 .mcode 配置（J-07）。
 	agentConfProjectDir string
@@ -1945,13 +1946,14 @@ func renderSettingsDetail(st *SettingsState) {
 		defer st.mu.Unlock()
 		return detailTarget{normalizeSettingsPageID(st.currentPage), st.highlightItemID}
 	})
-	ui.Watch(func() [3]uint64 {
-		return [3]uint64{
+	ui.Watch(func() [4]uint64 {
+		return [4]uint64{
 			st.domainSignal(settingsDomainShell).Get(),
 			st.domainSignal(settingsDomainSave).Get(),
 			st.domainSignal(settingsDomainProviders).Get(),
+			st.domainSignal(settingsDomainSkills).Get(),
 		}
-	}, func(_, _ [3]uint64) {
+	}, func(_, _ [4]uint64) {
 		pickerOpen := st.themeColorPickerOpen()
 		// 文本输入与快捷键输入的防抖落盘在主线程同步，由 noteTextEdit/noteShortcutDraftEdit 到期后的 invalidate 唤醒。
 		if !pickerOpen {
@@ -2039,10 +2041,12 @@ func renderSettingsDetail(st *SettingsState) {
 									isRefreshing := func() bool {
 										st.domainSignal(settingsDomainShell).Get()
 										st.domainSignal(settingsDomainProviders).Get()
+										st.domainSignal(settingsDomainSkills).Get()
 										st.mu.Lock()
-										modelsBusy := st.currentPage == "models" && st.modelsRefreshing
+										page := st.currentPage
+										modelsBusy := page == "models" && st.modelsRefreshing
 										st.mu.Unlock()
-										return modelsBusy || (st.currentPage == "extensions" && st.anyAgentConfLoading())
+										return modelsBusy || (page == "extensions" && st.anyAgentConfLoading())
 									}
 									refreshLabel := func() string {
 										if isRefreshing() {
@@ -2064,7 +2068,13 @@ func renderSettingsDetail(st *SettingsState) {
 										)
 									focusRing(refreshBtn)
 									refreshBtn.OnClick(func() {
-										if st.currentPage == "models" {
+										if ui.Untrack(isRefreshing) {
+											return
+										}
+										st.mu.Lock()
+										page := st.currentPage
+										st.mu.Unlock()
+										if page == "models" {
 											// 合并页同时刷新模型库与供应商目录。
 											st.refreshModels()
 											st.loadAgy(true)
