@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 // turnWorkHeaderText 拼出回合折叠组头的摘要：结束态只说这一回合用了多久，例如「用时 3.2s」；
@@ -616,34 +615,10 @@ func renderToolBeatItem(s *chatState, item timelineItem, liveID string) ui.Eleme
 	return clip
 }
 
-// toolBeatReasoningNeedsTruncation 判断节拍里的思考正文是否需要折叠：超过 2 行或超过 180 个字符。
-func toolBeatReasoningNeedsTruncation(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	if utf8.RuneCountInString(trimmed) > 180 {
-		return true
-	}
-	return strings.Count(trimmed, "\n")+1 > 2
-}
-
-// renderToolBeatReasoning 渲染节拍里的思考叙事：小号次要色正文，默认最多两行，
-// 超出时在末尾给一个「展开」/「收起」文字按钮；展开后走思考正文的 Markdown 全量渲染。
-// 展开状态记在 expandedReasoning 的 "beat-full:<ID>" 键下（true 表示已展开全文）。
+// renderToolBeatReasoning 渲染节拍里的思考叙事：直接走思考正文的 Markdown 全量渲染并带左侧导引线；
 // 这条思考还在流式输出时，沿用独立思考行的「思考中…」标识与流式渲染。
-// 关闭「自动折叠思考内容」开关后不再做两行截断，也不渲染「收起」按钮。
 func renderToolBeatReasoning(s *chatState, m Message, liveID string) {
-	full := ui.NewMemo(func() bool {
-		if s == nil {
-			return false
-		}
-		_ = s.timelineReasoningExpandedSignal().Get()
-		s.mu.Lock()
-		v := s.expandedReasoning["beat-full:"+m.ID]
-		s.mu.Unlock()
-		return v
-	})
 	isLive := liveID != "" && liveID == m.ID
-	autoCollapse := isAutoCollapseReasoningEnabled(s)
-	long := toolBeatReasoningNeedsTruncation(m.Text)
 
 	ui.Column().Key("tool-beat-think-"+m.ID).
 		Style(style.Width(style.Fill), style.Gap(Space0)).
@@ -656,54 +631,14 @@ func renderToolBeatReasoning(s *chatState, m Message, liveID string) {
 				})
 			}
 
-			if !long || isLive || !autoCollapse {
-				timelineGutter(ui.Column().Key("tool-beat-think-body-"+m.ID).Selectable().Style(style.Width(style.Fill)), 0).Children(func() {
-					if isLive {
-						renderLiveMarkdown(s, m, func() *markdown.Options { return toolBeatMarkdownOptions(s) })
-					} else {
-						themedMarkdownBlock(func() {
-							markdown.View(m.Text, toolBeatMarkdownOptions(s))
-						})
-					}
-				})
-				return
-			}
-
-			ui.Show(func() bool { return !full.Get() }, func() {
-				ui.Text(strings.TrimSpace(m.Text)).
-					Style(style.FontSize(scaledFontBind(TypeBody)), style.LineHeight(1.45), style.TextColor(style.Palette.TextMuted), style.MaxLines(2), style.Ellipsis("…"))
-				renderToolBeatReasoningToggle(s, m, false)
-			}, func() {
-				timelineGutter(ui.Column().Key("tool-beat-think-body-"+m.ID).Selectable().Style(style.Width(style.Fill)), 0).Children(func() {
+			timelineGutter(ui.Column().Key("tool-beat-think-body-"+m.ID).Selectable().Style(style.Width(style.Fill)), 0).Children(func() {
+				if isLive {
+					renderLiveMarkdown(s, m, func() *markdown.Options { return toolBeatMarkdownOptions(s) })
+				} else {
 					themedMarkdownBlock(func() {
 						markdown.View(m.Text, toolBeatMarkdownOptions(s))
 					})
-				})
-				renderToolBeatReasoningToggle(s, m, true)
+				}
 			})
 		})
-}
-
-// renderToolBeatReasoningToggle 渲染思考叙事末尾的小号「展开」/「收起」文字按钮。
-func renderToolBeatReasoningToggle(s *chatState, m Message, expanded bool) {
-	text := locale.T("tlExpand")
-	label := locale.T("tlToggleThinkingExpand")
-	if expanded {
-		text = locale.T("tlCollapse")
-		label = locale.T("tlToggleThinkingCollapse")
-	}
-	btn := ui.ButtonBase().Key("tool-beat-think-toggle-"+m.ID).
-		Focusable().
-		Role(ui.RoleButton).
-		Label(label).
-		Tooltip(label).
-		Style(style.Padding(0, Space0), style.Cursor(style.CursorPointer)).
-		OnClick(func() {
-			s.toggleReasoning("beat-full:" + m.ID)
-		})
-	focusRing(btn)
-	btn.Children(func() {
-		ui.Text(text).
-			Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.TextMuted.Alpha(0.75)))
-	})
 }
