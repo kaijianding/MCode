@@ -337,6 +337,51 @@ func TestImagePreviewGIF_CorruptFallbackToStatic(t *testing.T) {
 	}
 }
 
+func TestImagePreviewGIF_PublishAppearanceOutsideWindowNoPanic(t *testing.T) {
+	resetRuntimeTheme(t)
+	previousTheme, previousMotion := activeThemeSig, appReduceMotion
+	activeThemeSig = ui.NewSignal(defaultResolvedTheme)
+	appReduceMotion = ui.NewSignal(false)
+	t.Cleanup(func() {
+		activeThemeSig, appReduceMotion = previousTheme, previousMotion
+	})
+	setAppReduceMotion(t, false)
+	path := filepath.Join(t.TempDir(), "anim.gif")
+	writeTestGIF(t, path, 10, color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255})
+	t.Cleanup(func() { imagePreviewCache.Delete(path) })
+
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+	s.imagePreview = &imagePreviewState{url: path, alt: "anim"}
+
+	tt := ui.NewTester(func() {
+		applyAppTheme()
+		s.bindUIContext(ui.Current())
+		renderImagePreviewOverlay(s)
+	}, 400, 300)
+	t.Cleanup(tt.Close)
+
+	waitForPreviewCondition(t, tt, "图片预览就绪", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.imagePreview != nil && s.imagePreview.gifPlayer != nil
+	})
+
+	appReduceMotionNow.Store(true)
+	publishActiveAppearance()
+	tt.Frame()
+
+	if !appReduceMotion.Peek() {
+		t.Fatal("窗口外 publishActiveAppearance 应更新减少动效信号")
+	}
+	s.mu.Lock()
+	player := s.imagePreview.gifPlayer
+	s.mu.Unlock()
+	if player != nil {
+		t.Fatal("开启减少动效后应停止并清理 GIF 播放器")
+	}
+}
+
 func cachedPreviewImageReady(url string) bool {
 	v, ok := imagePreviewCache.Load(url)
 	if !ok {

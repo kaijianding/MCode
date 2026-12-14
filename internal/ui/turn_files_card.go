@@ -367,8 +367,8 @@ func turnFileStatusInk(status string) style.Color {
 
 // turnFileStatColumnWidth 返回右侧增删数字列的宽度：按 4 个数字字符测量，
 // 各行共用同一宽度，右对齐后上下自然成列。
-func turnFileStatColumnWidth() float32 {
-	width, _ := cachedMeasureText(0, ui.Span{Text: "0000", Style: style.FontSize(scaledFont(11))})
+func turnFileStatColumnWidth(c *ui.Context) float32 {
+	width, _ := cachedMeasureTextWith(c, 0, ui.Span{Text: "0000", Style: style.FontSize(scaledFont(11))})
 	if width < 24 {
 		return 24
 	}
@@ -379,6 +379,8 @@ func turnFileStatColumnWidth() float32 {
 // 右侧两列定宽的 +N / -N。statusShown 为真时每一行都给状态列留出同样宽度，
 // 状态未知的文件空着，保证图标与文件名上下对齐。
 func renderTurnFileRow(s *chatState, threadID, workDir, turnID string, f turnEditedFile, key string, statusShown bool) {
+	c := ui.Current()
+	statColW := func() float32 { return turnFileStatColumnWidth(c) }
 	row := ui.Row().Key("turn-file-"+key).
 		Style(
 			style.Width(style.Fill),
@@ -429,13 +431,13 @@ func renderTurnFileRow(s *chatState, threadID, workDir, turnID string, f turnEdi
 		}
 		// 每列都用定宽容器占位：文件没有可信统计时也保留列宽，上下行才不会错位。
 		ui.Row().Key("turn-file-adds-"+key).
-			Style(style.Width(turnFileStatColumnWidth), style.Height(ControlSM), style.Align(style.Center)).
+			Style(style.Width(statColW), style.Height(ControlSM), style.Align(style.Center)).
 			Children(func() {
 				ui.Text(adds).
 					Style(style.Width(style.Fill), style.TextAlign(style.End), style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Success))
 			})
 		ui.Row().Key("turn-file-dels-"+key).
-			Style(style.Width(turnFileStatColumnWidth), style.Height(ControlSM), style.Align(style.Center)).
+			Style(style.Width(statColW), style.Height(ControlSM), style.Align(style.Center)).
 			Children(func() {
 				ui.Text(dels).
 					Style(style.Width(style.Fill), style.TextAlign(style.End), style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Danger))

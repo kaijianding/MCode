@@ -133,8 +133,8 @@ func clearPreviewGIFPlayer(s *chatState, pv *imagePreviewState) {
 }
 
 // cachedPreviewGIFEntry 确保 url 已发起异步加载并返回当前缓存的静态图源、多帧 GIF 字节与完成标志。
-func cachedPreviewGIFEntry(url string) (src ui.ImageSource, gifData []byte, done bool) {
-	e := ensurePreviewImageEntry(url)
+func cachedPreviewGIFEntry(c *ui.Context, url string) (src ui.ImageSource, gifData []byte, done bool) {
+	e := ensurePreviewImageEntryWith(c, url)
 	if e == nil {
 		return nil, nil, false
 	}
@@ -163,7 +163,11 @@ func previewImageMedia(s *chatState, pv, snap *imagePreviewState) (ui.ImageSourc
 	if snap.gifAttempted {
 		return src, nil
 	}
-	cachedSrc, gifData, done := cachedPreviewGIFEntry(snap.url)
+	var c *ui.Context
+	if s != nil {
+		c = s.uiContext()
+	}
+	cachedSrc, gifData, done := cachedPreviewGIFEntry(c, snap.url)
 	if src == nil {
 		src = cachedSrc
 	}

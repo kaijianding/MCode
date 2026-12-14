@@ -2,6 +2,8 @@ package mcodeui
 
 import (
 	"image/color"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -1298,4 +1300,103 @@ func TestResolvePalettePartialDefaultsFallBackToBase(t *testing.T) {
 	if got.Accent != style.Hex("#112233") || got.Canvas != dark.Canvas || got.Text != dark.Text || got.Canvas == (style.Color{}) || got.Text == (style.Color{}) {
 		t.Fatalf("缺失的颜色应取 dark 调色板：canvas=%v text=%v accent=%v", got.Canvas, got.Text, got.Accent)
 	}
+}
+
+func TestPublishActiveAppearanceOutsideWindowNoPanic(t *testing.T) {
+	resetRuntimeTheme(t)
+	previousTheme, previousMotion := activeThemeSig, appReduceMotion
+	activeThemeSig = ui.NewSignal(defaultResolvedTheme)
+	appReduceMotion = ui.NewSignal(false)
+	t.Cleanup(func() {
+		activeThemeSig, appReduceMotion = previousTheme, previousMotion
+	})
+	setAppReduceMotion(t, false)
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+
+	tmpDir := t.TempDir()
+	tmpFile := filepath.Join(tmpDir, "changed.go")
+	if err := os.WriteFile(tmpFile, []byte("package a\n"), 0o644); err != nil {
+		t.Fatalf("写临时文件失败: %v", err)
+	}
+	quotaGroups := []trayQuotaGroupModel{{
+		Title: "Claude",
+		Accounts: []trayQuotaAccountModel{{
+			Windows: []trayQuotaWindowModel{{ShortLabel: "5h", UsedPercent: 42}},
+		}},
+	}}
+
+	tt := ui.NewTester(func() {
+		applyAppTheme()
+		s.bindUIContext(ui.Current())
+		ui.Column().Style(style.Width(style.Fill), style.Gap(Space2)).Children(func() {
+			renderTurnFileRow(s, "t1", tmpDir, "turn-1", turnEditedFile{
+				name:    "changed.go",
+				abs:     tmpFile,
+				status:  "M",
+				adds:    12,
+				dels:    3,
+				hasStat: true,
+			}, "row-1", true)
+			renderQuotaGroupList("outside-pub-", quotaGroups, quotaGroupListOptions{})
+		})
+	}, 800, 600)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	statRect0, ok := tt.Find("+12")
+	if !ok {
+		t.Fatalf("首帧未找到改动统计 +12: %v", tt.Texts())
+	}
+	pctRect0, ok := tt.Find("42%")
+	if !ok {
+		t.Fatalf("首帧未找到配额百分比 42%%: %v", tt.Texts())
+	}
+
+	scaledDark := resolveTheme(config.AppearanceConfig{
+		Theme: "custom",
+		Themes: []config.ThemeDef{{
+			ID:    "custom",
+			Base:  config.ThemeDark,
+			Fonts: map[string]int{"conversation": 160, "interface": 160},
+		}},
+	})
+	activeThemeNow.Store(scaledDark)
+	appReduceMotionNow.Store(true)
+	// 精确模拟 mygo.App.WhenReady(publishActiveAppearance) 在窗口上下文之外运行并同步 flush 绑定。
+	publishActiveAppearance()
+	tt.Frame()
+
+	if activeThemeSig.Peek() != scaledDark {
+		t.Fatal("窗口外 publishActiveAppearance 未发布新主题")
+	}
+	if !appReduceMotion.Peek() {
+		t.Fatal("窗口外 publishActiveAppearance 未发布减少动效状态")
+	}
+	statRect1, ok := tt.Find("+12")
+	if !ok || statRect1.W <= statRect0.W {
+		t.Fatalf("放大字号后统计列宽应增大: before=%v after=%v ok=%v", statRect0.W, statRect1.W, ok)
+	}
+	pctRect1, ok := tt.Find("42%")
+	if !ok || pctRect1.W <= pctRect0.W {
+		t.Fatalf("放大字号后配额百分比列宽应增大: before=%v after=%v ok=%v", pctRect0.W, pctRect1.W, ok)
+	}
+
+	if got := s.hostUIContext(); got == nil {
+		t.Fatal("窗口外调用 hostUIContext 应回退到已绑定的 s.uiCtx")
+	}
+	if src := cachedMessageMedia(s, "t1", "m1", "media-1", "thumb"); src != nil {
+		t.Fatalf("窗口外调用 cachedMessageMedia 应安全返回 nil，实际 %v", src)
+	}
+	mcpUI := &mcpPageUIState{authURLCopiedAt: map[string]time.Time{"srv": time.Now()}}
+	if label := mcpAuthURLCopyLabel(mcpUI, "srv", "copy", "copied"); label != "copied" {
+		t.Fatalf("窗口外调用 mcpAuthURLCopyLabel = %q, want %q", label, "copied")
+	}
+	st := NewSettingsState(t.TempDir(), nil, s)
+	modelsPageStateOf(st).loaded = true
+	if lib := modelsPageLibrary(st); lib == nil {
+		t.Fatal("窗口外调用 modelsPageLibrary 不应返回 nil")
+	}
+
+	assertReactiveClean(t, tt, "turn_files_card.go", "quota_groups_view.go")
 }

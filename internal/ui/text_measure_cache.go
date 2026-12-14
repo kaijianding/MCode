@@ -128,7 +128,7 @@ var cachedShapeText = newShapeTextCache(ui.ShapeText)
 // 用 ui.ShapeText 量：字体与字号缺省取主题的；只认 Span.Style 的 Font、FontSize、FontWeight、Italic、LineHeight，
 // FontFeatures、LetterSpacing 与行内对象、内边距不参与测量。
 func cachedMeasureText(maxWidth float32, span ui.Span) (float32, float32) {
-	return cachedMeasureTextWith(ui.Current(), maxWidth, span)
+	return cachedMeasureTextWith(themeContext(), maxWidth, span)
 }
 
 func cachedMeasureTextWith(c *ui.Context, maxWidth float32, span ui.Span) (float32, float32) {

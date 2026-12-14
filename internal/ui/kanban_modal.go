@@ -89,8 +89,7 @@ type tasksShellViewData struct {
 	hasDetail        bool
 }
 
-func computeTasksShellViewData(s *chatState, ks *kanbanState, syncSideEffects bool) tasksShellViewData {
-	c := ui.Current()
+func computeTasksShellViewData(c *ui.Context, s *chatState, ks *kanbanState, syncSideEffects bool) tasksShellViewData {
 	defaultView := kanbanConfiguredDefaultView(s)
 	var curPID string
 	if s.tasksWindowView == "" {
@@ -242,12 +241,12 @@ func renderTasksShell(s *chatState) {
 	}
 
 	initial := ui.Untrack(func() tasksShellViewData {
-		return computeTasksShellViewData(s, ks, true)
+		return computeTasksShellViewData(c, s, ks, true)
 	})
 	ui.Effect(func() {
 		s.catalogSignal().Get()
 		kanbanStateSignal(s).Get()
-		computeTasksShellViewData(s, ks, true)
+		computeTasksShellViewData(c, s, ks, true)
 	})
 
 	initialQuery := initial.p.searchText
@@ -281,7 +280,7 @@ func renderTasksShell(s *chatState) {
 
 	ui.Show(func() bool {
 		kanbanStateSignal(s).Get()
-		data := computeTasksShellViewData(s, ks, false)
+		data := computeTasksShellViewData(c, s, ks, false)
 		return data.wideDetail && data.detailDecisionID != "" && data.detailTaskID == "" && !data.goalDetailOpen
 	}, func() {
 		ui.Shortcut(0, ui.KeyEscape, func() {
@@ -325,7 +324,7 @@ func renderTasksShell(s *chatState) {
 	ui.Row().Key("kanban-window-root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Overflow(style.Clip)).Children(func() {
 		ui.DynamicOn(func() tasksSidebarKey {
 			kanbanStateSignal(s).Get()
-			data := computeTasksShellViewData(s, ks, false)
+			data := computeTasksShellViewData(c, s, ks, false)
 			s.mu.Lock()
 			projectCount := len(s.projects)
 			s.mu.Unlock()
@@ -341,7 +340,7 @@ func renderTasksShell(s *chatState) {
 			}
 		}, func(_ tasksSidebarKey) {
 			data := ui.Untrack(func() tasksShellViewData {
-				return computeTasksShellViewData(s, ks, false)
+				return computeTasksShellViewData(c, s, ks, false)
 			})
 			renderTasksWindowSidebar(s, ks, data.p)
 		})
@@ -349,11 +348,11 @@ func renderTasksShell(s *chatState) {
 			renderTasksWindowToolbar(s, ks, searchQuerySig)
 			ui.Show(func() bool {
 				kanbanStateSignal(s).Get()
-				return computeTasksShellViewData(s, ks, false).p.destination == "automations"
+				return computeTasksShellViewData(c, s, ks, false).p.destination == "automations"
 			}, func() {
 				autoScopeMemo := ui.NewMemo(func() string {
 					kanbanStateSignal(s).Get()
-					return computeTasksShellViewData(s, ks, false).p.scopeID
+					return computeTasksShellViewData(c, s, ks, false).p.scopeID
 				})
 				autoSearchMemo := ui.NewMemo(func() string {
 					kanbanStateSignal(s).Get()
@@ -366,7 +365,7 @@ func renderTasksShell(s *chatState) {
 				autoWidthMemo := ui.NewMemo(func() float32 {
 					_ = c.Size().Get()
 					_ = kanbanStateSignal(s).Get()
-					data := computeTasksShellViewData(s, ks, false)
+					data := computeTasksShellViewData(c, s, ks, false)
 					return max(0, data.contentWidth-Space5*2)
 				})
 				ui.Column().Key("kanban-modal-body").
@@ -397,7 +396,7 @@ func renderTasksShell(s *chatState) {
 				bodyMemo := ui.NewMemoFunc(func() kanbanBodySnap {
 					kanbanStateSignal(s).Get()
 					searchQuerySig.Get()
-					data := computeTasksShellViewData(s, ks, false)
+					data := computeTasksShellViewData(c, s, ks, false)
 					kanbanMu.Lock()
 					doneExpanded := ks.doneExpanded
 					kanbanMu.Unlock()
@@ -477,12 +476,12 @@ func renderTasksShell(s *chatState) {
 
 	ui.Show(func() bool {
 		kanbanStateSignal(s).Get()
-		data := computeTasksShellViewData(s, ks, false)
+		data := computeTasksShellViewData(c, s, ks, false)
 		return !data.wideDetail && data.p.destination != "automations" && data.hasDetail
 	}, func() {
 		ui.DynamicOn(func() string {
 			kanbanStateSignal(s).Get()
-			data := computeTasksShellViewData(s, ks, false)
+			data := computeTasksShellViewData(c, s, ks, false)
 			if data.detailTaskID != "" {
 				return "kanban-detail-sheet"
 			}
@@ -604,7 +603,7 @@ func renderTasksWindowToolbar(s *chatState, ks *kanbanState, searchQuerySig *ui.
 		ui.Row().Key("tasks-window-toolbar-title-wrap").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 			ui.Text(func() string {
 				kanbanStateSignal(s).Get()
-				data := computeTasksShellViewData(s, ks, false)
+				data := computeTasksShellViewData(c, s, ks, false)
 				return tasksWindowToolbarTitle(s, ks, data.p)
 			}).Style(style.SingleLine(true), style.FontSize(uiFontBind(TypeProse)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
 		})

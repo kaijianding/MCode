@@ -2434,7 +2434,7 @@ func renderSidebar(s *chatState) {
 	).Children(func() {
 		// 1. 顶部避让系统窗口按钮：macOS 在交通灯占位基础上额外加 Space2 留白，Windows 按钮在右侧，占位为 0。
 		ui.Box().Key("traffic-light-pad").Style(style.Height(func() float32 {
-			topOffset := titleBarTopOffset()
+			topOffset := titleBarInsetsFor(c).Top
 			if topOffset > 0 {
 				return topOffset + Space2
 			}
@@ -2443,7 +2443,7 @@ func renderSidebar(s *chatState) {
 
 		// 2. 顶部工具栏：搜索输入框占满整行，内部右侧嵌入过滤与动态视图按钮，行内空白处仍能拖动窗口。
 		topBarStyle := style.Of(style.Padding(Space1, ListInset, Space1, ListInset), style.Gap(Space2), style.Align(style.Center), style.Height(func() style.Length {
-			if height := sidebarTopBarHeight(titleBarTopOffset()); height > 0 {
+			if height := sidebarTopBarHeight(titleBarInsetsFor(c).Top); height > 0 {
 				return style.Px(height)
 			}
 			return style.Auto

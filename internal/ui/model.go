@@ -1112,10 +1112,10 @@ func (s *chatState) uiContext() *ui.Context {
 	return flyoutCtx
 }
 
-// hostUIContext 返回主窗口上下文：当前处于普通窗口上下文时直接返回 ui.Current()，
-// 处于原生浮层或 PR 辅助窗口上下文时退回主窗口上下文 s.uiCtx；s 为 nil 时返回 ui.Current()。
+// hostUIContext 返回主窗口上下文：当前处于普通窗口上下文时直接返回，
+// 处于原生浮层、PR 辅助窗口或窗口外上下文时退回主窗口上下文 s.uiCtx；s 为 nil 时返回当前窗口上下文。
 func (s *chatState) hostUIContext() *ui.Context {
-	c := ui.Current()
+	c := currentUIContext()
 	if s == nil {
 		return c
 	}

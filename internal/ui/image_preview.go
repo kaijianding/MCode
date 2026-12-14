@@ -182,7 +182,7 @@ func ensurePreviewImageEntryWith(c *ui.Context, url string) *previewImageEntry {
 	e := v.(*previewImageEntry)
 	if !loaded {
 		if c == nil {
-			c = ui.Current()
+			c = themeContext()
 		}
 		go func() {
 			src, gifData, err := decodePreviewLocalImage(url)

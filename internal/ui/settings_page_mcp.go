@@ -1347,7 +1347,7 @@ func markMCPAuthURLCopied(st *SettingsState, uiSt *mcpPageUIState, serverID stri
 	if st != nil {
 		st.publish(settingsDomainMCP)
 		reset := func() { st.publish(settingsDomainMCP) }
-		if c := ui.Current(); c != nil {
+		if c := currentUIContext(); c != nil {
 			c.After(1500*time.Millisecond, reset)
 		} else {
 			time.AfterFunc(1500*time.Millisecond, func() { st.publishIfBound(settingsDomainMCP) })
@@ -1364,7 +1364,7 @@ func mcpAuthURLCopyLabel(uiSt *mcpPageUIState, serverID, idle, copied string) st
 		return idle
 	}
 	now := time.Now()
-	if c := ui.Current(); c != nil {
+	if c := currentUIContext(); c != nil {
 		now = c.Now()
 	}
 	if 1500*time.Millisecond-now.Sub(at) <= 0 {

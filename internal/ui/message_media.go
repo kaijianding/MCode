@@ -55,7 +55,10 @@ func messageMediaKey(threadID, messageID, mediaID, variant string) string {
 // 加载完成后触发重绘（与 cachedPreviewImage 的写法一致）。客户端不支持该接口、
 // 会话/消息/媒体 ID 缺失时返回 nil。
 func cachedMessageMedia(s *chatState, threadID, messageID, mediaID, variant string) ui.ImageSource {
-	c := ui.Current()
+	c := currentUIContext()
+	if c == nil && s != nil {
+		c = s.uiContext()
+	}
 	if c == nil || s == nil || threadID == "" || messageID == "" || mediaID == "" {
 		return nil
 	}

@@ -238,8 +238,7 @@ type sidePaneHandleState struct {
 var sidePaneHandles = sidePaneHandleState{items: make(map[string]*sidePaneHandleEntry)}
 
 // entryLocked 取该窗口该手柄的状态；切换窗口时先清空整表。调用方须持锁。
-func (st *sidePaneHandleState) entryLocked(key string) *sidePaneHandleEntry {
-	win := ui.Current()
+func (st *sidePaneHandleState) entryLocked(win *ui.Context, key string) *sidePaneHandleEntry {
 	if st.win != win {
 		st.win = win
 		st.items = make(map[string]*sidePaneHandleEntry)
@@ -253,17 +252,18 @@ func (st *sidePaneHandleState) entryLocked(key string) *sidePaneHandleEntry {
 }
 
 // dragging 报告上一帧该手柄是否在拖动。
-func (st *sidePaneHandleState) dragging(key string) bool {
+func (st *sidePaneHandleState) dragging(win *ui.Context, key string) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.entryLocked(key).dragging
+	return st.entryLocked(win, key).dragging
 }
 
 // setDragging 记录该手柄这一帧是否在拖动。
 func (st *sidePaneHandleState) setDragging(key string, dragging bool) {
+	win := ui.Current()
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.entryLocked(key).dragging = dragging
+	st.entryLocked(win, key).dragging = dragging
 }
 
 // resetSidePaneHandlesForTest 清空手柄状态，避免测试之间串味。
@@ -301,8 +301,8 @@ func sidePaneReleasedWidth(width, minWidth, defaultWidth, maxWidth float32) (flo
 }
 
 // inspectorTopInset 仅在窗口右上角有系统按钮时将右栏下移让位。
-func inspectorTopInset() float32 {
-	if titleBarInsetsOf().Trailing > 0 {
+func inspectorTopInset(c *ui.Context) float32 {
+	if titleBarInsetsFor(c).Trailing > 0 {
 		return headerInsetFor(paneMain)
 	}
 	return 0
@@ -321,6 +321,7 @@ func inspectorTopInset() float32 {
 // 「悬停 150ms 才亮」的延迟和 2 DIP 的线宽；而且它的 *size 是第一个窗格（会话主区）的宽度，
 // 与这里的字段名正好相反（见并行的 ui.Split 实现：first 取 Width(*size)）。
 func renderSidePaneHandle(s *chatState, splitKey string, preferredWidth, actualWidth func() float32, setWidth func(float32), dragging *ui.Signal[bool], maxWidth func() float32) {
+	c := ui.Current()
 	limit := func() float32 { return max(maxWidth(), inspectorMinWidth) }
 	key := splitKey + "/handle"
 	hovered := ui.NewSignal(false)
@@ -331,7 +332,7 @@ func renderSidePaneHandle(s *chatState, splitKey string, preferredWidth, actualW
 	handle := ui.Box().Key(key).
 		Style(
 			style.Width(sidePaneHandleWidth), style.NoShrink(true),
-			style.MarginTop(inspectorTopInset),
+			style.MarginTop(func() float32 { return inspectorTopInset(c) }),
 			style.Cursor(style.CursorResizeEW),
 		).Focusable().
 		Role(ui.RoleSplitter).
@@ -538,7 +539,7 @@ func renderSidePaneSplitInArea(s *chatState, renderChat func(), available func()
 			return 0
 		}
 		w := st.Width
-		if !sidePaneHandles.dragging(splitKey) && (w < inspectorMinWidth || math.IsNaN(float64(w)) || math.IsInf(float64(w), 0)) {
+		if !sidePaneHandles.dragging(c, splitKey) && (w < inspectorMinWidth || math.IsNaN(float64(w)) || math.IsInf(float64(w), 0)) {
 			return inspectorDefaultWidth
 		}
 		return w
@@ -597,19 +598,20 @@ func renderSidePaneSplitInArea(s *chatState, renderChat func(), available func()
 		ui.Show(func() bool { return paneID.Get() != "" && !overlay.Get() }, func() {
 			p := activeSidePane(s)
 			if p != nil {
+				topInset := func() float32 { return inspectorTopInset(c) }
 				renderSidePaneHandle(s, splitKey, widthSig.Peek, actualWidth, setWidth, dragging, func() float32 {
 					return max(0, available()-inspectorChatMinWidth-sidePaneHandleWidth)
 				})
 				ui.Column().Key("inspector-shell").
 					Style(
 						style.Width(actualWidth), style.NoShrink(true), style.Overflow(style.Clip),
-						style.MarginTop(inspectorTopInset),
+						style.MarginTop(topInset),
 						style.When(func() bool { return !reduceMotion() }, motionSidePanelStyles[0]),
 					).
 					Children(func() {
-						renderInspectorBodyAligned(s, actualWidth, func() bool { return inspectorTopInset() == 0 })
+						renderInspectorBodyAligned(s, actualWidth, func() bool { return topInset() == 0 })
 					})
-				ui.Show(func() bool { return inspectorTopInset() > 0 }, func() {
+				ui.Show(func() bool { return topInset() > 0 }, func() {
 					ui.Box().Key("inspector-top-drag").
 						Style(
 							style.Position(style.Absolute), style.Top(0), style.Right(0),

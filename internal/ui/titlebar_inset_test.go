@@ -93,6 +93,9 @@ func TestTitleBarInsetsHelpers(t *testing.T) {
 	if got := titleBarInsetsFor(nil); got != (titleBarInsets{}) {
 		t.Errorf("titleBarInsetsFor(nil) = %+v, want 零值", got)
 	}
+	if got := titleBarInsetsOf(); got != (titleBarInsets{}) {
+		t.Errorf("窗口外 titleBarInsetsOf() = %+v, want 零值", got)
+	}
 }
 
 func TestSidebarTopBarHeight(t *testing.T) {

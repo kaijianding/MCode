@@ -44,7 +44,11 @@ func quotaGroupTitleVisible(groupCount int, opts quotaGroupListOptions) bool {
 
 // quotaPercentWidth 按当前字体测量「100%」宽度并留出余量，确保不同字号与缩放下都能完整显示且按列对齐。
 func quotaPercentWidth() float32 {
-	w, _ := cachedMeasureText(0, ui.Span{Text: "100%", Style: s.Of(s.FontSize(uiFont(TypeFootnote)), s.FontWeight(600), s.FontFeatures("tnum"))})
+	return quotaPercentWidthFor(themeContext())
+}
+
+func quotaPercentWidthFor(c *ui.Context) float32 {
+	w, _ := cachedMeasureTextWith(c, 0, ui.Span{Text: "100%", Style: s.Of(s.FontSize(uiFont(TypeFootnote)), s.FontWeight(600), s.FontFeatures("tnum"))})
 	w = float32(math.Ceil(float64(w))) + Space1
 	minW := 36 * uiScaleFactor()
 	if w < minW {
@@ -54,13 +58,13 @@ func quotaPercentWidth() float32 {
 }
 
 // quotaStatusColWidth 按当前字体测量右列紧凑状态词宽度，确保多行与不同缩放下右对齐不截断。
-func quotaStatusColWidth() float32 {
+func quotaStatusColWidth(c *ui.Context) float32 {
 	var maxW float32
 	for _, sample := range []string{
 		locale.T("miscQuotaWidthSampleDate"), locale.T("miscQuotaWidthSampleDur"), locale.T("miscQuotaWidthSampleEarly"),
 		quotaAccountRefreshText(accounts.QuotaRefreshWaiting), quotaAccountRefreshText(accounts.QuotaRefreshRunning), quotaAccountRefreshText(accounts.QuotaRefreshFailed),
 	} {
-		w, _ := cachedMeasureText(0, ui.Span{Text: sample, Style: s.Of(s.FontSize(uiFont(TypeCaption)), s.FontWeight(500), s.FontFeatures("tnum"))})
+		w, _ := cachedMeasureTextWith(c, 0, ui.Span{Text: sample, Style: s.Of(s.FontSize(uiFont(TypeCaption)), s.FontWeight(500), s.FontFeatures("tnum"))})
 		if w > maxW {
 			maxW = w
 		}
@@ -87,10 +91,11 @@ func quotaStatusColor(tone quotaStatusTone) s.Color {
 
 // renderQuotaPercent 按指定水平对齐方式渲染等宽数字百分比，供表格列与单账号行共用。
 func renderQuotaPercent(winKey string, usedPercent float64, justify s.Alignment) {
+	c := ui.Current()
 	pct := int(math.Round(usedPercent))
 	ui.Row().Key(winKey+"-percent").
 		Label(fmt.Sprintf("%d%%", pct)).
-		Style(s.MinWidth(quotaPercentWidth), s.NoShrink(true), s.Justify(justify), s.Align(s.Center), s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(func() s.Color { return quotaPercentColor(usedPercent) })).
+		Style(s.MinWidth(func() float32 { return quotaPercentWidthFor(c) }), s.NoShrink(true), s.Justify(justify), s.Align(s.Center), s.FontSize(uiFontBind(TypeFootnote)), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(func() s.Color { return quotaPercentColor(usedPercent) })).
 		Children(func() {
 			rollingNumber(winKey+"-number", func() int { return pct })
 			ui.Text("%")
@@ -248,12 +253,13 @@ func quotaGroupSummaryMaxText(g trayQuotaGroupModel) string {
 }
 
 func renderQuotaGroupList(keyPrefix string, groups []trayQuotaGroupModel, opts quotaGroupListOptions) {
+	c := ui.Current()
 	selectable := opts.OnSelectAccount != nil
-	pctW := quotaPercentWidth
+	pctW := func() float32 { return quotaPercentWidthFor(c) }
 	winColW := func() float32 {
 		return max(92*uiScaleFactor(), pctW()+Space1+36*uiScaleFactor())
 	}
-	statusColW := quotaStatusColWidth
+	statusColW := func() float32 { return quotaStatusColWidth(c) }
 	const colGap = Space3
 
 	ui.Column().Key(keyPrefix+"list").

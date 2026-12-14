@@ -89,7 +89,9 @@ func TestTextMeasureCacheShapeAndMeasureHitInvalidation(t *testing.T) {
 		})
 		tick := ui.NewSignal(0)
 		var gotW, gotH, wantW, wantH float32
+		var winCtx *ui.Context
 		tt := ui.NewTester(func() {
+			winCtx = ui.Current()
 			ui.Dynamic(func() {
 				_ = tick.Get()
 				s := cur.Get()
@@ -147,6 +149,16 @@ func TestTextMeasureCacheShapeAndMeasureHitInvalidation(t *testing.T) {
 				t.Fatalf("%s: expected miss increment %d -> %d, got %d", tc.name, prevMisses, prevMisses+1, curMisses)
 			}
 			prevMisses = curMisses
+		}
+
+		prevHost := themeHost.Swap(nil)
+		t.Cleanup(func() { themeHost.Store(prevHost) })
+		if w, h := cachedMeasureText(0, ui.Span{Text: "outside", Style: style.FontSize(13)}); w != 0 || h != 0 {
+			t.Fatalf("themeHost 为空且在窗口外时应返回 (0,0)，实际 (%v,%v)", w, h)
+		}
+		themeHost.Store(winCtx)
+		if w, h := cachedMeasureText(0, ui.Span{Text: "outside", Style: style.FontSize(13)}); w <= 0 || h <= 0 {
+			t.Fatalf("themeHost 已绑定时窗口外应正常测量，实际 (%v,%v)", w, h)
 		}
 	})
 

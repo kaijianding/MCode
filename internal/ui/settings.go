@@ -2160,13 +2160,15 @@ func renderSettingsWindow(st *SettingsState) {
 }
 
 func renderSettingsWindowContent(st *SettingsState, chat *chatState) {
+	c := ui.Current()
 	savedFade := style.Opacity(0)
 	savedMotion := motionTransition(ui.Transition{
 		Animation: ui.Animation{Duration: DurSnap, Ease: EaseSnap}, Opacity: true, ExitDuration: DurSnap,
 	}, savedFade, savedFade)
 	ui.Column().Key("settings-window-root").Label(locale.T("commonSettings")).Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
 		ui.Row().Key("settings-window-titlebar").Style(style.Width(style.Fill), style.Height(HeaderHeight), style.Align(style.Center), style.Padding(func() style.Edges {
-			titleInset := max(titleBarLeadingInset(), titleBarTrailingInset())
+			insets := titleBarInsetsFor(c)
+			titleInset := max(insets.Leading, insets.Trailing)
 			return style.Pad(settingsVerticalPadding, titleInset, settingsVerticalPadding, titleInset)
 		})).DragWindow().
 			Children(func() {
