@@ -424,7 +424,7 @@ func (m *Manager) TierPreview(leadThreadID string) map[string]ResolvedTier {
 			SessionBeeModel:    tc.BeeModel,
 			SessionBeeEffort:   tc.BeeEffort,
 		})
-		provider, model, effort, _ := m.effectiveBeeRuntimeWithLead(cfg.Provider, cfg.Model, cfg.Effort, cfg.FallbackEffort, st, tc)
+		provider, model, effort, _ := m.effectiveBeeRuntime(cfg.Provider, cfg.Model, cfg.Effort, cfg.FallbackEffort, st, tc)
 		out[t.ID] = ResolvedTier{Provider: provider, Model: model, Effort: effort}
 	}
 	return out
@@ -458,12 +458,8 @@ func resolveBeeRuntime(provider, model, effort, fallbackEffort string, settings 
 	return provider, model, effort
 }
 
+// effectiveBeeRuntime 在设置未指定默认模型时跟随主会话（tc.Provider/tc.Model）。
 func (m *Manager) effectiveBeeRuntime(provider, model, effort, fallbackEffort string, settings Settings, tc ThreadContext) (string, string, string, error) {
-	return m.effectiveBeeRuntimeWithLead(provider, model, effort, fallbackEffort, settings, tc)
-}
-
-// effectiveBeeRuntimeWithLead 额外允许在设置未指定默认模型时跟随主会话（tc.Provider/tc.Model）。
-func (m *Manager) effectiveBeeRuntimeWithLead(provider, model, effort, fallbackEffort string, settings Settings, tc ThreadContext) (string, string, string, error) {
 	provider, model, effort = resolveBeeRuntime(provider, model, effort, fallbackEffort, settings, LeadRuntime{Provider: tc.Provider, Model: tc.Model})
 	if m.opts.NormalizeBee != nil {
 		provider, model = m.opts.NormalizeBee(provider, model)
@@ -1586,7 +1582,7 @@ func (m *Manager) startSingleBee(ctx context.Context, leadThreadID, beeProjectID
 		tc = m.opts.ThreadContext(leadThreadID)
 	}
 	settings := m.Settings()
-	provider, model, effort, err := m.effectiveBeeRuntimeWithLead(spec.Provider, spec.Model, spec.Effort, spec.FallbackEffort, settings, tc)
+	provider, model, effort, err := m.effectiveBeeRuntime(spec.Provider, spec.Model, spec.Effort, spec.FallbackEffort, settings, tc)
 	if err != nil {
 		return Bee{}, err
 	}
