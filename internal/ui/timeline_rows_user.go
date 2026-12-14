@@ -464,6 +464,7 @@ func renderUserMessageBubble(s *chatState, m Message) ui.Element {
 				// min-content 远大于气泡宽度，展开后会按那个宽度排版并因右对齐而向左溢出气泡。
 				// 用百分比上限把正文宽度压回气泡内容宽度，随气泡/窗口变窄一起缩小。
 				body := ui.Column().Key("msg-user-body-"+m.ID).Style(style.Align(style.End), style.MaxWidth(style.Percent(100))).Selectable()
+				highlightChatFind(s, m.ID, body)
 				body = body.ContextMenu(messageContextMenuWithSelection(s, m, func() []ui.SelectedText {
 					return body.SelectedTexts()
 				}))

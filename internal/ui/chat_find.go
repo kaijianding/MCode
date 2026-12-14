@@ -2,10 +2,10 @@ package mcodeui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -13,8 +13,8 @@ import (
 )
 
 // 会话内查找：聊天区右上角浮动的紧凑查找条（参考 synara 的 ThreadFindBar）。
-// 定位到消息级（命中用户与助手的正文，跳到该消息所在的条目），并在 Markdown 源码层
-// 给命中文字包 <mark> 做到字级高亮；只在查找条打开期间注入，关闭即恢复原文。
+// 定位到消息级（命中用户与助手的正文，跳到该消息所在的条目），并用 mygo 的 TextHighlight
+// 在正文上做字级高亮；查找条关闭时不扫描。
 // 查找条贴右缘向左让出一个迷你地图的宽度，避免盖住刻度轨道。
 
 // chatFindState 维护会话内查找条的状态：是否展开、查询串、是否区分大小写、
@@ -130,190 +130,10 @@ func isFindableMessage(msg Message) bool {
 	return strings.TrimSpace(msg.Text) != ""
 }
 
-// --- 字级高亮：在 Markdown 源码层注入 <mark> ---
-//
-// 注入只在查找条打开、查询非空、且该消息在命中列表里时发生：其余时刻原样返回、
-// 不做任何扫描，所以未开查找时不会给流式渲染增加开销。
-// 遵循计划 D3：当前命中的消息额外用 <u> 标出，其余命中只加 <mark>；
-// 代码围栏、行内代码、链接目标与 HTML 标签内部一律不注入。
+// --- 字级高亮：mygo 原生 TextHighlight 标在排好版的文字上，不改 Markdown 源码 ---
 
-// findHighlightOpen、findHighlightClose 是素净命中项的包裹标签（mygo 原生解析 mark，
-// 主题色见 markdown.Theme.Mark）。
-const (
-	findHighlightOpen  = "<mark>"
-	findHighlightClose = "</mark>"
-	// findActiveOpen、findActiveClose 是当前命中项的额外标记（下划线）。
-	findActiveOpen  = "<u>"
-	findActiveClose = "</u>"
-)
-
-// foldFindRune 返回比较用的 rune：区分大小写时原样返回，否则折成小写。
-func foldFindRune(r rune, caseSensitive bool) rune {
-	if caseSensitive {
-		return r
-	}
-	return unicode.ToLower(r)
-}
-
-// matchFindAt 判断 runes[pos:] 是否以 needle 开头（按大小写规则，needle 已折叠）。
-func matchFindAt(runes []rune, pos int, needle []rune, caseSensitive bool) bool {
-	if len(needle) == 0 || pos < 0 || pos+len(needle) > len(runes) {
-		return false
-	}
-	for k, want := range needle {
-		if foldFindRune(runes[pos+k], caseSensitive) != want {
-			return false
-		}
-	}
-	return true
-}
-
-// fenceMarkerLen 判断行首 i 处是不是一行代码围栏（``` 或 ~~~，最多 3 个空格缩进），
-// 返回围栏标记的字符数；不是围栏时返回 0。
-func fenceMarkerLen(runes []rune, i int) int {
-	j := i
-	for j < len(runes) && j-i < 3 && runes[j] == ' ' {
-		j++
-	}
-	if j >= len(runes) {
-		return 0
-	}
-	marker := runes[j]
-	if marker != '`' && marker != '~' {
-		return 0
-	}
-	n := 0
-	for j+n < len(runes) && runes[j+n] == marker {
-		n++
-	}
-	if n < 3 {
-		return 0
-	}
-	return n
-}
-
-// markMarkdownSource 在 Markdown 源码里给命中文字包上 <mark>：第 active 个命中
-// （从 0 起算）再套一层 <u> 标成当前命中，active < 0 时不加下划线。
-// 代码围栏、行内代码、链接目标与 HTML 标签内部不注入；query 为空时原样返回。
-// 纯函数，便于单独测试。
-func markMarkdownSource(src string, query []rune, caseSensitive bool, active int) string {
-	if src == "" || len(query) == 0 {
-		return src
-	}
-	needle := make([]rune, len(query))
-	for i, r := range query {
-		needle[i] = foldFindRune(r, caseSensitive)
-	}
-
-	runes := []rune(src)
-	var b strings.Builder
-	b.Grow(len(src) + 16)
-
-	inFence := false
-	count := 0
-	for i := 0; i < len(runes); {
-		lineStart := i == 0 || runes[i-1] == '\n'
-		if lineStart {
-			if marker := fenceMarkerLen(runes, i); marker > 0 {
-				// 围栏行整行照抄，并翻转围栏状态。
-				j := i
-				for j < len(runes) && runes[j] != '\n' {
-					j++
-				}
-				if j < len(runes) {
-					j++
-				}
-				b.WriteString(string(runes[i:j]))
-				i = j
-				inFence = !inFence
-				continue
-			}
-		}
-		if inFence {
-			b.WriteRune(runes[i])
-			i++
-			continue
-		}
-
-		switch {
-		case runes[i] == '`':
-			// 行内代码：跳过成对的反引号串。
-			ticks := 0
-			for i+ticks < len(runes) && runes[i+ticks] == '`' {
-				ticks++
-			}
-			end := -1
-			for k := i + ticks; k < len(runes); k++ {
-				if runes[k] != '`' {
-					continue
-				}
-				m := 0
-				for k+m < len(runes) && runes[k+m] == '`' {
-					m++
-				}
-				if m == ticks {
-					end = k + m
-					break
-				}
-				k += m - 1
-			}
-			if end > i {
-				b.WriteString(string(runes[i:end]))
-				i = end
-				continue
-			}
-			b.WriteRune(runes[i])
-			i++
-			continue
-		case runes[i] == ']' && i+1 < len(runes) && runes[i+1] == '(':
-			// 链接目标：从 ]( 跳到配对的括号，目标地址里的命中不标记。
-			j := i + 2
-			depth := 1
-			for j < len(runes) && depth > 0 {
-				switch runes[j] {
-				case '(':
-					depth++
-				case ')':
-					depth--
-				}
-				j++
-			}
-			b.WriteString(string(runes[i:j]))
-			i = j
-			continue
-		case runes[i] == '<':
-			// HTML 标签与自动链接：< 到同一行内的 > 整段照抄。
-			j := i + 1
-			for j < len(runes) && runes[j] != '>' && runes[j] != '\n' {
-				j++
-			}
-			if j < len(runes) && runes[j] == '>' {
-				j++
-				b.WriteString(string(runes[i:j]))
-				i = j
-				continue
-			}
-		}
-
-		if matchFindAt(runes, i, needle, caseSensitive) {
-			b.WriteString(findHighlightOpen)
-			if count == active {
-				b.WriteString(findActiveOpen)
-			}
-			b.WriteString(string(runes[i : i+len(needle)]))
-			if count == active {
-				b.WriteString(findActiveClose)
-			}
-			b.WriteString(findHighlightClose)
-			count++
-			i += len(needle)
-			continue
-		}
-		b.WriteRune(runes[i])
-		i++
-	}
-	return b.String()
-}
+// chatFindCurrentColor 是当前命中消息的高亮色（橙），其余命中消息用 TextHighlight 默认的浅黄。
+var chatFindCurrentColor = style.RGBA(255, 150, 20, 0.45)
 
 // findMessageCursor 返回消息 ID 在命中列表里的下标，找不到时返回 -1。
 func findMessageCursor(f *chatFindState, messageID string) int {
@@ -328,28 +148,36 @@ func findMessageCursor(f *chatFindState, messageID string) int {
 	return -1
 }
 
-// findHighlightSource 是渲染层的高亮入口：查找条关闭、查询为空、或该消息不在命中列表里时
-// 原样返回 src（不扫描）；命中时当前消息的第一个命中加下划线、其余命中只加 <mark>。
-// 调用方（assistant 正文的四处 Markdown 渲染）只需把源码包一层，不改渲染流程。
-func findHighlightSource(s *chatState, messageID, src string) string {
-	f := getChatFindState(s)
-	if f == nil || !f.open || src == "" {
-		return src
-	}
+// chatFindTerms 返回消息 messageID 在某一层高亮里的查找词：查找条打开、查询非空、本条在命中列表里，
+// 且是否为当前命中与 current 一致时返回查询串，否则返回 nil（不扫描）。
+func chatFindTerms(s *chatState, f *chatFindState, messageID string, current bool) []string {
+	_ = chatFindSignal(s).Get()
 	query := strings.TrimSpace(f.query)
-	if query == "" {
-		return src
+	if !f.open || query == "" {
+		return nil
 	}
 	idx := findMessageCursor(f, messageID)
-	if idx < 0 {
-		return src
+	if idx < 0 || (idx == f.cursor) != current {
+		return nil
 	}
-	// 游标停留在本条消息时把第一个命中标成当前项；其余命中消息只做背景高亮。
-	active := -1
-	if idx == f.cursor {
-		active = 0
+	return []string{query}
+}
+
+// highlightChatFind 给消息正文挂上会话内查找高亮：命中消息浅黄、当前命中消息橙色。
+// 不用 TextHighlight.Current：它在行重新挂载时会把命中滚进视口，虚拟列表滚动时会抢走滚动位置；
+// 跳转仍由 scrollToMessageID 负责。
+// shortcut: TextHighlight 只做不区分大小写的匹配，打开「区分大小写」时命中消息里大小写不同的同词也会被标出；
+// mygo 支持区分大小写后改为按 f.caseSensitive 匹配。
+func highlightChatFind(s *chatState, messageID string, el ui.Element) {
+	f := getChatFindState(s)
+	if f == nil {
+		return
 	}
-	return markMarkdownSource(src, []rune(query), f.caseSensitive, active)
+	el.HighlightText(&ui.TextHighlight{Terms: func() []string { return chatFindTerms(s, f, messageID, false) }})
+	el.HighlightText(&ui.TextHighlight{
+		Terms: func() []string { return chatFindTerms(s, f, messageID, true) },
+		Color: chatFindCurrentColor,
+	})
 }
 
 // moveCursor 循环移动命中游标（delta < 0 向前、delta > 0 向后），返回是否移动成功。
@@ -812,7 +640,14 @@ func renderChatFindBar(s *chatState, snap func() chatFindSnapshot) {
 						jump := f.dirty
 						f.dirty = false
 						f.rev = st.rev
+						prevMatches, prevCursor := f.matches, f.cursor
 						f.matches = findMessageMatches(st.messages, f.query, f.caseSensitive)
+						// 正文高亮的 Terms 读 f.matches/f.cursor：命中或游标变了再异步发布一次，免得高亮停在旧命中上。
+						defer func() {
+							if f.cursor != prevCursor || !slices.Equal(prevMatches, f.matches) {
+								publishChatFind(s)
+							}
+						}()
 						if len(f.matches) == 0 {
 							f.cursor = 0
 						} else if f.cursor >= len(f.matches) {

@@ -3,7 +3,9 @@ package mcodeui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -795,53 +797,33 @@ func (autoDormantControl) reset(cfg *config.Config) {
 }
 
 func renderAutoDormantControl(st *SettingsState) {
-	offLabel := locale.T("setExtOff")
-	options := []string{offLabel}
-	for _, d := range []int{1, 3, 7, 14, 30} {
-		options = append(options, locale.T("setExtDaysCount", "count", d))
-	}
-	readOpt := func() (int, string) {
+	// 下拉存天数（"0" 表示关闭），显示名交给 SelectNamed，不再从文案里解析数字。
+	options := []string{"0", "1", "3", "7", "14", "30"}
+	readOpt := func() string {
 		st.domainSignal(settingsDomainPage).Get()
 		st.cfgMu.Lock()
 		days := st.cfg.Archive.AutoDormantDays()
 		st.cfgMu.Unlock()
-		if days > 0 {
-			return days, locale.T("setExtDaysCount", "count", days)
-		}
-		return 0, offLabel
+		return strconv.Itoa(max(days, 0))
 	}
-	var days int
-	var curOpt string
-	ui.Untrack(func() struct{} {
-		days, curOpt = readOpt()
-		return struct{}{}
-	})
-	if days > 0 {
-		known := false
-		for _, opt := range options {
-			if opt == curOpt {
-				known = true
-				break
-			}
-		}
-		if !known {
-			options = append(options, curOpt)
-		}
+	curOpt := ui.Untrack(readOpt)
+	if !slices.Contains(options, curOpt) {
+		options = append(options, curOpt)
 	}
 	curSig := ui.NewSignal(curOpt)
-	ui.Watch(func() string {
-		_, opt := readOpt()
-		return opt
-	}, func(next, _ string) {
+	ui.Watch(readOpt, func(next, _ string) {
 		curSig.Set(next)
 	})
-	ui.Select(curSig, options).Key("sel-auto-dormant-days").
+	ui.SelectNamed(curSig, options, func(v string) string {
+		days, _ := strconv.Atoi(v)
+		if days <= 0 {
+			return locale.T("setExtOff")
+		}
+		return locale.T("setExtDaysCount", "count", days)
+	}).Key("sel-auto-dormant-days").
 		Label(locale.T("setExtAutoDormantA11y")).Style(s.Width(settingsFieldWidth))
 	ui.Watch(curSig.Get, func(next, _ string) {
-		val := 0
-		if next != offLabel {
-			fmt.Sscanf(next, "%d", &val)
-		}
+		val, _ := strconv.Atoi(next)
 		st.cfgMu.Lock()
 		curDays := st.cfg.Archive.AutoDormantDays()
 		st.cfgMu.Unlock()

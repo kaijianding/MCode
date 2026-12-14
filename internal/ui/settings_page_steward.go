@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -330,25 +331,23 @@ func renderStewardNoProgressSelect(st *SettingsState, minutes int, off bool) {
 	if minutes <= 0 {
 		minutes = config.DefaultNoProgressMinutes
 	}
-	offLabel := locale.T("setPageOff")
-	minuteLabel := locale.T("setPageMinutesCount", "count", minutes)
-	current := minuteLabel
+	// 下拉存分钟数（"0" 表示关闭），显示名交给 SelectNamed，不再从文案里解析数字。
+	current := strconv.Itoa(minutes)
 	if off {
-		current = offLabel
+		current = "0"
 	}
-	options := []string{
-		offLabel,
-		locale.T("setPageMinutesCount", "count", 15),
-		locale.T("setPageMinutesCount", "count", 30),
-		locale.T("setPageMinutesCount", "count", 45),
-		locale.T("setPageMinutesCount", "count", 60),
-		locale.T("setPageMinutesCount", "count", 120),
-	}
-	if !slices.Contains(options, minuteLabel) {
-		options = append(options, minuteLabel)
+	options := []string{"0", "15", "30", "45", "60", "120"}
+	if m := strconv.Itoa(minutes); !slices.Contains(options, m) {
+		options = append(options, m)
 	}
 	curSig := ui.NewSignal(current)
-	ui.Select(curSig, options).Key("row-steward-no-progress-select").
+	ui.SelectNamed(curSig, options, func(v string) string {
+		n, _ := strconv.Atoi(v)
+		if n <= 0 {
+			return locale.T("setPageOff")
+		}
+		return locale.T("setPageMinutesCount", "count", n)
+	}).Key("row-steward-no-progress-select").
 		Label(locale.T("setPageStewardNoProgress")).Style(s.MinWidth(settingsFieldNarrowWidth), s.MaxWidth(160))
 	mounted := false
 	ui.Watch(curSig.Get, func(next, _ string) {
@@ -359,19 +358,20 @@ func renderStewardNoProgressSelect(st *SettingsState, minutes int, off bool) {
 		if next == current {
 			return
 		}
-		if next == offLabel {
+		n, err := strconv.Atoi(next)
+		if err != nil {
+			return
+		}
+		if n <= 0 {
 			commitSettingsControl(st, func(cfg *config.Config) {
 				cfg.Orchestration.Steward.NoProgressOff = true
 			})
-		} else {
-			var n int
-			if _, err := fmt.Sscanf(next, "%d", &n); err == nil && n > 0 {
-				commitSettingsControl(st, func(cfg *config.Config) {
-					cfg.Orchestration.Steward.NoProgressOff = false
-					cfg.Orchestration.Steward.NoProgressMinutes = n
-				})
-			}
+			return
 		}
+		commitSettingsControl(st, func(cfg *config.Config) {
+			cfg.Orchestration.Steward.NoProgressOff = false
+			cfg.Orchestration.Steward.NoProgressMinutes = n
+		})
 	})
 }
 

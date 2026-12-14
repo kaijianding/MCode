@@ -2,8 +2,10 @@ package mcodeui
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -106,136 +108,81 @@ func TestChatFindCounterText(t *testing.T) {
 	}
 }
 
-// TestMarkMarkdownSource 覆盖源码层高亮注入：普通命中、当前命中带下划线、大小写规则、
-// 多次命中，以及代码围栏、行内代码、链接目标与 HTML 标签内部不注入。
-func TestMarkMarkdownSource(t *testing.T) {
-	cases := []struct {
-		name          string
-		src           string
-		query         string
-		caseSensitive bool
-		active        int
-		want          string
-	}{
-		{
-			name:   "普通命中带下划线",
-			src:    "hello world",
-			query:  "world",
-			active: 0,
-			want:   "hello <mark><u>world</u></mark>",
-		},
-		{
-			name:   "非当前命中只加背景",
-			src:    "hello world",
-			query:  "world",
-			active: -1,
-			want:   "hello <mark>world</mark>",
-		},
-		{
-			name:   "多次命中只给当前项加下划线",
-			src:    "build build build",
-			query:  "build",
-			active: 1,
-			want:   "<mark>build</mark> <mark><u>build</u></mark> <mark>build</mark>",
-		},
-		{
-			name:          "不区分大小写",
-			src:           "Build build",
-			query:         "build",
-			active:        -1,
-			want:          "<mark>Build</mark> <mark>build</mark>",
-			caseSensitive: false,
-		},
-		{
-			name:          "区分大小写",
-			src:           "Build build",
-			query:         "Build",
-			active:        -1,
-			want:          "<mark>Build</mark> build",
-			caseSensitive: true,
-		},
-		{
-			name:   "代码围栏内不注入",
-			src:    "```\nbuild\n```\nbuild",
-			query:  "build",
-			active: 0,
-			want:   "```\nbuild\n```\n<mark><u>build</u></mark>",
-		},
-		{
-			name:   "波浪号围栏内不注入",
-			src:    "~~~go\nbuild\n~~~\nbuild",
-			query:  "build",
-			active: 0,
-			want:   "~~~go\nbuild\n~~~\n<mark><u>build</u></mark>",
-		},
-		{
-			name:   "行内代码内不注入",
-			src:    "`build` build",
-			query:  "build",
-			active: 0,
-			want:   "`build` <mark><u>build</u></mark>",
-		},
-		{
-			name:   "链接目标内不注入",
-			src:    "[build](https://example.com/build)",
-			query:  "build",
-			active: 0,
-			want:   "[<mark><u>build</u></mark>](https://example.com/build)",
-		},
-		{
-			name:   "HTML 标签内不注入",
-			src:    `<span class="build">build</span>`,
-			query:  "build",
-			active: 0,
-			want:   `<span class="build"><mark><u>build</u></mark></span>`,
-		},
-		{
-			name:   "空查询原样返回",
-			src:    "build 脚本",
-			query:  "",
-			active: 0,
-			want:   "build 脚本",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := markMarkdownSource(tc.src, []rune(tc.query), tc.caseSensitive, tc.active)
-			if got != tc.want {
-				t.Fatalf("注入结果 = %q，期望 %q", got, tc.want)
+// chatFindMarkPixels 统计 r 内的高亮底色像素：黄色是命中消息，橙色是当前命中消息（白底上叠加后的近似色）。
+func chatFindMarkPixels(img *image.RGBA, r ui.Rect) (yellow, orange int) {
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			c := img.RGBAAt(x, y)
+			if c.R < 245 || c.B > 200 {
+				continue
 			}
-		})
+			// 白底上黄色约 (255,238,178)，橙色约 (255,208,149)。
+			if c.G >= 228 {
+				yellow++
+			} else if c.G >= 190 && c.B < 170 {
+				orange++
+			}
+		}
 	}
+	return yellow, orange
 }
 
-// TestFindHighlightSource 覆盖渲染入口的开关条件：查找条关闭、查询为空、消息不在命中列表时
-// 一律原样返回；命中时当前消息的第一个命中带下划线，其它命中消息只加背景高亮。
-func TestFindHighlightSource(t *testing.T) {
+// TestHighlightChatFind 覆盖正文字级高亮：查找条关闭时不标；打开后当前命中消息标橙、
+// 其余命中消息标黄、未命中消息不标；游标移动后两种颜色随之交换。
+func TestHighlightChatFind(t *testing.T) {
 	s := newChatState(NewFakeClient())
 	f := getChatFindState(s)
-	src := "build 脚本 build"
+	white := style.RGBA(255, 255, 255, 1)
 
-	if got := findHighlightSource(s, "a1", src); got != src {
-		t.Fatalf("查找条关闭时应原样返回，got %q", got)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(8), style.Background(white)).Children(func() {
+			for _, id := range []string{"a1", "a2", "a9"} {
+				row := ui.Column().Key("row-" + id)
+				highlightChatFind(s, id, row)
+				row.Children(func() { ui.Text(id + " build 脚本") })
+			}
+		})
+	}, 400, 200)
+	tt.Advance(16 * time.Millisecond)
+
+	check := func(id string, wantYellow, wantOrange bool) {
+		t.Helper()
+		r, ok := tt.Find(id + " build 脚本")
+		if !ok {
+			t.Fatalf("找不到消息 %s 的正文", id)
+		}
+		yellow, orange := chatFindMarkPixels(tt.Image(), r)
+		if (yellow > 0) != wantYellow || (orange > 0) != wantOrange {
+			t.Fatalf("消息 %s：黄色像素 %d、橙色像素 %d，期望黄=%v 橙=%v", id, yellow, orange, wantYellow, wantOrange)
+		}
 	}
+	check("a1", false, false)
 
 	f.open = true
-	if got := findHighlightSource(s, "a1", src); got != src {
-		t.Fatalf("查询为空时应原样返回，got %q", got)
-	}
-
 	f.query = "build"
 	f.matches = []string{"a1", "a2"}
 	f.cursor = 0
-	if got := findHighlightSource(s, "a2", src); got != "<mark>build</mark> 脚本 <mark>build</mark>" {
-		t.Fatalf("非当前命中只加背景，got %q", got)
-	}
-	if got := findHighlightSource(s, "a1", src); got != "<mark><u>build</u></mark> 脚本 <mark>build</mark>" {
-		t.Fatalf("当前命中第一个命中带下划线，got %q", got)
-	}
-	if got := findHighlightSource(s, "a9", src); got != src {
-		t.Fatalf("未命中的消息应原样返回，got %q", got)
-	}
+	chatFindSignal(s).Set(1)
+	tt.Advance(16 * time.Millisecond)
+	tt.Advance(16 * time.Millisecond)
+	check("a1", false, true)
+	check("a2", true, false)
+	check("a9", false, false)
+
+	f.cursor = 1
+	chatFindSignal(s).Set(2)
+	tt.Advance(16 * time.Millisecond)
+	tt.Advance(16 * time.Millisecond)
+	check("a1", true, false)
+	check("a2", false, true)
+
+	f.open = false
+	chatFindSignal(s).Set(3)
+	tt.Advance(16 * time.Millisecond)
+	tt.Advance(16 * time.Millisecond)
+	check("a1", false, false)
+	check("a2", false, false)
+	assertReactiveClean(t, tt, "chat_find")
 }
 
 // turnWorkFindMessages 在 turnWorkSplitToolMessages 之后补若干回合，让时间线超过一屏，

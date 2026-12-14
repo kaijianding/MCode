@@ -327,7 +327,20 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 			s.applyWorkspaceUpdates()
 		})
 	}
-	scheduleTypeLabel := func(k string) string {
+	// 下拉信号存取值，显示名交给 SelectNamed；未知取值回退到「间隔」与「周一」，与原文案回退一致。
+	scheduleTypeKey := func(k string) string {
+		for _, opt := range scheduleTypeOptions {
+			if opt.key == k {
+				return k
+			}
+		}
+		return "interval"
+	}
+	typeKeys := make([]string, len(scheduleTypeOptions))
+	for i, opt := range scheduleTypeOptions {
+		typeKeys[i] = opt.key
+	}
+	scheduleTypeName := func(k string) string {
 		for _, opt := range scheduleTypeOptions {
 			if opt.key == k {
 				return locale.T(opt.labelKey)
@@ -335,32 +348,36 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 		}
 		return locale.T("swmAutoSchedTypeInterval")
 	}
-	typeLabels := make([]string, len(scheduleTypeOptions))
-	for i, opt := range scheduleTypeOptions {
-		typeLabels[i] = locale.T(opt.labelKey)
-	}
 	if as.intervalUnit == "" {
 		as.intervalUnit = "m"
 	}
 
-	typeSig := ui.NewSignal(scheduleTypeLabel(as.scheduleType))
+	typeSig := ui.NewSignal(scheduleTypeKey(as.scheduleType))
 	intervalSig := ui.NewSignal(as.intervalInput)
-	unitSig := ui.NewSignal(automationIntervalUnitLabel(as.intervalUnit))
+	unitSig := ui.NewSignal(automationIntervalUnitKey(as.intervalUnit))
 	timeSig := ui.NewSignal(as.timeOfDay)
 
-	dayLabelFor := func(day int) string {
+	dayKeyFor := func(day int) string {
 		for _, opt := range dayOfWeekOptions {
 			if opt.day == day {
+				return strconv.Itoa(day)
+			}
+		}
+		return "1"
+	}
+	dayKeys := make([]string, len(dayOfWeekOptions))
+	for i, opt := range dayOfWeekOptions {
+		dayKeys[i] = strconv.Itoa(opt.day)
+	}
+	dayName := func(k string) string {
+		for _, opt := range dayOfWeekOptions {
+			if strconv.Itoa(opt.day) == k {
 				return locale.T(opt.labelKey)
 			}
 		}
 		return locale.T("swmWeekdayFull1")
 	}
-	dayLabels := make([]string, len(dayOfWeekOptions))
-	for i, opt := range dayOfWeekOptions {
-		dayLabels[i] = locale.T(opt.labelKey)
-	}
-	daySig := ui.NewSignal(dayLabelFor(as.dayOfWeek))
+	daySig := ui.NewSignal(dayKeyFor(as.dayOfWeek))
 	cronSig := ui.NewSignal(as.cronExpr)
 	onceSig := ui.NewSignal(as.onceDateStr)
 	tzSig := ui.NewSignal(as.timezone)
@@ -376,14 +393,8 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 			typeReady = true
 			return
 		}
-		next := ""
-		for _, opt := range scheduleTypeOptions {
-			if locale.T(opt.labelKey) == v {
-				next = opt.key
-				break
-			}
-		}
-		if next == "" || as.scheduleType == next {
+		next := v
+		if as.scheduleType == next {
 			return
 		}
 		as.switchScheduleType(next)
@@ -425,14 +436,8 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 			dayReady = true
 			return
 		}
-		next := -1
-		for _, opt := range dayOfWeekOptions {
-			if locale.T(opt.labelKey) == v {
-				next = opt.day
-				break
-			}
-		}
-		if next < 0 || as.dayOfWeek == next {
+		next, err := strconv.Atoi(v)
+		if err != nil || as.dayOfWeek == next {
 			return
 		}
 		as.dayOfWeek = next
@@ -467,19 +472,19 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 		if as.intervalUnit == "" {
 			as.intervalUnit = "m"
 		}
-		if want := scheduleTypeLabel(v.scheduleType); typeSig.Peek() != want {
+		if want := scheduleTypeKey(v.scheduleType); typeSig.Peek() != want {
 			typeSig.Set(want)
 		}
 		if intervalSig.Peek() != v.intervalInput {
 			intervalSig.Set(v.intervalInput)
 		}
-		if want := automationIntervalUnitLabel(v.intervalUnit); unitSig.Peek() != want {
+		if want := automationIntervalUnitKey(v.intervalUnit); unitSig.Peek() != want {
 			unitSig.Set(want)
 		}
 		if timeSig.Peek() != v.timeOfDay {
 			timeSig.Set(v.timeOfDay)
 		}
-		if want := dayLabelFor(v.dayOfWeek); daySig.Peek() != want {
+		if want := dayKeyFor(v.dayOfWeek); daySig.Peek() != want {
 			daySig.Set(want)
 		}
 		if cronSig.Peek() != v.cronExpr {
@@ -506,7 +511,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 	ui.Row().Key("form-sched-type-group").
 		Style(style.Width(style.Fill), style.Wrap(true), style.Gap(Space2)).
 		Children(func() {
-			ui.Select(typeSig, typeLabels).Key("automation-sched-type-select").Label(locale.T("swmAutoSchedTypeA11y")).Style(style.MinWidth(150))
+			ui.SelectNamed(typeSig, typeKeys, scheduleTypeName).Key("automation-sched-type-select").Label(locale.T("swmAutoSchedTypeA11y")).Style(style.MinWidth(150))
 			ui.Column().Key("form-sched-params").
 				Children(func() {
 					ui.Show(func() bool { kanbanStateSignal(s).Get(); return as.scheduleType == "interval" }, func() {
@@ -515,7 +520,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 							Children(func() {
 								ui.Row().Key("automation-interval-row").Style(style.Wrap(true), style.Gap(Space2)).Children(func() {
 									ui.TextInput(intervalSig).Key("automation-interval-input").Label(locale.T("swmAutoIntervalA11y")).Style(style.Width(110))
-									ui.Select(unitSig, []string{locale.T("swmAutoUnitSeconds"), locale.T("swmAutoUnitMinutes"), locale.T("swmAutoUnitHours")}).Key("automation-interval-unit").Label(locale.T("swmAutoIntervalUnitA11y")).Style(style.MinWidth(100))
+									ui.SelectNamed(unitSig, []string{"s", "m", "h"}, automationIntervalUnitLabel).Key("automation-interval-unit").Label(locale.T("swmAutoIntervalUnitA11y")).Style(style.MinWidth(100))
 								})
 								schedErrText("interval")
 							})
@@ -544,7 +549,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 								ui.Column().Key("sched-weekly-day-group").
 									Style(style.Gap(Space1)).
 									Children(func() {
-										ui.Select(daySig, dayLabels).Key("automation-sched-day").Label(locale.T("swmAutoDayA11y")).Style(style.MinWidth(110))
+										ui.SelectNamed(daySig, dayKeys, dayName).Key("automation-sched-day").Label(locale.T("swmAutoDayA11y")).Style(style.MinWidth(110))
 									})
 
 								ui.Column().Key("sched-weekly-time-group").

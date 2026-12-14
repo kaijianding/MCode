@@ -1224,10 +1224,10 @@ func renderSwarmTiersBody(st *SettingsState) {
 		}
 	})
 
-	computeTierOptions := func() ([]string, map[string]string, map[string]string) {
-		var tierOptions []string
-		tierIDToName := make(map[string]string)
-		tierNameToID := make(map[string]string)
+	// landingTiers 返回可作默认的档位 ID（按配置顺序）与显示名；下拉存 ID，重名档位也能分开选。
+	landingTiers := func() ([]string, map[string]string) {
+		var ids []string
+		names := make(map[string]string)
 		for _, t := range st.cfg.Orchestration.Tiers {
 			if !config.IsLandingTier(t) {
 				continue
@@ -1236,49 +1236,49 @@ func renderSwarmTiersBody(st *SettingsState) {
 			if name == "" {
 				name = t.ID
 			}
-			tierOptions = append(tierOptions, name)
-			tierIDToName[t.ID] = name
-			tierNameToID[name] = t.ID
+			ids = append(ids, t.ID)
+			names[t.ID] = name
 		}
-		return tierOptions, tierIDToName, tierNameToID
+		return ids, names
 	}
-
-	initOpts, initIDToName, _ := computeTierOptions()
-	initDefaultName := initIDToName[st.cfg.Orchestration.DefaultTier]
-	if initDefaultName == "" && len(initOpts) > 0 {
-		initDefaultName = initOpts[0]
-	}
-	defaultNameSig := ui.NewSignal(initDefaultName)
-	programmaticDefaultName := ""
-	ui.Watch(func() string {
-		st.domainSignal(settingsDomainCfg).Get()
-		opts, idToName, _ := computeTierOptions()
-		cur := idToName[st.cfg.Orchestration.DefaultTier]
-		if cur == "" && len(opts) > 0 {
-			cur = opts[0]
+	// defaultTierID 返回下拉显示的默认档位：配置的默认档位不可用时显示第一个可选档位。
+	defaultTierID := func() string {
+		ids, names := landingTiers()
+		cur := st.cfg.Orchestration.DefaultTier
+		if _, ok := names[cur]; !ok {
+			cur = ""
+			if len(ids) > 0 {
+				cur = ids[0]
+			}
 		}
 		return cur
+	}
+
+	defaultTierSig := ui.NewSignal(defaultTierID())
+	programmaticDefaultTier := ""
+	ui.Watch(func() string {
+		st.domainSignal(settingsDomainCfg).Get()
+		return defaultTierID()
 	}, func(cur, _ string) {
-		if defaultNameSig.Peek() != cur {
-			programmaticDefaultName = cur
-			defaultNameSig.Set(cur)
+		if defaultTierSig.Peek() != cur {
+			programmaticDefaultTier = cur
+			defaultTierSig.Set(cur)
 		}
 	})
 	watchDefaultMounted := false
-	ui.Watch(defaultNameSig.Get, func(name, _ string) {
+	ui.Watch(defaultTierSig.Get, func(id, _ string) {
 		if !watchDefaultMounted {
 			watchDefaultMounted = true
 			return
 		}
-		if name == programmaticDefaultName {
-			programmaticDefaultName = ""
+		if id == programmaticDefaultTier {
+			programmaticDefaultTier = ""
 			return
 		}
-		_, _, nameToID := computeTierOptions()
-		newID := nameToID[name]
-		if newID != "" && newID != st.cfg.Orchestration.DefaultTier {
+		_, names := landingTiers()
+		if _, ok := names[id]; ok && id != st.cfg.Orchestration.DefaultTier {
 			commitSettingsControl(st, func(cfg *config.Config) {
-				cfg.Orchestration.DefaultTier = newID
+				cfg.Orchestration.DefaultTier = id
 			})
 		}
 	})
@@ -1293,10 +1293,14 @@ func renderSwarmTiersBody(st *SettingsState) {
 			ui.Row().Key("row-swarm-tiers-header-actions").
 				Style(style.Gap(Space3), style.Align(style.Center)).
 				Children(func() {
-					ui.Select(defaultNameSig, func() []string {
+					ui.SelectNamed(defaultTierSig, func() []string {
 						st.domainSignal(settingsDomainCfg).Get()
-						opts, _, _ := computeTierOptions()
-						return opts
+						ids, _ := landingTiers()
+						return ids
+					}, func(id string) string {
+						st.domainSignal(settingsDomainCfg).Get()
+						_, names := landingTiers()
+						return names[id]
 					}).Key("sel-swarm-default-tier").
 						Label(locale.T("setPageSwarmDefaultTier")).Style(style.MinWidth(90), style.MaxWidth(180))
 

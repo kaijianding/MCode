@@ -206,7 +206,7 @@ func (ch choiceControl) render(st *SettingsState, s setting) {
 	ch.renderDisabled(st, s, false)
 }
 
-func (ch choiceControl) choiceIndexAndLabel(st *SettingsState) (int, string) {
+func (ch choiceControl) choiceIndexAndValue(st *SettingsState) (int, string) {
 	cur := ch.current(st)
 	idx := 0
 	for i, opt := range ch.opts {
@@ -215,33 +215,38 @@ func (ch choiceControl) choiceIndexAndLabel(st *SettingsState) (int, string) {
 			break
 		}
 	}
-	sel := ch.opts[idx].text()
-	if cur != "" && cur != ch.opts[idx].Value {
+	sel := ch.opts[idx].Value
+	if cur != "" && cur != sel {
 		// 配置里是不认识的档位：不假装选中第一项，把原值写出来，状态行负责解释。
 		sel = cur
 	}
 	return idx, sel
 }
 
+// optionName 返回取值 v 的显示名；不认识的档位原样显示。
+func (ch choiceControl) optionName(v string) string {
+	for _, opt := range ch.opts {
+		if opt.Value == v {
+			return opt.text()
+		}
+	}
+	return v
+}
+
 func (ch choiceControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	if len(ch.opts) == 0 {
 		return
 	}
-	labels := make([]string, len(ch.opts))
-	for i, opt := range ch.opts {
-		labels[i] = opt.text()
-	}
-
 	if len(ch.opts) <= 3 {
 		segments := make([]Segment, len(ch.opts))
 		for i, opt := range ch.opts {
 			segments[i] = Segment{Label: opt.text(), Disabled: disabled}
 		}
-		initIdx, _ := ch.choiceIndexAndLabel(st)
+		initIdx, _ := ch.choiceIndexAndValue(st)
 		idxSig := ui.NewSignal(initIdx)
 		ui.Watch(func() int {
 			st.domainSignal(settingsDomainCfg).Get()
-			i, _ := ch.choiceIndexAndLabel(st)
+			i, _ := ch.choiceIndexAndValue(st)
 			return i
 		}, func(v, _ int) {
 			idxSig.Set(v)
@@ -259,16 +264,20 @@ func (ch choiceControl) renderDisabled(st *SettingsState, s setting, disabled bo
 		return
 	}
 
-	_, initSel := ch.choiceIndexAndLabel(st)
+	values := make([]string, len(ch.opts))
+	for i, opt := range ch.opts {
+		values[i] = opt.Value
+	}
+	_, initSel := ch.choiceIndexAndValue(st)
 	selSig := ui.NewSignal(initSel)
 	ui.Watch(func() string {
 		st.domainSignal(settingsDomainCfg).Get()
-		_, label := ch.choiceIndexAndLabel(st)
-		return label
+		_, v := ch.choiceIndexAndValue(st)
+		return v
 	}, func(v, _ string) {
 		selSig.Set(v)
 	})
-	ui.Select(selSig, labels).Key(s.ID+"-select").
+	ui.SelectNamed(selSig, values, ch.optionName).Key(s.ID+"-select").
 		Label(s.Title).
 		Style(style.Width(160), style.MinWidth(96), style.MaxWidth(160), style.Height(RowHeight)).
 		Disabled(disabled)
@@ -282,7 +291,7 @@ func (ch choiceControl) renderDisabled(st *SettingsState, s setting, disabled bo
 			return
 		}
 		for _, opt := range ch.opts {
-			if opt.text() == sel {
+			if opt.Value == sel {
 				next := opt.Value
 				if ch.current(st) != next {
 					commitSettingsControl(st, func(cfg *config.Config) { ch.b.write(cfg, next) })

@@ -484,7 +484,8 @@ const (
 	extensionsScopeSelectWidth float32 = 158
 )
 
-func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal bool, projsToShow []Project, labels []string, labelToFilter map[string]string, filterToLabel map[string]string) {
+// extensionsScopeState 返回范围筛选的当前值、要显示的范围，以及下拉的取值（按显示顺序）与显示名。
+func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal bool, projsToShow []Project, values []string, names map[string]string) {
 	st.domainSignal(settingsDomainSkills).Get()
 	projects := st.projects()
 	nameCounts := make(map[string]int, len(projects))
@@ -492,29 +493,27 @@ func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal b
 		nameCounts[p.Name]++
 	}
 
-	labels = make([]string, 0, len(projects)+2)
-	labelToFilter = make(map[string]string, len(projects)+2)
-	filterToLabel = make(map[string]string, len(projects)+2)
-
-	allScopesLabel := locale.T("setExtScopeAll")
-	globalOnlyLabel := locale.T("setExtScopeGlobalOnly")
-	labels = append(labels, allScopesLabel, globalOnlyLabel)
-	labelToFilter[allScopesLabel] = extensionsScopeAll
-	labelToFilter[globalOnlyLabel] = extensionsScopeGlobal
-	filterToLabel[extensionsScopeAll] = allScopesLabel
-	filterToLabel[extensionsScopeGlobal] = globalOnlyLabel
+	values = make([]string, 0, len(projects)+2)
+	names = make(map[string]string, len(projects)+2)
+	// shown 记录已用过的显示名：重名项目补上 ID，让用户在下拉里分得清。
+	shown := make(map[string]bool, len(projects)+2)
+	add := func(value, name string) {
+		values = append(values, value)
+		names[value] = name
+		shown[name] = true
+	}
+	add(extensionsScopeAll, locale.T("setExtScopeAll"))
+	add(extensionsScopeGlobal, locale.T("setExtScopeGlobalOnly"))
 
 	for _, p := range projects {
 		label := locale.T("setExtScopeProject", "name", p.Name)
 		if nameCounts[p.Name] > 1 || p.Name == "" {
 			label = locale.T("setExtScopeProjectWithPath", "name", p.Name, "path", p.Path)
 		}
-		if _, exists := labelToFilter[label]; exists {
+		if shown[label] {
 			label = fmt.Sprintf("%s (%s)", label, p.ID)
 		}
-		labels = append(labels, label)
-		labelToFilter[label] = p.ID
-		filterToLabel[p.ID] = label
+		add(p.ID, label)
 	}
 
 	currentFilter = extensionsScopeAll
@@ -540,16 +539,18 @@ func extensionsScopeState(st *SettingsState) (currentFilter string, showGlobal b
 			projsToShow = append(projsToShow, p)
 		}
 	}
-	return currentFilter, showGlobal, projsToShow, labels, labelToFilter, filterToLabel
+	return currentFilter, showGlobal, projsToShow, values, names
 }
 
-func renderExtensionsScopeSelect(st *SettingsState, key, currentFilter string, labels []string, labelToFilter, filterToLabel map[string]string) {
-	current := filterToLabel[currentFilter]
-	if current == "" {
-		current = locale.T("setExtScopeAll")
+func renderExtensionsScopeSelect(st *SettingsState, key, currentFilter string, values []string, names map[string]string) {
+	known := func(filter string) string {
+		if _, ok := names[filter]; ok {
+			return filter
+		}
+		return extensionsScopeAll
 	}
-	sig := ui.NewSignal(current)
-	ui.Select(sig, labels).Key(key).
+	sig := ui.NewSignal(known(currentFilter))
+	ui.SelectNamed(sig, values, func(v string) string { return names[v] }).Key(key).
 		Label(locale.T("setExtFilterByScope")).
 		Style(style.Width(extensionsScopeSelectWidth), style.MinWidth(96), style.MaxWidth(extensionsScopeSelectWidth))
 	ui.Watch(func() string {
@@ -558,11 +559,7 @@ func renderExtensionsScopeSelect(st *SettingsState, key, currentFilter string, l
 		defer st.mu.Unlock()
 		return st.extensionsScopeFilter
 	}, func(filter, _ string) {
-		label := filterToLabel[filter]
-		if label == "" {
-			label = filterToLabel[extensionsScopeAll]
-		}
-		sig.Set(label)
+		sig.Set(known(filter))
 	})
 	mounted := false
 	ui.Watch(sig.Get, func(cur, _ string) {
@@ -570,7 +567,7 @@ func renderExtensionsScopeSelect(st *SettingsState, key, currentFilter string, l
 			mounted = true
 			return
 		}
-		if next, ok := labelToFilter[cur]; ok {
+		if next := cur; names[next] != "" {
 			st.mu.Lock()
 			if st.extensionsScopeFilter == next || st.extensionsScopeFilter == "" && next == extensionsScopeAll {
 				st.mu.Unlock()

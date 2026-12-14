@@ -20,7 +20,7 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 	promptSig := ui.NewSignal(initPrompt)
 	stopWhenSig := ui.NewSignal(initStopWhen)
 	maxRunsSig := ui.NewSignal(initMaxRuns)
-	modeSig := ui.NewSignal(automationRuntimeModeLabel(initRuntimeMode))
+	modeSig := ui.NewSignal(automationRuntimeModeValue(initRuntimeMode))
 
 	maxFailuresVal := 3.0
 	if v, err := strconv.Atoi(strings.TrimSpace(initMaxFailures)); err == nil {
@@ -34,13 +34,7 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 	maxFailuresSig := ui.NewSignal(maxFailuresVal)
 	catchUpSig := ui.NewSignal(initCatchUp)
 
-	createEnable := locale.T("swmAutoCreateEnable")
-	createPaused := locale.T("swmAutoCreatePaused")
-	initChoice := createEnable
-	if !initEnabled {
-		initChoice = createPaused
-	}
-	choiceSig := ui.NewSignal(initChoice)
+	choiceSig := ui.NewSignal(automationCreateChoice(initEnabled))
 	enabledSig := ui.NewSignal(initEnabled)
 
 	var nameEl, stopWhenEl, maxRunsEl *ui.TextInputElement
@@ -74,13 +68,7 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 			modeReady = true
 			return
 		}
-		next := ""
-		for _, opt := range automationRuntimeModeOptions {
-			if locale.T(opt.LabelKey) == v {
-				next = opt.Value
-				break
-			}
-		}
+		next := v
 		automationMu.Lock()
 		changed := as.runtimeMode != next
 		if changed {
@@ -133,7 +121,7 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 			choiceReady = true
 			return
 		}
-		en := v != createPaused
+		en := v != automationCreatePaused
 		automationMu.Lock()
 		if as.enabled != en {
 			as.enabled = en
@@ -185,17 +173,13 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 		if !v.maxRunsFocused && maxRunsSig.Peek() != v.maxRuns {
 			maxRunsSig.Set(v.maxRuns)
 		}
-		if want := automationRuntimeModeLabel(v.runtimeMode); modeSig.Peek() != want {
+		if want := automationRuntimeModeValue(v.runtimeMode); modeSig.Peek() != want {
 			modeSig.Set(want)
 		}
 		if catchUpSig.Peek() != v.catchUp {
 			catchUpSig.Set(v.catchUp)
 		}
-		wantChoice := createEnable
-		if !v.enabled {
-			wantChoice = createPaused
-		}
-		if choiceSig.Peek() != wantChoice {
+		if wantChoice := automationCreateChoice(v.enabled); choiceSig.Peek() != wantChoice {
 			choiceSig.Set(wantChoice)
 		}
 		if enabledSig.Peek() != v.enabled {
@@ -410,11 +394,11 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 								Children(func() {
 									ui.Text(locale.T("swmAutoFieldPermission")).
 										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
-									labels := make([]string, 0, len(automationRuntimeModeOptions))
+									values := make([]string, 0, len(automationRuntimeModeOptions))
 									for _, opt := range automationRuntimeModeOptions {
-										labels = append(labels, locale.T(opt.LabelKey))
+										values = append(values, opt.Value)
 									}
-									ui.Select(modeSig, labels).Key("automation-runtime-mode-select").
+									ui.SelectNamed(modeSig, values, automationRuntimeModeLabel).Key("automation-runtime-mode-select").
 										Label(locale.T("swmAutoPermModeA11y")).
 										Style(style.MinWidth(150)).
 										Disabled(isHeartbeat)
@@ -467,7 +451,7 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 						})
 					if isNew {
 						ui.Row().Key("automation-create-mode-row").Style(style.Gap(Space2), style.Align(style.Center)).Children(func() {
-							ui.Select(choiceSig, []string{createEnable, createPaused}).Key("automation-create-mode").Label(locale.T("swmAutoCreateStatusA11y")).Style(style.MinWidth(140))
+							ui.SelectNamed(choiceSig, []string{automationCreateEnable, automationCreatePaused}, automationCreateChoiceName).Key("automation-create-mode").Label(locale.T("swmAutoCreateStatusA11y")).Style(style.MinWidth(140))
 						})
 					}
 
@@ -505,14 +489,31 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 		}
 		if isNew {
 			ui.Dynamic(func() {
-				label := createEnable
-				if !enabledSig.Get() {
-					label = createPaused
-				}
+				label := automationCreateChoiceName(automationCreateChoice(enabledSig.Get()))
 				Button(ButtonOpts{Text: label, Label: "automation-save", Disabled: saveDisabled, OnClick: func() { s.saveAutomation() }, Variant: ButtonPrimary}).Key("automation-save")
 			})
 		} else {
 			Button(ButtonOpts{Text: locale.T("commonSave"), Label: "automation-save", Disabled: saveDisabled, OnClick: func() { s.saveAutomation() }, Variant: ButtonPrimary}).Key("automation-save")
 		}
 	})
+}
+
+// 新建自动化时「创建后状态」下拉的取值。
+const (
+	automationCreateEnable = "enable"
+	automationCreatePaused = "paused"
+)
+
+func automationCreateChoice(enabled bool) string {
+	if enabled {
+		return automationCreateEnable
+	}
+	return automationCreatePaused
+}
+
+func automationCreateChoiceName(v string) string {
+	if v == automationCreatePaused {
+		return locale.T("swmAutoCreatePaused")
+	}
+	return locale.T("swmAutoCreateEnable")
 }

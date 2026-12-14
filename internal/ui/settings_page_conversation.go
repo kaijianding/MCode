@@ -1,7 +1,8 @@
 package mcodeui
 
 import (
-	"fmt"
+	"slices"
+	"strconv"
 
 	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
@@ -285,56 +286,33 @@ func (logRetentionControl) reset(cfg *config.Config) {
 }
 
 func renderLogRetentionControl(st *SettingsState) {
-	offLabel := locale.T("setPageOff")
-	options := []string{
-		offLabel,
-		locale.T("setPageDaysCount", "count", 30),
-		locale.T("setPageDaysCount", "count", 90),
-		locale.T("setPageDaysCount", "count", 180),
-		locale.T("setPageDaysCount", "count", 365),
-	}
-	readOpt := func() (int, string) {
+	// 下拉存天数（"0" 表示关闭），显示名交给 SelectNamed，不再从文案里解析数字。
+	options := []string{"0", "30", "90", "180", "365"}
+	readOpt := func() string {
 		st.domainSignal(settingsDomainCfg).Get()
 		st.cfgMu.Lock()
 		days := st.cfg.Retention.LogRetentionDays()
 		st.cfgMu.Unlock()
-		if days > 0 {
-			return days, locale.T("setPageDaysCount", "count", days)
-		}
-		return 0, offLabel
+		return strconv.Itoa(max(days, 0))
 	}
-	var days int
-	var curOpt string
-	ui.Untrack(func() struct{} {
-		days, curOpt = readOpt()
-		return struct{}{}
-	})
-	if days > 0 {
-		known := false
-		for _, opt := range options {
-			if opt == curOpt {
-				known = true
-				break
-			}
-		}
-		if !known {
-			options = append(options, curOpt)
-		}
+	curOpt := ui.Untrack(readOpt)
+	if !slices.Contains(options, curOpt) {
+		options = append(options, curOpt)
 	}
 	curSig := ui.NewSignal(curOpt)
-	ui.Watch(func() string {
-		_, opt := readOpt()
-		return opt
-	}, func(next, _ string) {
+	ui.Watch(readOpt, func(next, _ string) {
 		curSig.Set(next)
 	})
-	ui.Select(curSig, options).Key("sel-log-retention-days").
+	ui.SelectNamed(curSig, options, func(v string) string {
+		days, _ := strconv.Atoi(v)
+		if days <= 0 {
+			return locale.T("setPageOff")
+		}
+		return locale.T("setPageDaysCount", "count", days)
+	}).Key("sel-log-retention-days").
 		Label(locale.T("setPageConvLogRetention")).Style(s.MinWidth(settingsFieldWidth), s.MaxWidth(180))
 	ui.Watch(curSig.Get, func(next, _ string) {
-		val := 0
-		if next != offLabel {
-			fmt.Sscanf(next, "%d", &val)
-		}
+		val, _ := strconv.Atoi(next)
 		st.cfgMu.Lock()
 		curDays := st.cfg.Retention.LogRetentionDays()
 		st.cfgMu.Unlock()

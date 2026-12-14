@@ -433,18 +433,18 @@ func renderSkillsContent(st *SettingsState) {
 			Children(func() {
 				renderSkillsSearchBox(searchText)
 				type scopeOptions struct {
-					currentFilter                string
-					labels                       []string
-					labelToFilter, filterToLabel map[string]string
+					currentFilter string
+					values        []string
+					names         map[string]string
 				}
 				options := ui.NewMemoFunc(func() *scopeOptions {
-					currentFilter, _, _, labels, labelToFilter, filterToLabel := extensionsScopeState(st)
-					return &scopeOptions{currentFilter, labels, labelToFilter, filterToLabel}
+					currentFilter, _, _, values, names := extensionsScopeState(st)
+					return &scopeOptions{currentFilter, values, names}
 				}, func(a, b *scopeOptions) bool {
-					return slices.Equal(a.labels, b.labels) && maps.Equal(a.labelToFilter, b.labelToFilter)
+					return slices.Equal(a.values, b.values) && maps.Equal(a.names, b.names)
 				})
 				ui.DynamicOn(options.Get, func(o *scopeOptions) {
-					renderExtensionsScopeSelect(st, "sel-skills-scope", o.currentFilter, o.labels, o.labelToFilter, o.filterToLabel)
+					renderExtensionsScopeSelect(st, "sel-skills-scope", o.currentFilter, o.values, o.names)
 				})
 				importLabel := locale.T("setExtImport")
 				Button(ButtonOpts{
@@ -468,7 +468,7 @@ func renderSkillsContent(st *SettingsState) {
 			snap := snapshotSkillsState(st)
 			page := snap.page
 
-			filterNow, showGlobal, projsToShow, _, _, _ := extensionsScopeState(st)
+			filterNow, showGlobal, projsToShow, _, _ := extensionsScopeState(st)
 			for _, p := range projsToShow {
 				st.ensureProjectAgentConf(p.Path)
 			}

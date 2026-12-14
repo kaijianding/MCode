@@ -858,12 +858,10 @@ func (projectMemorySpaceControl) render(st *SettingsState, s setting) {
 				subtitle = locale.T("setExtResolveFailed", "err", msg)
 			}
 
-			current := memorySpaceAutoLabel()
-			if override != "" {
-				current = override
-			}
+			// 下拉存空间名，"" 表示自动匹配。
+			current := override
 			options := make([]string, 0, len(ps.spaces)+1)
-			options = append(options, memorySpaceAutoLabel())
+			options = append(options, "")
 			for _, sp := range ps.spaces {
 				options = append(options, sp.Name)
 			}
@@ -885,7 +883,7 @@ func (projectMemorySpaceControl) render(st *SettingsState, s setting) {
 				Children(func() {
 					initial := current
 					curSig := ui.NewSignal(current)
-					ui.Select(curSig, options).Key("sel-project-memory-space").
+					ui.SelectNamed(curSig, options, memorySpaceOptionName).Key("sel-project-memory-space").
 						Label(rowTitle).
 						Style(style.Width(settingsFieldMediumWidth), style.MinWidth(96), style.MaxWidth(settingsFieldMediumWidth))
 					ui.Watch(curSig.Get, func(next, _ string) {

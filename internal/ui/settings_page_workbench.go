@@ -431,7 +431,7 @@ func (t commandShellControl) render(st *SettingsState, s setting) {
 func (t commandShellControl) renderDisabled(st *SettingsState, s setting, disabled bool) {
 	options, current := commandShellOptions(st.cfg.Workbench.CommandShell, loginenv.AvailableCommandShells())
 	curSig := ui.NewSignal(current)
-	ui.Select(curSig, options).Key(s.ID + "-select").
+	ui.SelectNamed(curSig, options, commandShellName).Key(s.ID + "-select").
 		Label(s.Title).
 		Style(style.Width(settingsSidePanelWidth)).
 		Disabled(disabled)
@@ -444,8 +444,7 @@ func (t commandShellControl) renderDisabled(st *SettingsState, s setting, disabl
 		if disabled || next == current {
 			return
 		}
-		pref := commandShellPreference(next)
-		commitSettingsControl(st, func(cfg *config.Config) { cfg.Workbench.CommandShell = pref })
+		commitSettingsControl(st, func(cfg *config.Config) { cfg.Workbench.CommandShell = next })
 	})
 }
 
@@ -453,39 +452,32 @@ func (t commandShellControl) reset(cfg *config.Config) {
 	cfg.Workbench.CommandShell = ""
 }
 
+// commandShellOptions 返回命令 shell 下拉的取值（"" 为自动）与当前选中值；当前偏好不可用时选自动。
 func commandShellOptions(current string, available []string) (options []string, selected string) {
-	autoLabel := locale.T("setPageAuto")
-	options, selected = []string{autoLabel}, autoLabel
+	options = []string{""}
 	for _, pref := range available {
-		var label string
 		switch pref {
-		case "git-bash":
-			label = "Git Bash"
-		case "pwsh":
-			label = "PowerShell 7"
-		case "powershell":
-			label = "Windows PowerShell"
-		default:
-			continue
-		}
-		options = append(options, label)
-		if pref == current {
-			selected = label
+		case "git-bash", "pwsh", "powershell":
+			options = append(options, pref)
+			if pref == current {
+				selected = pref
+			}
 		}
 	}
 	return options, selected
 }
 
-func commandShellPreference(label string) string {
-	switch label {
-	case "Git Bash":
-		return "git-bash"
-	case "PowerShell 7":
-		return "pwsh"
-	case "Windows PowerShell":
-		return "powershell"
+// commandShellName 返回命令 shell 取值的显示名。
+func commandShellName(pref string) string {
+	switch pref {
+	case "git-bash":
+		return "Git Bash"
+	case "pwsh":
+		return "PowerShell 7"
+	case "powershell":
+		return "Windows PowerShell"
 	}
-	return ""
+	return locale.T("setPageAuto")
 }
 
 type workbenchInjectDoc struct {

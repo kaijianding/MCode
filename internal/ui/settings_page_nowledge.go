@@ -15,12 +15,20 @@ import (
 const (
 	// nowledgeSpaceLoadTimeout 是「项目记忆空间」区块单次请求的上限：超时后显示错误并可重试。
 	nowledgeSpaceLoadTimeout = 15 * time.Second
-	// memorySpaceAutoChoice 是下拉框里「自动匹配」这一项的文案，也是它的取值。
+	// memorySpaceAutoChoice 是旧版下拉「自动匹配」的取值，applySpaceOverride 仍按清除覆盖处理。
 	memorySpaceAutoChoice = "自动匹配"
 )
 
 func memorySpaceAutoLabel() string {
 	return locale.T("setExtMemorySpaceAuto")
+}
+
+// memorySpaceOptionName 返回记忆空间下拉取值的显示名："" 显示为「自动匹配」。
+func memorySpaceOptionName(v string) string {
+	if v == "" {
+		return memorySpaceAutoLabel()
+	}
+	return v
 }
 
 func settingsMemoryBackend(st *SettingsState) string {
@@ -134,31 +142,31 @@ func renderExtensionsMemoryTab(st *SettingsState) {
 		ui.DynamicOn(func() memoryTabKey {
 			st.domainSignal(settingsDomainPage).Get()
 			st.domainSignal(settingsDomainCfg).Get()
-			currentFilter, showGlobal, projsToShow, scopeLabels, _, _ := extensionsScopeState(st)
+			currentFilter, showGlobal, projsToShow, scopeValues, scopeNames := extensionsScopeState(st)
 			return memoryTabKey{
 				filter:     currentFilter,
 				showGlobal: showGlobal,
 				showSpaces: memoryBackendNmem(st) && currentFilter != extensionsScopeGlobal,
 				projCount:  len(projsToShow),
-				scopes:     strings.Join(scopeLabels, "\x00"),
+				scopes:     fmt.Sprint(scopeValues, scopeNames),
 			}
 		}, func(memoryTabKey) {
 			type memoryScopeSnap struct {
-				currentFilter                string
-				showGlobal                   bool
-				projsToShow                  []Project
-				scopeLabels                  []string
-				labelToFilter, filterToLabel map[string]string
+				currentFilter string
+				showGlobal    bool
+				projsToShow   []Project
+				scopeValues   []string
+				scopeNames    map[string]string
 			}
 			snap := ui.Untrack(func() memoryScopeSnap {
-				cf, sg, ps, sl, ltf, ftl := extensionsScopeState(st)
-				return memoryScopeSnap{cf, sg, ps, sl, ltf, ftl}
+				cf, sg, ps, sv, sn := extensionsScopeState(st)
+				return memoryScopeSnap{cf, sg, ps, sv, sn}
 			})
-			currentFilter, showGlobal, projsToShow, scopeLabels, labelToFilter, filterToLabel := snap.currentFilter, snap.showGlobal, snap.projsToShow, snap.scopeLabels, snap.labelToFilter, snap.filterToLabel
+			currentFilter, showGlobal, projsToShow, scopeValues, scopeNames := snap.currentFilter, snap.showGlobal, snap.projsToShow, snap.scopeValues, snap.scopeNames
 			ui.Row().Key("memory-toolbar-row").
 				Style(style.Width(style.Fill), style.Align(style.Center)).
 				Children(func() {
-					renderExtensionsScopeSelect(st, "sel-memory-scope", currentFilter, scopeLabels, labelToFilter, filterToLabel)
+					renderExtensionsScopeSelect(st, "sel-memory-scope", currentFilter, scopeValues, scopeNames)
 				})
 			if showGlobal {
 				if rows := visibleSettingsRows(st, nowledgeSections[0], false); len(rows) > 0 {
@@ -325,7 +333,7 @@ func renderNowledgeSpaceList(st *SettingsState) {
 
 			syncNowledgeSpaceState(st, ps, client, projects, overrides)
 
-			currentFilter, _, filteredProjects, _, _, _ := extensionsScopeState(st)
+			currentFilter, _, filteredProjects, _, _ := extensionsScopeState(st)
 			if len(projects) > 0 {
 				projects = filteredProjects
 			}
@@ -461,12 +469,10 @@ func renderNowledgeSpaceRow(st *SettingsState, ps *nowledgeSpacePageState, index
 		subtitle = locale.T("setExtResolveFailed", "err", msg)
 	}
 
-	current := memorySpaceAutoLabel()
-	if override != "" {
-		current = override
-	}
+	// 下拉存空间名，"" 表示自动匹配。
+	current := override
 	options := make([]string, 0, len(ps.spaces)+1)
-	options = append(options, memorySpaceAutoLabel())
+	options = append(options, "")
 	for _, s := range ps.spaces {
 		options = append(options, s.Name)
 	}
@@ -492,7 +498,7 @@ func renderNowledgeSpaceRow(st *SettingsState, ps *nowledgeSpacePageState, index
 				Children(func() {
 					initial := current
 					curSig := ui.NewSignal(current)
-					ui.Select(curSig, options).Key(fmt.Sprintf("sel-rgfwhs-tmoxl-%d", index)).
+					ui.SelectNamed(curSig, options, memorySpaceOptionName).Key(fmt.Sprintf("sel-rgfwhs-tmoxl-%d", index)).
 						Label(locale.T("setExtMemorySpaceA11y", "name", p.Name)).
 						Style(style.Width(settingsFieldMediumWidth), style.MinWidth(96), style.MaxWidth(settingsFieldMediumWidth))
 					ui.Watch(curSig.Get, func(next, _ string) {

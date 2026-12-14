@@ -1008,11 +1008,22 @@ var automationRuntimeModeOptions = []automationRuntimeModeOption{
 	{LabelKey: "swmAutoPermFullAccess", Value: "fullAccess"},
 }
 
-// automationRuntimeModeLabel 把权限模式取值转成下拉文案；未知值回退到「跟随默认」。
-func automationRuntimeModeLabel(value string) string {
+// automationRuntimeModeValue 归一权限模式取值：旧值 autoAcceptEdits 视为 auto，未知值回退到「跟随默认」。
+func automationRuntimeModeValue(value string) string {
 	if value == "autoAcceptEdits" {
 		value = "auto"
 	}
+	for _, opt := range automationRuntimeModeOptions {
+		if opt.Value == value {
+			return value
+		}
+	}
+	return automationRuntimeModeOptions[0].Value
+}
+
+// automationRuntimeModeLabel 把权限模式取值转成下拉文案；未知值回退到「跟随默认」。
+func automationRuntimeModeLabel(value string) string {
+	value = automationRuntimeModeValue(value)
 	for _, opt := range automationRuntimeModeOptions {
 		if opt.Value == value {
 			return locale.T(opt.LabelKey)

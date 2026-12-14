@@ -999,8 +999,7 @@ func renderLiveMarkdown(s *chatState, m Message, optsFn func() *markdown.Options
 //     为避免打字机重播）：直接完整渲染，但仍保留末尾流式光标；
 //  3. 非流式消息：最近一条实时消息用 mdOpts，其余用 mdStaticOpts。
 //
-// 四处文本都包一层 findHighlightSource：查找条打开且本条命中时它会在源码层注入 <mark>，
-// 查找条关闭时原样返回、不扫描（字级高亮的来源见 chat_find.go）。
+// 正文挂 highlightChatFind 做会话内查找的字级高亮（见 chat_find.go）。
 func renderAssistantMarkdownDefault(s *chatState, m Message, isStreamingNow bool, lastLiveID string) bool {
 	key := "msg-body-" + m.ID
 	trackReveal := isStreamingNow || (lastLiveID != "" && m.ID == lastLiveID)
@@ -1020,17 +1019,18 @@ func renderAssistantMarkdownDefault(s *chatState, m Message, isStreamingNow bool
 				md = markdown.Stream(func() string {
 					txt := src.text.Get()
 					if src.done.Get() {
-						return findHighlightSource(s, m.ID, linkifyMessageText(s, txt))
+						return linkifyMessageText(s, txt)
 					}
-					return findHighlightSource(s, m.ID, txt+streamingCursor)
+					return txt + streamingCursor
 				}, src.done, opts)
 			} else {
-				md = markdown.Stream(findHighlightSource(s, m.ID, m.Text+streamingCursor), false, opts)
+				md = markdown.Stream(m.Text+streamingCursor, false, opts)
 			}
 			if src != nil && !src.done.Peek() {
 				watchStreamRevealSource(s, m, src)
 			}
 			md.Key(key)
+			highlightChatFind(s, m.ID, md.Element)
 			revealed = observeMarkdownReveal(s, m.ID, trackReveal, md)
 			firstMount = false
 			return
@@ -1042,12 +1042,13 @@ func renderAssistantMarkdownDefault(s *chatState, m Message, isStreamingNow bool
 		var md *markdown.ViewElement
 		if src != nil && !m.IsFinal {
 			md = markdown.View(func() string {
-				return findHighlightSource(s, m.ID, linkifyMessageText(s, src.text.Get()))
+				return linkifyMessageText(s, src.text.Get())
 			}, opts)
 		} else {
-			md = markdown.View(findHighlightSource(s, m.ID, linkifyMessageText(s, m.Text)), opts)
+			md = markdown.View(linkifyMessageText(s, m.Text), opts)
 		}
 		md.Key(key)
+		highlightChatFind(s, m.ID, md.Element)
 		revealed = observeMarkdownReveal(s, m.ID, trackReveal, md)
 		firstMount = false
 	})

@@ -639,19 +639,19 @@ func renderExtensionsMCPHeader(st *SettingsState, inStandaloneTab bool) {
 	header := ui.Row().Key("row-mcp-custom-header").Style(headerStyle)
 	header.Children(func() {
 		type scopeOptions struct {
-			currentFilter                string
-			labels                       []string
-			labelToFilter, filterToLabel map[string]string
+			currentFilter string
+			values        []string
+			names         map[string]string
 		}
 		// 扫描会发布范围信号。只有选项发生变化时才重建 Select，保留已打开的菜单。
 		options := ui.NewMemoFunc(func() *scopeOptions {
-			currentFilter, _, _, labels, labelToFilter, filterToLabel := extensionsScopeState(st)
-			return &scopeOptions{currentFilter, labels, labelToFilter, filterToLabel}
+			currentFilter, _, _, values, names := extensionsScopeState(st)
+			return &scopeOptions{currentFilter, values, names}
 		}, func(a, b *scopeOptions) bool {
-			return slices.Equal(a.labels, b.labels) && maps.Equal(a.labelToFilter, b.labelToFilter)
+			return slices.Equal(a.values, b.values) && maps.Equal(a.names, b.names)
 		})
 		ui.DynamicOn(options.Get, func(o *scopeOptions) {
-			renderExtensionsScopeSelect(st, "sel-mcp-scope", o.currentFilter, o.labels, o.labelToFilter, o.filterToLabel)
+			renderExtensionsScopeSelect(st, "sel-mcp-scope", o.currentFilter, o.values, o.names)
 		})
 		ui.Spacer()
 
@@ -695,7 +695,7 @@ func renderExtensionsMCPHeader(st *SettingsState, inStandaloneTab bool) {
 func renderExtensionsMCPContent(st *SettingsState, snap mcpSnapshot) {
 	uiSt, allServers := snap.uiSt, snap.servers
 
-	currentFilter, showGlobal, projsToShow, _, _, _ := extensionsScopeState(st)
+	currentFilter, showGlobal, projsToShow, _, _ := extensionsScopeState(st)
 	for _, p := range projsToShow {
 		st.ensureProjectAgentConf(p.Path)
 	}

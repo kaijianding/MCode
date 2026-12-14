@@ -723,22 +723,22 @@ func saveMagpieMatrixFamily(st *SettingsState, agent string, gateway magpieMatri
 // renderMagpieAgentDefaultPicker 画某 agent 的默认模型选择器：自动或手选某个端点的模型。
 func renderMagpieAgentDefaultPicker(st *SettingsState, agent string, endpoints []PiMagpieEndpoint, setting AgentMagpieSetting) {
 	rows := magpieEnabledRows(nil, endpoints)
-	labels := []string{locale.T("setExtAuto")}
+	// 下拉存「端点 ID\x00模型 ID」，"" 表示自动；显示名同名也不会选错。
+	values := []string{""}
+	names := map[string]string{"": locale.T("setExtAuto")}
 	for _, row := range rows {
 		name := row.ModelName
 		if len(endpoints) > 1 {
 			name += " · " + agentMagpieEndpointName(row.Endpoint)
 		}
-		labels = append(labels, name)
+		v := row.Endpoint.ID + "\x00" + row.EndpointModelID
+		values = append(values, v)
+		names[v] = name
 	}
-	selected := labels[0]
-	endpointID, modelID, manual := agentMagpieEffectiveDefault(setting)
-	if manual {
-		for i, row := range rows {
-			if row.Endpoint.ID == endpointID && row.EndpointModelID == modelID {
-				selected = labels[i+1]
-				break
-			}
+	selected := ""
+	if endpointID, modelID, manual := agentMagpieEffectiveDefault(setting); manual {
+		if v := endpointID + "\x00" + modelID; slices.Contains(values, v) {
+			selected = v
 		}
 	}
 	pickSig := ui.NewSignal(selected)
@@ -747,7 +747,7 @@ func renderMagpieAgentDefaultPicker(st *SettingsState, agent string, endpoints [
 		Children(func() {
 			ui.Text(locale.T("setExtDefaultModel")).
 				Style(s.FontSize(uiFontBind(TypeFootnote)), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-			ui.Select(pickSig, labels).Key("magpie-default-select-"+agent).
+			ui.SelectNamed(pickSig, values, func(v string) string { return names[v] }).Key("magpie-default-select-"+agent).
 				Label(locale.T("setExtSelectDefaultModel")).
 				Style(s.Width(260), s.Height(RowHeight))
 			mounted := false
@@ -759,15 +759,12 @@ func renderMagpieAgentDefaultPicker(st *SettingsState, agent string, endpoints [
 				if sel == selected {
 					return
 				}
-				if sel == labels[0] {
+				if sel == "" {
 					st.setAgentMagpieDefault(agent, "", "")
 					return
 				}
-				for i, row := range rows {
-					if sel == labels[i+1] {
-						st.setAgentMagpieDefault(agent, row.Endpoint.ID, row.EndpointModelID)
-						break
-					}
+				if endpointID, modelID, ok := strings.Cut(sel, "\x00"); ok {
+					st.setAgentMagpieDefault(agent, endpointID, modelID)
 				}
 			})
 		})

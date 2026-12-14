@@ -231,21 +231,21 @@ func TestSettingsWorkbenchCommandShellOptions(t *testing.T) {
 		options   []string
 		selected  string
 	}{
-		{"pwsh", nil, []string{"自动"}, "自动"},
-		{"pwsh", []string{"git-bash", "powershell"}, []string{"自动", "Git Bash", "Windows PowerShell"}, "自动"},
-		{"pwsh", []string{"git-bash", "pwsh", "powershell"}, []string{"自动", "Git Bash", "PowerShell 7", "Windows PowerShell"}, "PowerShell 7"},
-		{"", []string{"powershell"}, []string{"自动", "Windows PowerShell"}, "自动"},
+		{"pwsh", nil, []string{""}, ""},
+		{"pwsh", []string{"git-bash", "powershell"}, []string{"", "git-bash", "powershell"}, ""},
+		{"pwsh", []string{"git-bash", "pwsh", "powershell", "zsh"}, []string{"", "git-bash", "pwsh", "powershell"}, "pwsh"},
+		{"", []string{"powershell"}, []string{"", "powershell"}, ""},
 	} {
 		options, selected := commandShellOptions(tc.current, tc.available)
 		if !slices.Equal(options, tc.options) || selected != tc.selected {
 			t.Errorf("偏好 %q，可用 %q：得到 %q %q，期望 %q %q", tc.current, tc.available, options, selected, tc.options, tc.selected)
 		}
 	}
-	for _, tc := range []struct{ label, pref string }{
-		{"自动", ""}, {"Git Bash", "git-bash"}, {"PowerShell 7", "pwsh"}, {"Windows PowerShell", "powershell"},
+	for _, tc := range []struct{ pref, label string }{
+		{"", "自动"}, {"git-bash", "Git Bash"}, {"pwsh", "PowerShell 7"}, {"powershell", "Windows PowerShell"},
 	} {
-		if got := commandShellPreference(tc.label); got != tc.pref {
-			t.Errorf("选项 %q 保存为 %q，期望 %q", tc.label, got, tc.pref)
+		if got := commandShellName(tc.pref); got != tc.label {
+			t.Errorf("取值 %q 显示为 %q，期望 %q", tc.pref, got, tc.label)
 		}
 	}
 	cfg := config.Defaults()
