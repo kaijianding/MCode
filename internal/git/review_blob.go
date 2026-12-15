@@ -143,6 +143,59 @@ func (r *Runner) ReviewFiles(ctx context.Context, root, base, head string, untra
 		}
 		stat := numstat[f.Path]
 		f.Binary, f.Additions, f.Deletions = stat.Binary, max(stat.Additions, 0), max(stat.Deletions, 0)
+		// 子模块记录不是 blob，不能把 commit 的正文当作文件内容。
+		f.Missing = fields[0] == ":160000" || fields[1] == "160000"
+		files = append(files, f)
+	}
+	if err := r.fillReviewSizes(ctx, root, readEnv, files); err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		missingBlob = missingBlob || f.Missing
+	}
+	if statErr != nil && !missingBlob {
+		return nil, statErr
+	}
+	return files, nil
+}
+
+// fillReviewSizes 用一次 cat-file --batch-check 回填各文件两侧的对象大小；缺失对象标记 Missing。
+func (r *Runner) fillReviewSizes(ctx context.Context, root string, readEnv []string, files []ReviewBlobFile) error {
+	var in bytes.Buffer
+	seen := make(map[string]bool)
+	for _, f := range files {
+		for _, h := range []string{f.OldHash, f.NewHash} {
+			if h != "" && !seen[h] {
+				seen[h] = true
+				in.WriteString(h + "\n")
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	sizes := make(map[string]int64, len(seen))
+	out, err := r.runWithStdin(ctx, root, readEnv, in.Bytes(), "cat-file", "--batch-check=%(objectname) %(objectsize)")
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// 与逐个读取时一致：读取失败的对象按缺失处理。
+		out = nil
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		name, size, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok || size == "missing" {
+			continue
+		}
+		n, e := strconv.ParseInt(size, 10, 64)
+		if e != nil {
+			return e
+		}
+		sizes[name] = n
+	}
+	for i := range files {
+		f := &files[i]
 		for _, side := range []struct {
 			hash string
 			size *int64
@@ -150,34 +203,18 @@ func (r *Runner) ReviewFiles(ctx context.Context, root, base, head string, untra
 			if side.hash == "" {
 				continue
 			}
-			size, e := r.run(ctx, root, readEnv, "cat-file", "-s", side.hash)
-			if e != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
+			n, ok := sizes[side.hash]
+			if !ok {
 				f.Missing = true
 				continue
-			}
-			n, e := strconv.ParseInt(strings.TrimSpace(string(size)), 10, 64)
-			if e != nil {
-				return nil, e
 			}
 			*side.size = n
 			if n > ReviewMaxTextBytes {
 				f.TooLarge = true
 			}
 		}
-		// 子模块记录不是 blob，不能把 commit 的正文当作文件内容。
-		if fields[0] == ":160000" || fields[1] == "160000" {
-			f.Missing = true
-		}
-		files = append(files, f)
-		missingBlob = missingBlob || f.Missing
 	}
-	if statErr != nil && !missingBlob {
-		return nil, statErr
-	}
-	return files, nil
+	return nil
 }
 
 // ReviewTexts 按需读取固定 blob；任一侧不可用时清空两侧，不返回片段冒充全文。
