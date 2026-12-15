@@ -3,6 +3,7 @@ package mcodeui
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -514,5 +515,125 @@ func TestComposerPRBarUsesDesignTokens(t *testing.T) {
 	text, disabled, _ := composerPRPrimaryButtonSpec(git.PRThreadState{Number: 1, Dirty: true, LocalCommits: 2})
 	if text != "有未提交的改动" || !disabled {
 		t.Fatalf("Dirty spec = (%q, %v)", text, disabled)
+	}
+}
+
+func TestComposerAttachedTrayPlanAndPRStackedCleanly(t *testing.T) {
+	for _, vp := range []struct {
+		name string
+		w, h float32
+	}{
+		{name: "wide", w: 1000, h: 700},
+		{name: "narrow", w: 520, h: 700},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			testenv.TempHome(t)
+			t.Cleanup(waitUIStateWrites)
+			setAppReduceMotion(t, true)
+			resetArchivePageStateForTest()
+
+			fake := newComposerPRFlowFake()
+			fake.setPRState("t1", git.PRThreadState{
+				Number:       34,
+				LocalCommits: 1,
+				CrossRepo:    true,
+			}, true, nil)
+
+			s := newChatState(fake)
+			t.Cleanup(s.close)
+			thread := Thread{ID: "t1", ProjectID: "p1", Title: "审查 PR #34"}
+			s.mu.Lock()
+			s.projects = []Project{{ID: "p1", Name: "项目1", Path: "/repo"}}
+			s.threads = []Thread{thread}
+			s.threadsByProj = map[string][]Thread{"p1": {thread}}
+			s.selectedThreadID = "t1"
+			s.messages = []Message{
+				{ID: "m1", Role: "user", Text: "开始", TurnIndex: 1},
+				{ID: "m2", Role: "tool", ToolName: "todowrite", TurnIndex: 1, ToolInput: planBarThreeSteps},
+			}
+			s.messagesRev++
+			s.mu.Unlock()
+
+			tt := ui.NewTesterWith(func() {
+				c := ui.Current()
+				s.bindUIContext(c)
+				ui.Column().Key("composer-tray-test-root").Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.End)).Children(func() {
+					renderComposer(s)
+				})
+			}, vp.w, vp.h, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt.Frame()
+			waitComposerPRLoaded(t, tt, s, "t1")
+
+			prHead, ok := tt.Find("PR #34")
+			if !ok {
+				t.Fatalf("找不到 PR #34 行: %v", tt.Texts())
+			}
+			planHead, ok := tt.Find("待办进度 1/3")
+			if !ok {
+				t.Fatalf("找不到待办进度行: %v", tt.Texts())
+			}
+			card, ok := tt.Find("消息输入框")
+			if !ok {
+				t.Fatalf("找不到输入卡片: %v", tt.Texts())
+			}
+
+			// 复合托盘内的 PR 行、待办行与输入卡片左右轴一致，消除阶梯错位。
+			if math.Abs(float64(prHead.W-planHead.W)) > 0.5 || math.Abs(float64(prHead.X-planHead.X)) > 0.5 {
+				t.Fatalf("PR 行与待办行应同宽左对齐: pr=%+v plan=%+v", prHead, planHead)
+			}
+			if prHead.X < card.X-0.5 || prHead.X > card.X+Hairline+0.5 || card.W-prHead.W > 2*Hairline+0.5 {
+				t.Fatalf("托盘条应与输入卡片对齐: pr=%+v card=%+v", prHead, card)
+			}
+
+			// 纵向严格顺序：PR 行（上）→ 1px 分隔线 → 待办行（下）→ 输入卡片（底），零重叠。
+			if prHead.Y+prHead.H > planHead.Y+0.5 || planHead.Y-(prHead.Y+prHead.H) > Hairline+1 {
+				t.Fatalf("PR 行与待办行纵向衔接有误: pr=%+v plan=%+v", prHead, planHead)
+			}
+			if planHead.Y+planHead.H > card.Y+0.5 || card.Y-(planHead.Y+planHead.H) > Hairline+1 {
+				t.Fatalf("待办行与输入卡片纵向衔接有误: plan=%+v card=%+v", planHead, card)
+			}
+
+			// PR 行内元素横向不重叠。
+			numRect, ok := tt.Find("#34")
+			if !ok {
+				t.Fatalf("找不到 #34: %v", tt.Texts())
+			}
+			forkRect, ok := tt.Find("Fork")
+			if !ok {
+				t.Fatalf("找不到 Fork: %v", tt.Texts())
+			}
+			mergeBtn, ok := tt.Find("合并")
+			if !ok {
+				t.Fatalf("找不到合并按钮: %v", tt.Texts())
+			}
+			assertNoHorizOverlap(t, "#34", numRect, "Fork", forkRect)
+			assertNoHorizOverlap(t, "Fork", forkRect, "合并", mergeBtn)
+
+			// 展开待办条后 PR 行仍在最上方，且展开行不覆盖 PR 行或输入卡片。
+			clickText(t, tt, "待办进度 1/3")
+			tt.Advance(DurBase + 60*time.Millisecond)
+			thirdRect, ok := tt.Find("第三步")
+			if !ok {
+				t.Fatalf("展开待办条后应看到第三步: %v", tt.Texts())
+			}
+			prAfter, _ := tt.Find("PR #34")
+			planAfter, _ := tt.Find("待办进度 1/3")
+			cardAfter, _ := tt.Find("消息输入框")
+			if prAfter.Y+prAfter.H > planAfter.Y+0.5 {
+				t.Fatalf("展开待办后 PR 行应仍在待办行之上: pr=%+v plan=%+v", prAfter, planAfter)
+			}
+			if thirdRect.Y < planAfter.Y+planAfter.H-0.5 || thirdRect.Y+thirdRect.H > cardAfter.Y+0.5 {
+				t.Fatalf("展开待办项应在待办头与输入卡片之间: third=%+v plan=%+v card=%+v", thirdRect, planAfter, cardAfter)
+			}
+
+			// 点击 PR 条合并按钮仍正常弹出确认浮层。
+			clickText(t, tt, "合并")
+			tt.Frame()
+			if !hasText(tt, "合并 PR #34") || !hasText(tt, "确认合并") {
+				t.Fatalf("点击合并按钮应弹出确认浮层: %v", tt.Texts())
+			}
+
+			assertReactiveClean(t, tt, "/composer.go:", "composer_pr_bar.go", "composer_plan_pill.go")
+		})
 	}
 }

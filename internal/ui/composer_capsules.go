@@ -33,6 +33,7 @@ type composerCapsule struct {
 	Tooltip  string                 // 指针悬停提示，空串表示没有
 	Icon     *ui.SVG                // 12pt 前导图标
 	Text     string                 // 单行正文，超长截断（或 TextFunc/TextTick 非空时存稳定结构文案）
+	Spans    []ui.Span              // 可选的多段富文本（用于给 +N / −D 上语义色）；优先于 Text，但 Text 仍保留给指纹与兜底
 	TextFunc func() string          // 可选的动态正文函数；非 nil 时由 ui.Text 直接订阅，避免整枚胶囊随秒级计时重建
 	TextTick func(time.Time) string // 可选的按秒计时正文函数；挂载后由胶囊内部订阅秒级时钟
 	MaxWidth float32                // 正文最大宽度，0 表示不限制
@@ -78,7 +79,7 @@ func renderComposerCapsuleRowStore(s *chatState, capsules func() []composerCapsu
 // renderComposerCapsule 渲染单枚胶囊：图标 + 单行正文 + 可选的关闭按钮，
 // 以及可选的锚定浮层（浮层只在 open 为真时构建）。
 func renderComposerCapsule(s *chatState, capsule composerCapsule) {
-	if capsule.Key == "" || (capsule.Text == "" && capsule.TextFunc == nil && capsule.TextTick == nil) {
+	if capsule.Key == "" || (capsule.Text == "" && len(capsule.Spans) == 0 && capsule.TextFunc == nil && capsule.TextTick == nil) {
 		return
 	}
 	ui.ForStore([]composerCapsule{capsule}, func(c composerCapsule) string { return c.Key }, func(c *ui.Store[composerCapsule]) {
@@ -88,7 +89,7 @@ func renderComposerCapsule(s *chatState, capsule composerCapsule) {
 
 func renderComposerCapsuleStore(s *chatState, capsule *ui.Store[composerCapsule]) {
 	initial := capsule.Peek()
-	if initial.Key == "" || (initial.Text == "" && initial.TextFunc == nil && initial.TextTick == nil) {
+	if initial.Key == "" || (initial.Text == "" && len(initial.Spans) == 0 && initial.TextFunc == nil && initial.TextTick == nil) {
 		return
 	}
 	if composerCapsuleMountHook != nil {
@@ -147,6 +148,7 @@ func renderComposerCapsuleStore(s *chatState, capsule *ui.Store[composerCapsule]
 				})
 				textStyle := style.Of(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.SingleLine(true))
 				hasTick := capsule.Select(func(c *composerCapsule) bool { return c.TextTick != nil })
+				hasSpans := capsule.Select(func(c *composerCapsule) bool { return len(c.Spans) > 0 })
 				hasTextFunc := capsule.Select(func(c *composerCapsule) bool { return c.TextFunc != nil })
 				staticText := capsule.Select(func(c *composerCapsule) string { return c.Text })
 				ui.Show(hasTick.Get, func() {
@@ -159,12 +161,18 @@ func renderComposerCapsuleStore(s *chatState, capsule *ui.Store[composerCapsule]
 						return cur.Text
 					}).Style(textStyle)
 				}, func() {
-					ui.Text(func() string {
-						if hasTextFunc.Get() {
-							return capsule.Get().TextFunc()
-						}
-						return staticText.Get()
-					}).Style(textStyle)
+					ui.Show(hasSpans.Get, func() {
+						ui.Spans(func() []ui.Span {
+							return capsule.Get().Spans
+						}).Style(textStyle)
+					}, func() {
+						ui.Text(func() string {
+							if hasTextFunc.Get() {
+								return capsule.Get().TextFunc()
+							}
+							return staticText.Get()
+						}).Style(textStyle)
+					})
 				})
 				hasDismiss := capsule.Select(func(c *composerCapsule) bool { return c.OnDismiss != nil })
 				ui.Show(hasDismiss.Get, func() {
@@ -395,6 +403,7 @@ func composerRunningChangesCapsule(s *chatState, threadID string) (composerCapsu
 		Tooltip: locale.T("cmpCapsuleViewTurnChanges"),
 		Icon:    IconFileDiff(),
 		Text:    summary.text(),
+		Spans:   summary.spans(),
 		OnClick: func() { s.toggleDiffPanel() },
 	}, true
 }
@@ -413,4 +422,27 @@ func (summary turnFileChangeSummary) text() string {
 		text += fmt.Sprintf(" −%d", summary.Dels)
 	}
 	return text
+}
+
+// spans 返回改动胶囊的多段富文本：统计就绪时给 +N / −D 上语义色与等宽数字，未就绪返回 nil 回退到 Text。
+func (summary turnFileChangeSummary) spans() []ui.Span {
+	if !summary.StatsReady {
+		return nil
+	}
+	spans := []ui.Span{
+		{Text: locale.T("cmpFilesCount", "count", summary.Files)},
+	}
+	if summary.Adds > 0 {
+		spans = append(spans, ui.Span{
+			Text:  fmt.Sprintf(" +%d", summary.Adds),
+			Style: style.Of(style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(style.Palette.Success)),
+		})
+	}
+	if summary.Dels > 0 {
+		spans = append(spans, ui.Span{
+			Text:  fmt.Sprintf(" −%d", summary.Dels),
+			Style: style.Of(style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(style.Palette.Danger)),
+		})
+	}
+	return spans
 }

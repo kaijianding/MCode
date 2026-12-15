@@ -517,9 +517,9 @@ func composerPRPrimaryButtonSpec(state git.PRThreadState) (text string, disabled
 		return locale.T("cmpPRDirtyChanges"), true, ButtonSecondary
 	}
 	if state.LocalCommits > 0 && !state.CrossRepo {
-		return locale.T("cmpPRPushAndMerge"), false, ButtonPrimary
+		return locale.T("cmpPRPushAndMerge"), false, ButtonSecondary
 	}
-	return locale.T("cmpPRMerge"), false, ButtonPrimary
+	return locale.T("cmpPRMerge"), false, ButtonSecondary
 }
 
 func composerPRStepLabel(stepKey string) string {
@@ -531,13 +531,19 @@ func composerPRStepLabel(stepKey string) string {
 	return stepKey
 }
 
-// renderComposerPRBar 在输入卡片正上方渲染 PR 会话条：显示 PR 状态、合并确认浮层以及四步合并进度与重试。
-func renderComposerPRBar(s *chatState, threadID string) {
+type composerPRBarHandle struct {
+	visible *ui.Memo[bool]
+	render  func()
+}
+
+// setupComposerPRBar 构造 PR 会话条的可见信号与扁平内段渲染函数，供复合停靠容器拼接；
+// 内部包含合并确认浮层以及四步合并进度与重试。
+func setupComposerPRBar(s *chatState, threadID string) composerPRBarHandle {
 	if s == nil || s.embeddedBee || threadID == "" {
-		return
+		return composerPRBarHandle{visible: ui.NewMemo(func() bool { return false }), render: func() {}}
 	}
 	if _, ok := s.client.(gitPRFlowClient); !ok {
-		return
+		return composerPRBarHandle{visible: ui.NewMemo(func() bool { return false }), render: func() {}}
 	}
 
 	v := &s.composerView
@@ -606,25 +612,28 @@ func renderComposerPRBar(s *chatState, threadID string) {
 	})
 
 	collapseMotion := motionCollapse()
-	ui.Show(visibleMemo, func() {
-		wrap := ui.Column().Key("composer-pr-bar").
-			Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(0, Space4), style.Margin(0, 0, -(Space3+planBarOverlap), 0), style.Overflow(style.Clip), collapseMotion)
-		wrap.Children(func() {
-			ui.Column().Key("composer-pr-bar-strip").
-				Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(0, 0, planBarOverlap, 0), style.BorderWidth(Hairline), style.BorderWidth(Hairline, Hairline, 0, Hairline), style.BorderColor(style.Palette.Border), style.Background(func() style.Color { return buttonOverlay(ThemeSurface(), ThemeOverlayHover()) }), style.Radius(RadiusLG, RadiusLG, 0, 0)).
-				Children(func() {
-					modeMemo := ui.NewMemo(func() bool {
-						snap := prSig.Get()
-						return snap.merging || snap.mergeErr != ""
+	render := func() {
+		ui.Show(visibleMemo, func() {
+			wrap := ui.Column().Key("composer-pr-bar").
+				Style(style.Width(style.Fill), style.NoShrink(true), style.Overflow(style.Clip), collapseMotion)
+			wrap.Children(func() {
+				ui.Column().Key("composer-pr-bar-strip").
+					Style(style.Width(style.Fill), style.NoShrink(true)).
+					Children(func() {
+						modeMemo := ui.NewMemo(func() bool {
+							snap := prSig.Get()
+							return snap.merging || snap.mergeErr != ""
+						})
+						ui.Show(modeMemo, func() {
+							renderComposerPRFlowBar(s, threadID, prSig)
+						}, func() {
+							renderComposerPRIdleBar(s, threadID)
+						})
 					})
-					ui.Show(modeMemo, func() {
-						renderComposerPRFlowBar(s, threadID, prSig)
-					}, func() {
-						renderComposerPRIdleBar(s, threadID)
-					})
-				})
+			})
 		})
-	})
+	}
+	return composerPRBarHandle{visible: visibleMemo, render: render}
 }
 
 func renderComposerPRIdleBar(s *chatState, threadID string) {
@@ -634,7 +643,7 @@ func renderComposerPRIdleBar(s *chatState, threadID string) {
 
 	ui.Row().Key("composer-pr-bar-head").
 		Label(func() string { return fmt.Sprintf("PR #%d", snap().state.Number) }).
-		Style(style.Width(style.Fill), style.Height(ControlLG), style.Padding(0, Space3, 0, Space4), style.Gap(Space2), style.Align(style.Center)).
+		Style(style.Width(style.Fill), style.Height(ControlLG), style.Padding(0, Space4), style.Gap(Space2), style.Align(style.Center)).
 		Children(func() {
 			ui.Row().Key("composer-pr-bar-left").
 				Style(style.Grow(1), style.MinWidth(0), style.Gap(Space2), style.Align(style.Center)).
@@ -642,24 +651,24 @@ func renderComposerPRIdleBar(s *chatState, threadID string) {
 					if composerPRIdleRenderHook != nil {
 						composerPRIdleRenderHook()
 					}
-					ui.Icon(IconGitPullRequest()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Accent))
+					ui.Icon(IconGitPullRequest()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.Accent), style.NoShrink(true))
 					ui.Text(func() string {
 						return fmt.Sprintf("#%d", snap().state.Number)
 					}).
-						Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true))
 					ui.Show(func() bool { return snap().state.LocalCommits > 0 }, func() {
 						ui.Row().
-							Style(style.Padding(Space0, Space2), style.Radius(RadiusPill), style.Background(style.Palette.Accent.Alpha(0.12)), style.NoShrink(true)).
+							Style(style.Padding(Space0, Space2), style.Radius(RadiusSM), style.Background(style.Palette.Text.Alpha(0.08)), style.NoShrink(true)).
 							Children(func() {
 								ui.Text(func() string {
 									return locale.T("cmpPRLocalCommitsBadge", "count", snap().state.LocalCommits)
 								}).
-									Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Accent), style.SingleLine(true))
+									Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 							})
 					})
 					ui.Show(func() bool { return snap().state.CrossRepo }, func() {
 						ui.Row().
-							Style(style.Padding(Space0, Space2), style.Radius(RadiusPill), style.Background(style.Palette.Warning.Alpha(0.12)), style.NoShrink(true)).
+							Style(style.Padding(Space0, Space2), style.Radius(RadiusSM), style.Background(style.Palette.Warning.Alpha(0.14)), style.NoShrink(true)).
 							Children(func() {
 								ui.Text("Fork").
 									Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Warning), style.SingleLine(true))
@@ -672,33 +681,33 @@ func renderComposerPRIdleBar(s *chatState, threadID string) {
 				return text
 			}
 			isDirty := func() bool { return snap().state.Dirty }
-			windowActive := ui.Current().WindowActive()
+			enabled := func() bool { return !isDirty() }
 			mergeBtn := ui.ButtonBase().Key("composer-pr-merge-btn").
 				Label(buttonText).Disabled(isDirty).
 				Style(
 					style.Height(ControlSM),
 					style.Radius(RadiusSM),
 					style.Padding(0, Space3),
+					style.Gap(Space1),
 					style.Align(style.Center),
+					style.NoShrink(true),
+					style.Background(style.Palette.Text.Alpha(0.07)),
+					style.BorderWidth(Hairline),
+					style.BorderColor(style.Palette.Border),
 					style.TextColor(func() style.Color {
-						_, off, variant := composerPRPrimaryButtonSpec(snap().state)
-						return buttonForeground(variant, false, off, ThemePrimaryText(), ThemeSecondaryText(), ThemeTertiaryText(), ThemeOnAccent(), ThemeDanger())
-					}),
-					style.Background(func() style.Color {
-						_, off, variant := composerPRPrimaryButtonSpec(snap().state)
-						if off {
-							return style.Transparent
+						if isDirty() {
+							return ThemeTertiaryText()
 						}
-						colors := buttonColors{accent: ThemeAccent(), accentHover: ThemeAccentHover(), accentPressed: ThemeAccentPressed()}
-						return buttonBackground(variant, false, windowActive.Get(), 0, 0, colors)
+						return ThemePrimaryText()
 					}),
-					style.Hover(style.Background(style.Palette.AccentHover)),
-					style.Pressed(style.Background(style.Palette.AccentPressed)),
-					composerPressStyle(true),
+					style.When(enabled, style.Of(
+						style.Hover(style.Background(style.Palette.Text.Alpha(0.12))),
+						style.Pressed(style.Background(style.Palette.Text.Alpha(0.16))),
+					)),
+					composerPressStyleBind(enabled),
 					style.When(isDirty, style.Of(
 						style.Background(style.Transparent),
-						style.BorderWidth(Hairline),
-						style.BorderColor(style.Palette.Border),
+						style.BorderColor(style.Palette.Text.Alpha(0.10)),
 					)),
 					motionStyle(buttonMotionStyle),
 				).OnClick(func() {
@@ -708,7 +717,19 @@ func renderComposerPRIdleBar(s *chatState, threadID string) {
 			})
 			focusRing(mergeBtn)
 			mergeBtn.Children(func() {
-				ui.Text(buttonText).Style(style.FontSize(uiFontBind(TypeFootnote)))
+				ui.Show(enabled, func() {
+					ui.Icon(IconMerge()).Style(
+						style.Width(composerCapsuleIconSize),
+						style.Height(composerCapsuleIconSize),
+						style.TextColor(style.Palette.Accent),
+						style.NoShrink(true),
+					)
+				})
+				ui.Text(buttonText).Style(
+					style.FontSize(uiFontBind(TypeFootnote)),
+					style.FontWeight(500),
+					style.SingleLine(true),
+				)
 			})
 
 			anchoredPopover(mergeBtn, anchoredPopoverProps{
@@ -740,7 +761,7 @@ func renderComposerPRMergePopover(s *chatState, threadID string) {
 						Style(style.FontSize(uiFontBind(TypeHeading)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
 					ui.Show(func() bool { return prSig.Get().state.CrossRepo }, func() {
 						ui.Row().Key("composer-pr-merge-popover-fork").
-							Style(style.Padding(Space0, Space2), style.Radius(RadiusPill), style.Background(style.Palette.Warning.Alpha(0.12))).
+							Style(style.Padding(Space0, Space2), style.Radius(RadiusSM), style.Background(style.Palette.Warning.Alpha(0.14))).
 							Children(func() {
 								ui.Text("Fork").
 									Style(style.FontSize(uiFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Warning), style.SingleLine(true))
@@ -863,7 +884,7 @@ func renderComposerPRFlowBar(s *chatState, threadID string, prSig *ui.Signal[com
 	})
 
 	ui.Column().
-		Style(style.Width(style.Fill), style.Padding(Space2, Space3, Space2, Space4), style.Gap(Space2)).
+		Style(style.Width(style.Fill), style.Padding(Space2, Space4), style.Gap(Space2)).
 		Children(func() {
 			ui.Row().Key("composer-pr-flow-steps").
 				Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(Space2)).

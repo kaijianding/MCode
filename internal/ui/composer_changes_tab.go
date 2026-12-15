@@ -391,8 +391,8 @@ func renderThreadChangesTabButton(s *chatState, stats func() threadChangeStatsSn
 		})
 	tabStyle := style.Of(
 		style.Height(ControlSM),
-		style.Radius(RadiusLG),
-		style.Padding(Space0, Space3),
+		style.Radius(RadiusPill),
+		style.Padding(0, Space3),
 		style.BorderWidth(Hairline),
 		style.BorderColor(style.Palette.Border),
 		composerPressStyle(true),
@@ -402,28 +402,31 @@ func renderThreadChangesTabButton(s *chatState, stats func() threadChangeStatsSn
 	} else {
 		tab.Style(tabStyle, composerHoverBgStyle(false, false))
 	}
+	focusRing(tab)
 	tab.Children(func() {
 		if floating {
-			composerFloatingOverlay("composer-changes-tab-hover", RadiusLG, nil)
+			composerFloatingOverlay("composer-changes-tab-hover", RadiusPill, nil)
 		}
 		ui.Row().Key("composer-changes-tab-content").
-			Style(style.Gap(Space2), style.Align(style.Center)).
+			Style(style.Gap(composerCapsuleGap), style.Align(style.Center)).
 			Children(func() {
+				ui.Icon(IconFileDiff()).
+					Style(style.Width(composerCapsuleIconSize), style.Height(composerCapsuleIconSize), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				ui.Text(func() string {
 					return locale.T("cmpFilesCount", "count", stats().files)
 				}).
-					Style(style.FontSize(scaledFontBind(TypeCaption)), style.TextColor(style.Palette.Text))
+					Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.Text), style.SingleLine(true))
 				ui.Show(func() bool { return stats().add > 0 }, func() {
 					ui.Text(func() string {
 						return fmt.Sprintf("+%d", stats().add)
 					}).
-						Style(style.FontSize(scaledFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Success))
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(style.Palette.Success), style.SingleLine(true))
 				})
 				ui.Show(func() bool { return stats().del > 0 }, func() {
 					ui.Text(func() string {
 						return fmt.Sprintf("-%d", stats().del)
 					}).
-						Style(style.FontSize(scaledFontBind(TypeCaption)), style.FontWeight(500), style.TextColor(style.Palette.Danger))
+						Style(style.FontSize(uiFontBind(TypeFootnote)), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(style.Palette.Danger), style.SingleLine(true))
 				})
 			})
 	})

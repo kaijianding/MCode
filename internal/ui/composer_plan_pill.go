@@ -467,8 +467,6 @@ func buildPlanOpItem(m Message) planOpItem {
 }
 
 const (
-	// planBarOverlap 是待办条被输入卡片盖住的高度：条像从卡片后面露出来。
-	planBarOverlap float32 = 8
 	// planBarListMaxHeight 是展开清单的最大高度，超出部分滚动。
 	planBarListMaxHeight float32 = 154
 	// planBarFadeHeight 是清单滚动区上下渐隐遮罩的高度。
@@ -476,6 +474,11 @@ const (
 	// planBarDoneHold 是全部完成后条停留的时间，之后收起消失。
 	planBarDoneHold = 2400 * time.Millisecond
 )
+
+// composerAttachedTrayBg 返回输入卡片上方依附区的柔和阶梯底色，与输入编辑区形成层次区分。
+func composerAttachedTrayBg() style.Color {
+	return buttonOverlay(ThemeComposerBackground(), ThemeOverlayHover())
+}
 
 // resetPlanBar 把待办条的展开、停留与行展开状态复位（条消失或换会话时调用）。
 func (v *composerViewState) resetPlanBar() {
@@ -537,15 +540,19 @@ func planPillSnapEqual(a, b planPillSnap) bool {
 	return true
 }
 
-// renderComposerPlanBar 在输入卡片正上方渲染待办条：清单没做完时常驻；
-// 可见的清单变成全部完成后，条显示「全部完成」停留 planBarDoneHold 再收起。
-// 打开线程时清单本来就已全部完成的不显示。
-func renderComposerPlanBar(s *chatState, threadID string) {
+type composerPlanBarHandle struct {
+	visible *ui.Signal[bool]
+	render  func()
+}
+
+// setupComposerPlanBar 构造待办条的可见信号与扁平内段渲染函数，供复合停靠容器拼接；
+// 清单没做完时常驻，可见清单变成全部完成后停留 planBarDoneHold 再收起，打开时已全部完成则不显示。
+func setupComposerPlanBar(s *chatState, threadID string) composerPlanBarHandle {
 	// 浮动面板里的子代理输入框空间太小，不显示待办条。
-	c := ui.Current()
 	if s == nil || s.embeddedBee {
-		return
+		return composerPlanBarHandle{visible: ui.NewSignal(false), render: func() {}}
 	}
+	c := ui.Current()
 	var openSig *ui.Signal[bool]
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if s.composerView.planPillOpen {
@@ -626,45 +633,72 @@ func renderComposerPlanBar(s *chatState, threadID string) {
 		}
 	})
 
-	// 负下边距抵掉列间距并让输入卡片盖住条的最后 planBarOverlap；收起过程中收到只抵间距并淡出。
 	wrapMotion := motionTransition(ui.Transition{
 		Animation: ui.Animation{Duration: DurBase, Ease: motionEaseStandard},
 		Opacity:   true,
 	}, style.Attr{}, style.Of(
 		style.Collapse(true),
 		style.Opacity(0),
-		style.Margin(0, 0, -Space3, 0),
 	))
 
 	v := &s.composerView
-	ui.Show(showSig, func() {
-		ui.OnCleanup(func() {
-			if v.planBarHiding {
-				v.resetPlanBar()
-				openSig.Set(false)
-			}
-		})
-		ui.Column().Key("composer-plan-bar").
-			Style(
-				style.Width(style.Fill),
-				style.NoShrink(true),
-				style.Padding(0, Space4),
-				style.Margin(0, 0, -(Space3+planBarOverlap), 0), wrapMotion,
-			).
-			Children(func() {
-				ui.Column().Key("composer-plan-bar-strip").
-					Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(0, 0, planBarOverlap, 0), style.BorderWidth(Hairline), style.BorderWidth(Hairline, Hairline, 0, Hairline), style.BorderColor(style.Palette.Border), style.Background(func() style.Color { return buttonOverlay(ThemeSurface(), ThemeOverlayHover()) }), style.Radius(RadiusLG, RadiusLG, 0, 0)).
-					Children(func() {
-						ui.Show(func() bool { return planMemo.Get().ok }, func() {
-							ui.Column().Style(style.Width(style.Fill)).Children(func() {
-								renderPlanBarHead(s, planMemo, openSig)
-								motionUnfoldBody("composer-plan-bar-body", openSig, func() {
-									renderPlanBarList(s, planMemo)
+	render := func() {
+		ui.Show(showSig, func() {
+			ui.OnCleanup(func() {
+				if v.planBarHiding {
+					v.resetPlanBar()
+					openSig.Set(false)
+				}
+			})
+			ui.Column().Key("composer-plan-bar").
+				Style(
+					style.Width(style.Fill),
+					style.NoShrink(true),
+					style.Overflow(style.Clip),
+					wrapMotion,
+				).
+				Children(func() {
+					ui.Column().Key("composer-plan-bar-strip").
+						Style(style.Width(style.Fill), style.NoShrink(true)).
+						Children(func() {
+							ui.Show(func() bool { return planMemo.Get().ok }, func() {
+								ui.Column().Style(style.Width(style.Fill)).Children(func() {
+									renderPlanBarHead(s, planMemo, openSig)
+									motionUnfoldBody("composer-plan-bar-body", openSig, func() {
+										renderPlanBarList(s, planMemo)
+									})
 								})
 							})
 						})
-					})
-			})
+				})
+		})
+	}
+	return composerPlanBarHandle{visible: showSig, render: render}
+}
+
+// renderComposerPlanBar 在输入卡片正上方渲染独立待办条（供独立视图与单测复用）。
+func renderComposerPlanBar(s *chatState, threadID string) {
+	h := setupComposerPlanBar(s, threadID)
+	trayExitMotion := motionTransition(ui.Transition{
+		Animation: ui.Animation{Duration: DurBase, Ease: motionEaseStandard},
+		Opacity:   true,
+	}, style.Attr{}, style.Of(
+		style.Collapse(true),
+		style.Opacity(0),
+	))
+	ui.Show(h.visible, func() {
+		ui.Column().Key("composer-plan-bar-standalone").
+			Style(
+				style.Width(style.Fill),
+				style.NoShrink(true),
+				style.Radius(RadiusLG, RadiusLG, 0, 0),
+				style.BorderWidth(Hairline, Hairline, 0, Hairline),
+				style.BorderColor(style.Palette.Border),
+				style.Background(composerAttachedTrayBg),
+				style.Overflow(style.Clip),
+				trayExitMotion,
+			).
+			Children(h.render)
 	})
 }
 
@@ -690,10 +724,9 @@ func renderPlanBarHead(s *chatState, planMemo *ui.Memo[planPillSnap], openSig *u
 		Style(
 			style.Width(style.Fill),
 			style.Height(ControlLG),
-			style.Padding(0, Space3, 0, Space4),
+			style.Padding(0, Space4),
 			style.Background(style.Transparent),
 			style.Hover(style.Background(style.Palette.Text.Alpha(0.05))),
-			style.Radius(RadiusLG, RadiusLG, 0, 0),
 			headMotion,
 		).
 		OnClick(func() {
@@ -707,6 +740,7 @@ func renderPlanBarHead(s *chatState, planMemo *ui.Memo[planPillSnap], openSig *u
 				v.planBarRowOpen = nil
 			}
 		})
+	focusRing(head)
 	head.Children(func() {
 		ui.Row().Key("composer-plan-bar-head-content").
 			Style(style.Width(style.Fill), style.Gap(composerCapsuleGap), style.Align(style.Center)).
@@ -812,7 +846,7 @@ func renderPlanBarFade(key string, top bool) {
 	}
 	ui.Box().Key(key).Style(st).PassThrough(true).
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			bg := buttonOverlay(ThemeSurface(), ThemeOverlayHover())
+			bg := composerAttachedTrayBg()
 			p.FillGradient(r, ui.LinearGradient{
 				Angle: angle,
 				Stops: []ui.GradientStop{{Color: bg, At: 0}, {Color: bg.Alpha(0), At: 1}},

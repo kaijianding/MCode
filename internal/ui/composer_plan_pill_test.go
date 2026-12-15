@@ -378,8 +378,11 @@ func TestComposerPlanBarAboveCard(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到输入卡片: %v", tt.Texts())
 	}
-	if head.Y >= card.Y || head.Y+head.H > card.Y+1 || card.Y-(head.Y+head.H) > planBarOverlap {
+	if head.Y >= card.Y || head.Y+head.H > card.Y+0.5 || card.Y-(head.Y+head.H) > Hairline+0.5 {
 		t.Fatalf("待办条应紧贴输入卡片上沿: head=%+v card=%+v", head, card)
+	}
+	if head.X < card.X-0.5 || head.X > card.X+Hairline+0.5 || card.W-head.W > 2*Hairline+0.5 {
+		t.Fatalf("待办条应与输入卡片同宽对齐: head=%+v card=%+v", head, card)
 	}
 	if head.H != ControlLG {
 		t.Fatalf("条头高度 = %v, want %v", head.H, ControlLG)
@@ -394,6 +397,7 @@ func TestComposerPlanBarAboveCard(t *testing.T) {
 	if !hasText(tt, "第二步") || !hasText(tt, "1/3") {
 		t.Fatalf("条头应显示计数与当前项: %v", tt.Texts())
 	}
+	assertReactiveClean(t, tt, "/composer.go:", "composer_plan_pill.go")
 }
 
 // 点条头展开清单，再点条头或按 Esc 收起；不做点外部收起。

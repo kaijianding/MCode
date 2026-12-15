@@ -1080,6 +1080,46 @@ func (c *composerSnapCache) Get() composerRenderSnap {
 	return c.snap
 }
 
+// renderComposerAttachedTray 在输入卡片正上方渲染复合停靠托盘：
+// PR 状态条在上、待办条在下，两者同显时以 1px 柔和内分隔线隔开。
+func renderComposerAttachedTray(s *chatState, threadID string, docked func() bool, visibleOut *ui.Signal[bool]) {
+	pr := setupComposerPRBar(s, threadID)
+	plan := setupComposerPlanBar(s, threadID)
+	hasAny := ui.NewMemo(func() bool { return pr.visible.Get() || plan.visible.Get() })
+	ui.Watch(hasAny.Get, func(vis, _ bool) { visibleOut.Set(vis) })
+
+	trayExitMotion := motionTransition(ui.Transition{
+		Animation: ui.Animation{Duration: DurBase, Ease: motionEaseStandard},
+		Opacity:   true,
+	}, style.Attr{}, style.Of(
+		style.Collapse(true),
+		style.Opacity(0),
+	))
+
+	ui.Show(hasAny, func() {
+		ui.Column().Key("composer-attached-tray").
+			Style(
+				style.Width(style.Fill),
+				style.NoShrink(true),
+				style.Radius(RadiusLG, RadiusLG, 0, 0),
+				style.When(func() bool { return !docked() }, style.Radius(RadiusXL, RadiusXL, 0, 0)),
+				style.BorderWidth(Hairline, Hairline, 0, Hairline),
+				style.BorderColor(style.Palette.Border),
+				style.Background(composerAttachedTrayBg),
+				style.Overflow(style.Clip),
+				trayExitMotion,
+			).
+			Children(func() {
+				pr.render()
+				ui.Show(func() bool { return pr.visible.Get() && plan.visible.Get() }, func() {
+					ui.Box().Key("composer-attached-tray-divider").
+						Style(style.Width(style.Fill), style.Height(Hairline), style.NoShrink(true), style.Background(style.Palette.Text.Alpha(0.08)))
+				})
+				plan.render()
+			})
+	})
+}
+
 // renderComposer 渲染底部多行输入框与发送控制。
 func renderComposer(s *chatState) {
 	renderComposerWithDockPromotion(s, nil)
@@ -1507,625 +1547,481 @@ func renderComposerWithDockPromotion(s *chatState, dockPromote *ui.Signal[bool])
 				// 快捷回复行：只在配置了快捷回复、会话已开始、输入框空闲且草稿为空时出现。
 				renderQuickReplies(s)
 
-				// 待办条与 PR 状态条紧贴输入卡片上沿；切会话时按当前 threadID 重建。
+				// 待办条与 PR 状态条拼接在输入卡片上沿；切会话时按当前 threadID 重建。
 				threadKeyMemo := ui.NewMemo(func() string {
 					return snapMemo.Get().currentThreadID
 				})
-				ui.DynamicOn(threadKeyMemo.Get, func(tid string) {
-					ui.Column().Style(style.Width(style.Fill)).PassThrough(true).Children(func() {
-						renderComposerPlanBar(s, tid)
-						renderComposerPRBar(s, tid)
-					})
-				})
-
-				// 悬浮卡片主体（外层持久，内部的 composer-textarea 不随 s.invalidate 重建）。
-				cardEl := ui.Column().Key("composer-card").
-					Label(locale.T("miscComposerCardLabel")).
+				attachedTrayVisibleSig := ui.NewSignal(false)
+				cardRadii := func() float32 {
+					cardRadius, _ := composerShellRadii(!snapMemo.Get().docked)
+					return cardRadius
+				}
+				dockStack := ui.Column().Key("composer-dock-stack").
 					Style(
-						style.Radius(func() float32 {
-							cardRadius, _ := composerShellRadii(!snapMemo.Get().docked)
-							return cardRadius
-						}),
-						style.MaxHeight(func() float32 { return composerCardMaxHeight(c.Size().Get().Height) }),
-						style.Background(ThemeComposerBackground),
-						style.Padding(0, 0, Space2, 0),
-						style.BorderWidth(Hairline),
-						style.BorderColor(style.Palette.Border),
-						style.When(func() bool { return !snapMemo.Get().docked }, style.Width(style.Fill)),
-						style.When(func() bool { return snapMemo.Get().docked }, style.Of(style.Grow(1), elevationShadowAttr(ElevPopover))),
-						style.MinHeight(func() float32 {
-							if minH := minHAnim.Get(); minH > 0 {
-								return float32(minH)
-							}
-							return 0
-						}),
+						style.Width(style.Fill),
+						style.NoShrink(true),
+						style.Radius(cardRadii),
+						style.When(func() bool { return snapMemo.Get().docked }, elevationShadowAttr(ElevPopover)),
 					)
-
-				cardEl.Children(func() {
-					// 附件条内嵌在输入卡片顶部（文本框之上）；没有附件和提示时不占高度。
-					renderAttachments(s)
-
-					// 待审批等禁用原因：草稿为空时在占位符说明，有草稿时在输入区上方单行提示。
-					ui.Show(func() bool {
-						snap := snapMemo.Get()
-						return snap.disabledReason != "" && snap.trimmedDraft != ""
-					}, func() {
-						ui.Row().Key("composer-disabled-hint").Style(style.Padding(Space0, Space1, 0, Space1)).Children(func() {
-							ui.Text(func() string {
-								return snapMemo.Get().disabledReason
-							}).Style(style.TextColor(style.Palette.TextMuted), style.FontSize(uiFontBind(TypeFootnote)))
-						})
+				var cardEl ui.Element
+				dockStack.Children(func() {
+					ui.DynamicOn(threadKeyMemo.Get, func(tid string) {
+						renderComposerAttachedTray(s, tid, func() bool { return snapMemo.Get().docked }, attachedTrayVisibleSig)
 					})
 
-					// 顶行：文本输入列（textarea 持久构建在 Dynamic 之外）。
-					ui.Row().Key("composer-top-row").Style(style.Padding(0, Space4), style.Gap(Space2), style.Align(style.Start), style.Grow(1)).Children(func() {
-						ui.Column().Key("composer-text-col").Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
-							// 会话引用胶囊行位于输入框上方：引用的会话不再写进正文，而是排成独立胶囊。
-							mentionsMemo := ui.NewMemoFunc(func() []ThreadMention {
-								return snapMemo.Get().draftMentions
-							}, slices.Equal)
-							ui.Show(func() bool { return len(mentionsMemo.Get()) > 0 }, func() {
-								ui.Column().Style(style.Width(style.Fill)).Children(func() {
-									ui.Row().Key("composer-mention-row").
-										Style(style.Gap(Space2), style.Wrap(true), style.Align(style.Center), style.Padding(0, 0, Space0, 0)).
-										Children(func() {
-											ui.For(mentionsMemo, func(m ThreadMention) string { return m.ThreadID }, func(m ThreadMention) {
-												renderDraftThreadMentionChip(s, m)
+					// 悬浮卡片主体（外层持久，内部的 composer-textarea 不随 s.invalidate 重建）。
+					cardEl = ui.Column().Key("composer-card").
+						Label(locale.T("miscComposerCardLabel")).
+						Style(
+							style.Width(style.Fill),
+							style.Radius(cardRadii),
+							style.When(func() bool { return attachedTrayVisibleSig.Get() && snapMemo.Get().docked }, style.Radius(0, 0, RadiusLG, RadiusLG)),
+							style.When(func() bool { return attachedTrayVisibleSig.Get() && !snapMemo.Get().docked }, style.Radius(0, 0, RadiusXL, RadiusXL)),
+							style.MaxHeight(func() float32 { return composerCardMaxHeight(c.Size().Get().Height) }),
+							style.Background(ThemeComposerBackground),
+							style.Padding(0, 0, Space2, 0),
+							style.BorderWidth(Hairline),
+							style.BorderColor(style.Palette.Border),
+							style.MinHeight(func() float32 {
+								if minH := minHAnim.Get(); minH > 0 {
+									return float32(minH)
+								}
+								return 0
+							}),
+						)
+
+					cardEl.Children(func() {
+						// 附件条内嵌在输入卡片顶部（文本框之上）；没有附件和提示时不占高度。
+						renderAttachments(s)
+
+						// 待审批等禁用原因：草稿为空时在占位符说明，有草稿时在输入区上方单行提示。
+						ui.Show(func() bool {
+							snap := snapMemo.Get()
+							return snap.disabledReason != "" && snap.trimmedDraft != ""
+						}, func() {
+							ui.Row().Key("composer-disabled-hint").Style(style.Padding(Space0, Space1, 0, Space1)).Children(func() {
+								ui.Text(func() string {
+									return snapMemo.Get().disabledReason
+								}).Style(style.TextColor(style.Palette.TextMuted), style.FontSize(uiFontBind(TypeFootnote)))
+							})
+						})
+
+						// 顶行：文本输入列（textarea 持久构建在 Dynamic 之外）。
+						ui.Row().Key("composer-top-row").Style(style.Padding(0, Space4), style.Gap(Space2), style.Align(style.Start), style.Grow(1)).Children(func() {
+							ui.Column().Key("composer-text-col").Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+								// 会话引用胶囊行位于输入框上方：引用的会话不再写进正文，而是排成独立胶囊。
+								mentionsMemo := ui.NewMemoFunc(func() []ThreadMention {
+									return snapMemo.Get().draftMentions
+								}, slices.Equal)
+								ui.Show(func() bool { return len(mentionsMemo.Get()) > 0 }, func() {
+									ui.Column().Style(style.Width(style.Fill)).Children(func() {
+										ui.Row().Key("composer-mention-row").
+											Style(style.Gap(Space2), style.Wrap(true), style.Align(style.Center), style.Padding(0, 0, Space0, 0)).
+											Children(func() {
+												ui.For(mentionsMemo, func(m ThreadMention) string { return m.ThreadID }, func(m ThreadMention) {
+													renderDraftThreadMentionChip(s, m)
+												})
 											})
-										})
+									})
 								})
-							})
 
-							// 从一行起随折行增高，高度上限由下方的 MaxHeight 控制。
-							textarea = ui.TextAreaBase(draftSig).Lines(1, math.MaxInt).TextRanges(func() []ui.TextRange {
-								_ = draftSig.Get()
-								if s == nil {
-									return nil
-								}
-								_ = s.composerInputSignal().Get()
-								s.mu.Lock()
-								defer s.mu.Unlock()
-								s.syncDraftTags()
-								return s.mentionRanges(style.Palette.Accent)
-							})
-							textarea.OnPaste(func(text string) bool {
-								return s.handlePaste(text)
-							})
-
-							ui.Effect(func() {
-								_ = draftSig.Get()
-								_ = s.composerInputSignal().Get()
-								_ = s.composerExternalSignal().Get()
-								if hasPendingCaret {
-									target := pendingCaretTarget
-									hasPendingCaret = false
-									pendingCaretTarget = -1
-									textarea.SetTextSelection(target, target)
-								}
-							})
-
-							ui.Effect(func() {
-								snap := snapMemo.Get()
-								waitingBackground := !snap.isRunning && !snap.isEditingQueued && snap.disabledReason == "" &&
-									!backgroundTasksFor(s, snap.currentThreadID).empty()
-								placeholder := composerWaitingPlaceholder(composerPlaceholder(snap.interactionMode, snap.isRunning, snap.runningPlaceholderState, snap.disabledReason, snap.sendKey), waitingBackground)
-								if snap.planFeedbackMode {
-									placeholder = locale.T("miscPlanFeedbackPlaceholder")
-								}
-								textarea.Placeholder(placeholder)
-							})
-
-							textarea.OnTextKey(func(k ui.TextKey) bool {
-								snap := s.composerSnapshot()
-								currentThreadID := snap.currentThreadID
-								isRunning := snap.isRunning
-								isSendingDisabled := snap.isSendingDisabled
-								planFeedbackMode := snap.planFeedbackMode
-								canContinue := snap.canContinue
-								sendKey := snap.sendKey
-								historyEntries := snap.historyEntries
-								start, end := textarea.TextSelection()
-
-								// 同步输入文本与草稿标签。
-								s.mu.Lock()
-								s.draft = k.Text()
-								s.completionCaret = end
-								s.mu.Unlock()
-								s.syncDraftTags()
-								if s.editingQueuedID() == "" {
-									s.noteComposerDraft(currentThreadID, k.Text())
-								}
-								// 光标在起始处按 Backspace：正文没东西可删时删最后一颗引用胶囊。
-								if !s.isComposing && k.Key == ui.KeyBackspace && k.Mods == 0 && start == 0 && end == 0 {
-									if s.removeLastDraftThreadMention() {
-										return true
+								// 从一行起随折行增高，高度上限由下方的 MaxHeight 控制。
+								textarea = ui.TextAreaBase(draftSig).Lines(1, math.MaxInt).TextRanges(func() []ui.TextRange {
+									_ = draftSig.Get()
+									if s == nil {
+										return nil
 									}
-								}
-								if !s.isComposing && k.Mods == 0 && start == end && (k.Key == ui.KeyBackspace || k.Key == ui.KeyDelete) {
-									if draft, newCaret, ok := s.deleteTagRunAt(end, k.Key == ui.KeyDelete); ok {
-										k.SetText(draft)
-										s.completionCaretToEnd = true
-										s.completionCaretTarget = newCaret
-										if s.completionCaret >= 0 {
-											s.completionCaret = newCaret
-										}
-										if s.editingQueuedID() == "" {
-											s.noteComposerDraft(currentThreadID, s.draft)
-										}
-										s.updateCompletion(currentThreadID)
-										s.publishComposerInput()
-										s.publishComposerCompletion()
-										s.invalidate()
-										return true
-									}
-								}
-								s.updateCompletion(currentThreadID)
-
-								// 用户改动了回填的历史文本时退出导航，保留已输入的文本
-								if h := &s.composerView.history; h.index != 0 && k.Text() != h.recalled {
-									h.reset()
-								}
-
-								// 快捷键 ⌘⇧M / ⇧⌘P 切换 Build/Plan 模式（子代理浮窗输入框不开放模式切换）
-								if !s.embeddedBee && (k.Key == ui.KeyM || k.Key == ui.KeyP) && ((k.Mods&ui.Cmd != 0 || k.Mods&ui.Super != 0) && (k.Mods&ui.Shift != 0)) {
-									s.toggleInteractionMode()
-									return true
-								}
-
-								// 补全按键处理：Up/Down/Tab/Enter/Esc
-								prevDraft := k.Text()
-								if newText, handled := s.handleCompletionKey(k.Key, k.Mods); handled {
-									textChanged := false
-									if newText != "" {
-										k.SetText(newText)
-										textChanged = true
-									} else if s.draft != prevDraft {
-										k.SetText(s.draft)
-										textChanged = true
-									}
-									if textChanged || s.completionCaretToEnd {
-										s.publishComposerInput()
-									}
-									s.publishComposerCompletion()
-									s.invalidate()
-									return true
-								}
-
-								// 方向键历史导航：首行 ↑ 翻更旧、末行 ↓ 翻更新。
-								if !s.isComposing && k.Mods == 0 && start == end && s.editingQueuedID() == "" {
-									switch {
-									case k.Key == ui.KeyUp && caretOnFirstLine(k.Text(), start):
-										if text, ok := s.composerView.history.prev(historyEntries, k.Text()); ok {
-											k.SetText(text)
-											s.completionCaretToEnd = true
-											s.publishComposerInput()
-											s.publishComposerExternal()
-											s.publishComposerCompletion()
-											s.invalidate()
-											return true
-										}
-									case k.Key == ui.KeyDown && s.composerView.history.index != 0 && caretOnLastLine(k.Text(), start):
-										if text, ok := s.composerView.history.next(historyEntries); ok {
-											k.SetText(text)
-											s.completionCaretToEnd = true
-											s.publishComposerInput()
-											s.publishComposerExternal()
-											s.publishComposerCompletion()
-											s.invalidate()
-											return true
-										}
-									}
-								}
-
-								// Esc 处理：正在编辑排队项时取消编辑；历史导航中恢复草稿；运行中按 Esc 停止当前回合
-								if k.Key == ui.KeyEscape && k.Mods == 0 {
-									if s.isComposing {
-										return true
-									}
-									if s.editingQueuedID() != "" {
-										s.cancelQueuedEdit()
-										return true
-									}
-									if text, ok := s.composerView.history.restore(); ok {
-										k.SetText(text)
-										s.completionCaretToEnd = true
-										s.publishComposerInput()
-										s.publishComposerExternal()
-										s.publishComposerCompletion()
-										s.invalidate()
-										return true
-									}
-									if isRunning && !s.composerView.planPillOpen {
-										s.interruptCurrent()
-										return true
-									}
-								}
-
-								// ⌘Return / ⌘Enter 快捷键
-								if k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Super || (k.Mods&ui.Cmd != 0) || (k.Mods&ui.Super != 0)) {
-									if s.isComposing {
-										return true
-									}
-									if planFeedbackMode {
-										return true
-									}
-									text := strings.TrimSpace(k.Text())
-
+									_ = s.composerInputSignal().Get()
 									s.mu.Lock()
-									hasAttachmentNow := len(s.attachments) > 0 || len(s.snippets) > 0
-									hasFailed := false
-									for _, att := range s.attachments {
-										if att.Err != "" {
-											hasFailed = true
-											break
-										}
-									}
-									s.mu.Unlock()
+									defer s.mu.Unlock()
+									s.syncDraftTags()
+									return s.mentionRanges(style.Palette.Accent)
+								})
+								textarea.OnPaste(func(text string) bool {
+									return s.handlePaste(text)
+								})
 
-									hasContentNow := text != "" || hasAttachmentNow
-									if s.editingQueuedID() != "" {
-										if !isSendingDisabled {
-											s.saveQueuedEdit(text)
+								ui.Effect(func() {
+									_ = draftSig.Get()
+									_ = s.composerInputSignal().Get()
+									_ = s.composerExternalSignal().Get()
+									if hasPendingCaret {
+										target := pendingCaretTarget
+										hasPendingCaret = false
+										pendingCaretTarget = -1
+										textarea.SetTextSelection(target, target)
+									}
+								})
+
+								ui.Effect(func() {
+									snap := snapMemo.Get()
+									waitingBackground := !snap.isRunning && !snap.isEditingQueued && snap.disabledReason == "" &&
+										!backgroundTasksFor(s, snap.currentThreadID).empty()
+									placeholder := composerWaitingPlaceholder(composerPlaceholder(snap.interactionMode, snap.isRunning, snap.runningPlaceholderState, snap.disabledReason, snap.sendKey), waitingBackground)
+									if snap.planFeedbackMode {
+										placeholder = locale.T("miscPlanFeedbackPlaceholder")
+									}
+									textarea.Placeholder(placeholder)
+								})
+
+								textarea.OnTextKey(func(k ui.TextKey) bool {
+									snap := s.composerSnapshot()
+									currentThreadID := snap.currentThreadID
+									isRunning := snap.isRunning
+									isSendingDisabled := snap.isSendingDisabled
+									planFeedbackMode := snap.planFeedbackMode
+									canContinue := snap.canContinue
+									sendKey := snap.sendKey
+									historyEntries := snap.historyEntries
+									start, end := textarea.TextSelection()
+
+									// 同步输入文本与草稿标签。
+									s.mu.Lock()
+									s.draft = k.Text()
+									s.completionCaret = end
+									s.mu.Unlock()
+									s.syncDraftTags()
+									if s.editingQueuedID() == "" {
+										s.noteComposerDraft(currentThreadID, k.Text())
+									}
+									// 光标在起始处按 Backspace：正文没东西可删时删最后一颗引用胶囊。
+									if !s.isComposing && k.Key == ui.KeyBackspace && k.Mods == 0 && start == 0 && end == 0 {
+										if s.removeLastDraftThreadMention() {
+											return true
 										}
+									}
+									if !s.isComposing && k.Mods == 0 && start == end && (k.Key == ui.KeyBackspace || k.Key == ui.KeyDelete) {
+										if draft, newCaret, ok := s.deleteTagRunAt(end, k.Key == ui.KeyDelete); ok {
+											k.SetText(draft)
+											s.completionCaretToEnd = true
+											s.completionCaretTarget = newCaret
+											if s.completionCaret >= 0 {
+												s.completionCaret = newCaret
+											}
+											if s.editingQueuedID() == "" {
+												s.noteComposerDraft(currentThreadID, s.draft)
+											}
+											s.updateCompletion(currentThreadID)
+											s.publishComposerInput()
+											s.publishComposerCompletion()
+											s.invalidate()
+											return true
+										}
+									}
+									s.updateCompletion(currentThreadID)
+
+									// 用户改动了回填的历史文本时退出导航，保留已输入的文本
+									if h := &s.composerView.history; h.index != 0 && k.Text() != h.recalled {
+										h.reset()
+									}
+
+									// 快捷键 ⌘⇧M / ⇧⌘P 切换 Build/Plan 模式（子代理浮窗输入框不开放模式切换）
+									if !s.embeddedBee && (k.Key == ui.KeyM || k.Key == ui.KeyP) && ((k.Mods&ui.Cmd != 0 || k.Mods&ui.Super != 0) && (k.Mods&ui.Shift != 0)) {
+										s.toggleInteractionMode()
 										return true
 									}
-									if isRunning {
+
+									// 补全按键处理：Up/Down/Tab/Enter/Esc
+									prevDraft := k.Text()
+									if newText, handled := s.handleCompletionKey(k.Key, k.Mods); handled {
+										textChanged := false
+										if newText != "" {
+											k.SetText(newText)
+											textChanged = true
+										} else if s.draft != prevDraft {
+											k.SetText(s.draft)
+											textChanged = true
+										}
+										if textChanged || s.completionCaretToEnd {
+											s.publishComposerInput()
+										}
+										s.publishComposerCompletion()
+										s.invalidate()
+										return true
+									}
+
+									// 方向键历史导航：首行 ↑ 翻更旧、末行 ↓ 翻更新。
+									if !s.isComposing && k.Mods == 0 && start == end && s.editingQueuedID() == "" {
+										switch {
+										case k.Key == ui.KeyUp && caretOnFirstLine(k.Text(), start):
+											if text, ok := s.composerView.history.prev(historyEntries, k.Text()); ok {
+												k.SetText(text)
+												s.completionCaretToEnd = true
+												s.publishComposerInput()
+												s.publishComposerExternal()
+												s.publishComposerCompletion()
+												s.invalidate()
+												return true
+											}
+										case k.Key == ui.KeyDown && s.composerView.history.index != 0 && caretOnLastLine(k.Text(), start):
+											if text, ok := s.composerView.history.next(historyEntries); ok {
+												k.SetText(text)
+												s.completionCaretToEnd = true
+												s.publishComposerInput()
+												s.publishComposerExternal()
+												s.publishComposerCompletion()
+												s.invalidate()
+												return true
+											}
+										}
+									}
+
+									// Esc 处理：正在编辑排队项时取消编辑；历史导航中恢复草稿；运行中按 Esc 停止当前回合
+									if k.Key == ui.KeyEscape && k.Mods == 0 {
+										if s.isComposing {
+											return true
+										}
+										if s.editingQueuedID() != "" {
+											s.cancelQueuedEdit()
+											return true
+										}
+										if text, ok := s.composerView.history.restore(); ok {
+											k.SetText(text)
+											s.completionCaretToEnd = true
+											s.publishComposerInput()
+											s.publishComposerExternal()
+											s.publishComposerCompletion()
+											s.invalidate()
+											return true
+										}
+										if isRunning && !s.composerView.planPillOpen {
+											s.interruptCurrent()
+											return true
+										}
+									}
+
+									// ⌘Return / ⌘Enter 快捷键
+									if k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Super || (k.Mods&ui.Cmd != 0) || (k.Mods&ui.Super != 0)) {
+										if s.isComposing {
+											return true
+										}
+										if planFeedbackMode {
+											return true
+										}
+										text := strings.TrimSpace(k.Text())
+
+										s.mu.Lock()
+										hasAttachmentNow := len(s.attachments) > 0 || len(s.snippets) > 0
+										hasFailed := false
+										for _, att := range s.attachments {
+											if att.Err != "" {
+												hasFailed = true
+												break
+											}
+										}
+										s.mu.Unlock()
+
+										hasContentNow := text != "" || hasAttachmentNow
+										if s.editingQueuedID() != "" {
+											if !isSendingDisabled {
+												s.saveQueuedEdit(text)
+											}
+											return true
+										}
+										if isRunning {
+											if hasContentNow && !hasFailed && !isSendingDisabled {
+												s.enqueueMessage(text)
+											}
+											return true
+										}
 										if hasContentNow && !hasFailed && !isSendingDisabled {
-											s.enqueueMessage(text)
+											if s.sendDraft(currentThreadID, text) {
+												k.SetText("")
+											}
 										}
 										return true
 									}
-									if hasContentNow && !hasFailed && !isSendingDisabled {
+
+									// 普通 Enter 快捷键：按设置匹配发送键（默认 Enter 发送，Shift+Enter 换行）
+									if k.Key == ui.KeyEnter && k.Mods == composerSendMods(sendKey) {
+										if s.isComposing {
+											return true
+										}
+										text := k.Text()
+										if s.sendPlanFeedback(currentThreadID, text) {
+											s.mu.Lock()
+											cleared := s.draft == ""
+											s.mu.Unlock()
+											if cleared {
+												k.SetText("")
+											}
+											return true
+										}
+										text = strings.TrimSpace(text)
+
+										if s.editingQueuedID() != "" {
+											if !isSendingDisabled {
+												s.saveQueuedEdit(text)
+											}
+											return true
+										}
+
+										s.mu.Lock()
+										hasAttachmentNow := len(s.attachments) > 0 || len(s.snippets) > 0
+										hasFailed := false
+										for _, att := range s.attachments {
+											if att.Err != "" {
+												hasFailed = true
+												break
+											}
+										}
+										s.mu.Unlock()
+
+										hasContentNow := text != "" || hasAttachmentNow
+
+										if isRunning {
+											if hasContentNow && !hasFailed && !isSendingDisabled {
+												runState := runningSendDraftState(isRunning, hasContentNow, canContinue, s.queueWhileRunningEnabled(), s.insertIntoRunningTurnEnabled(), false)
+												if runState == sendStateInject {
+													s.injectMessage(text)
+												} else if runState == sendStateSteer {
+													s.steerMessage(text)
+												} else if runState == sendStateQueue {
+													s.enqueueMessage(text)
+												}
+											}
+											return true
+										}
+
+										if hasFailed {
+											return true
+										}
+										if (text == "" && !hasAttachmentNow) || isSendingDisabled {
+											return false
+										}
 										if s.sendDraft(currentThreadID, text) {
 											k.SetText("")
 										}
-									}
-									return true
-								}
-
-								// 普通 Enter 快捷键：按设置匹配发送键（默认 Enter 发送，Shift+Enter 换行）
-								if k.Key == ui.KeyEnter && k.Mods == composerSendMods(sendKey) {
-									if s.isComposing {
 										return true
 									}
-									text := k.Text()
-									if s.sendPlanFeedback(currentThreadID, text) {
-										s.mu.Lock()
-										cleared := s.draft == ""
-										s.mu.Unlock()
-										if cleared {
-											k.SetText("")
-										}
-										return true
-									}
-									text = strings.TrimSpace(text)
+									return false
+								})
 
-									if s.editingQueuedID() != "" {
-										if !isSendingDisabled {
-											s.saveQueuedEdit(text)
-										}
-										return true
-									}
-
-									s.mu.Lock()
-									hasAttachmentNow := len(s.attachments) > 0 || len(s.snippets) > 0
-									hasFailed := false
-									for _, att := range s.attachments {
-										if att.Err != "" {
-											hasFailed = true
-											break
-										}
-									}
-									s.mu.Unlock()
-
-									hasContentNow := text != "" || hasAttachmentNow
-
-									if isRunning {
-										if hasContentNow && !hasFailed && !isSendingDisabled {
-											runState := runningSendDraftState(isRunning, hasContentNow, canContinue, s.queueWhileRunningEnabled(), s.insertIntoRunningTurnEnabled(), false)
-											if runState == sendStateInject {
-												s.injectMessage(text)
-											} else if runState == sendStateSteer {
-												s.steerMessage(text)
-											} else if runState == sendStateQueue {
-												s.enqueueMessage(text)
-											}
-										}
-										return true
-									}
-
-									if hasFailed {
-										return true
-									}
-									if (text == "" && !hasAttachmentNow) || isSendingDisabled {
-										return false
-									}
-									if s.sendDraft(currentThreadID, text) {
-										k.SetText("")
-									}
-									return true
-								}
-								return false
-							})
-
-							textareaEl := textarea.Key("composer-textarea").
-								Label(locale.T("miscComposerCardLabel")).
-								Style(
-									style.FontSize(uiFontBind(TypeProse)),
-									style.LineHeight(1.3),
-									style.MinHeight(composerTextMinHeight),
-									style.MaxHeight(func() float32 {
-										return max(composerTextMinHeight, composerCardMaxHeight(c.Size().Get().Height)-ControlMD-Space2)
-									}),
-									style.TextColor(style.Palette.Text),
-									style.Background(style.Transparent),
-									style.Padding(Space4, 0, Space4, 0),
-									style.Grow(1),
-								).
-								Disabled(func() bool {
-									return snapMemo.Get().isInputDisabled
-								}).
-								OnFocus(func(focused bool) {
-									if !focused && s != nil && s.composerView.keepingCompletionFocus {
-										s.mu.Lock()
-										s.composerFocusRequest = true
-										s.mu.Unlock()
-										c.Post(func() {
-											s.publishComposerExternal()
-											s.invalidate()
-										})
-										return
-									}
-									snap := s.composerSnapshot()
-									effective := focused && !snap.isInputDisabled
-									suspended := !effective
-									s.mu.Lock()
-									if effective {
-										s.composerView.keepingCompletionFocus = false
-									}
-									changed := s.composerFocused != effective || s.completionSuspended != suspended
-									s.composerFocused = effective
-									s.completionSuspended = suspended
-									s.mu.Unlock()
-									noteEmbeddedComposerFocus(s, effective)
-									if changed {
-										s.updateCompletion(snap.currentThreadID)
-										s.publishComposerCompletion()
-										s.invalidate()
-									}
-								}).
-								ObserveInput(func(ev ui.InputEvent) {
-									if s == nil {
-										return
-									}
-									switch ev.Kind {
-									case ui.InputCompose:
-										composing := ev.Text != ""
-										s.mu.Lock()
-										changed := s.isComposing != composing
-										s.isComposing = composing
-										tid := s.selectedThreadID
-										s.mu.Unlock()
-										if changed {
-											s.updateCompletion(tid)
-											s.publishComposerCompletion()
-											s.invalidate()
-										}
-									case ui.InputText:
-										s.mu.Lock()
-										wasComposing := s.isComposing
-										s.isComposing = false
-										tid := s.selectedThreadID
-										s.mu.Unlock()
-										if wasComposing {
-											s.updateCompletion(tid)
-											s.publishComposerCompletion()
-											s.invalidate()
-										}
-									case ui.InputKeyDown, ui.InputPointerDown, ui.InputPointerUp, ui.InputCommand:
-										c.Post(func() {
-											if s == nil || textarea == nil {
-												return
-											}
-											_, end := textarea.TextSelection()
+								textareaEl := textarea.Key("composer-textarea").
+									Label(locale.T("miscComposerCardLabel")).
+									Style(
+										style.FontSize(uiFontBind(TypeProse)),
+										style.LineHeight(1.3),
+										style.MinHeight(composerTextMinHeight),
+										style.MaxHeight(func() float32 {
+											return max(composerTextMinHeight, composerCardMaxHeight(c.Size().Get().Height)-ControlMD-Space2)
+										}),
+										style.TextColor(style.Palette.Text),
+										style.Background(style.Transparent),
+										style.Padding(Space4, 0, Space4, 0),
+										style.Grow(1),
+									).
+									Disabled(func() bool {
+										return snapMemo.Get().isInputDisabled
+									}).
+									OnFocus(func(focused bool) {
+										if !focused && s != nil && s.composerView.keepingCompletionFocus {
 											s.mu.Lock()
-											if s.completionCaretToEnd {
-												s.mu.Unlock()
-												return
-											}
-											changed := s.completionCaret != end
-											s.completionCaret = end
+											s.composerFocusRequest = true
+											s.mu.Unlock()
+											c.Post(func() {
+												s.publishComposerExternal()
+												s.invalidate()
+											})
+											return
+										}
+										snap := s.composerSnapshot()
+										effective := focused && !snap.isInputDisabled
+										suspended := !effective
+										s.mu.Lock()
+										if effective {
+											s.composerView.keepingCompletionFocus = false
+										}
+										changed := s.composerFocused != effective || s.completionSuspended != suspended
+										s.composerFocused = effective
+										s.completionSuspended = suspended
+										s.mu.Unlock()
+										noteEmbeddedComposerFocus(s, effective)
+										if changed {
+											s.updateCompletion(snap.currentThreadID)
+											s.publishComposerCompletion()
+											s.invalidate()
+										}
+									}).
+									ObserveInput(func(ev ui.InputEvent) {
+										if s == nil {
+											return
+										}
+										switch ev.Kind {
+										case ui.InputCompose:
+											composing := ev.Text != ""
+											s.mu.Lock()
+											changed := s.isComposing != composing
+											s.isComposing = composing
 											tid := s.selectedThreadID
 											s.mu.Unlock()
 											if changed {
 												s.updateCompletion(tid)
+												s.publishComposerCompletion()
+												s.invalidate()
 											}
-										})
-									}
-								})
-							wantAutoFocus := !s.embeddedBee
-							if initFocus {
-								initFocus = false
-								wantAutoFocus = true
-							}
-							if wantAutoFocus {
-								textareaEl.AutoFocus()
-							}
-							if initCaret {
-								initCaret = false
-								n := utf8.RuneCountInString(draftSig.Peek())
-								target := n
-								if initCaretTarget >= 0 && initCaretTarget < target {
-									target = initCaretTarget
-								}
-								textarea.SetTextSelection(target, target)
-							}
-						})
-					})
-
-					// 底行：左侧配额槽位（低优先级）+ 右侧控制按钮组
-					bottomRow := ui.Row().Key("composer-bottom-row").
-						Style(style.Padding(Space0, Space2), style.Align(style.Center), style.Overflow(style.Clip))
-					bottomRowSize := bottomRow.Size()
-					bottomRow.Children(func() {
-						attachLabel := locale.T("miscAddAttachment")
-						attachBtn := ui.ButtonBase().Key("composer-attach-btn").
-							Label(attachLabel).
-							Tooltip(attachLabel).
-							Disabled(func() bool { return snapMemo.Get().isSendingDisabled }).
-							Style(
-								style.Width(composerActionBtnSize),
-								style.Height(composerActionBtnSize),
-								style.Radius(func() float32 {
-									_, buttonRadius := composerShellRadii(!snapMemo.Get().docked)
-									return buttonRadius
-								}),
-								composerHoverBgBind(s.composerView.downloadsOpenSignal().Get),
-								composerPressStyleBind(func() bool { return !snapMemo.Get().isSendingDisabled }),
-							).
-							OnClick(func() {
-								s.composerView.setDownloadsOpen(!s.composerView.downloadsOpenSignal().Peek())
-								s.publishComposerDownloads()
-								s.invalidate()
-							})
-						attachBtn.Children(func() {
-							ui.Icon(IconPaperclip()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
-						})
-
-						bg := ui.Untrack(ThemeSurface)
-						ui.Effect(func() { bg = ThemeSurface() })
-						appFlyoutPopover(composerKeyPrefix(s, initThreadID)+"downloads-popover", attachBtn, s.composerView.downloadsOpenSignal(), func() {
-							s.composerView.setDownloadsOpen(false)
-							s.composerView.mcpMenuOpen = false
-							s.publishComposerMCPMenu()
-							s.invalidate()
-						}, appFlyoutProps{Width: 360, Placement: mygo.PlacementTopStart, Background: &bg}, func() {
-							s.mu.Lock()
-							tid := s.selectedThreadID
-							s.mu.Unlock()
-							renderAttachMenuPanel(s, tid, func() {
-								s.composerView.setDownloadsOpen(false)
-								s.publishComposerDownloads()
-								s.invalidate()
-							})
-						})
-
-						// 左侧额度条只随挂载条件变化重建，读数和浮窗内容各自更新。
-						type quotaSlot struct {
-							threadID, provider string
-							editing            bool
-							tier               composerChinSize
-						}
-						ui.Row().Key("composer-quota-slot").
-							Style(style.Align(style.Center), style.Overflow(style.Clip)).
-							Children(func() {
-								ui.DynamicOn(func() quotaSlot {
-									snap := snapMemo.Get()
-									tier := composerChinTierFor(s, bottomRowSize.Get().Width)
-									return quotaSlot{snap.currentThreadID, threadQuotaProvider(snap.currentThread), snap.isEditingQueued, tier}
-								}, func(slot quotaSlot) {
-									ui.Row().Style(style.Align(style.Center)).Children(func() {
-										if slot.editing {
-											renderEditQueuedPill(s, slot.tier)
-											return
-										}
-										if slot.provider != "" {
-											renderComposerQuotaStripReactive(s, slot.provider, slot.tier, func() *Thread { return snapMemo.Get().currentThread })
+										case ui.InputText:
+											s.mu.Lock()
+											wasComposing := s.isComposing
+											s.isComposing = false
+											tid := s.selectedThreadID
+											s.mu.Unlock()
+											if wasComposing {
+												s.updateCompletion(tid)
+												s.publishComposerCompletion()
+												s.invalidate()
+											}
+										case ui.InputKeyDown, ui.InputPointerDown, ui.InputPointerUp, ui.InputCommand:
+											c.Post(func() {
+												if s == nil || textarea == nil {
+													return
+												}
+												_, end := textarea.TextSelection()
+												s.mu.Lock()
+												if s.completionCaretToEnd {
+													s.mu.Unlock()
+													return
+												}
+												changed := s.completionCaret != end
+												s.completionCaret = end
+												tid := s.selectedThreadID
+												s.mu.Unlock()
+												if changed {
+													s.updateCompletion(tid)
+												}
+											})
 										}
 									})
-								})
-							})
-
-						ui.Spacer()
-
-						// 右侧控制按钮组：用 ui.Show 按会话身份挂载各子控件，保持权限/模型/上下文节点持久不重建。
-						ui.Row().Key("composer-controls").Style(style.Align(style.Center), style.NoShrink(true), style.Gap(composerControlGap)).Children(func() {
-							if composerPanelRenderHook != nil {
-								composerPanelRenderHook()
-							}
-							isStewardMemo := ui.NewMemo(func() bool {
-								snap := snapMemo.Get()
-								stewardID := s.stewardThreadID()
-								return stewardID != "" && ((snap.currentThread != nil && snap.currentThread.ID == stewardID) || (snap.currentThread == nil && snap.selectedID == stewardID))
-							})
-							hasNormalThreadMemo := ui.NewMemo(func() bool {
-								return !isStewardMemo.Get() && snapMemo.Get().currentThread != nil
-							})
-							ui.Show(isStewardMemo.Get, func() {
-								renderStewardComposerModel(s)
-							})
-							ui.Show(hasNormalThreadMemo.Get, func() {
-								if !s.embeddedBee {
-									renderModePermissionComboReactive(s, snapMemo)
+								wantAutoFocus := !s.embeddedBee
+								if initFocus {
+									initFocus = false
+									wantAutoFocus = true
 								}
-								renderComposerModelSelectorReactive(s, snapMemo, bottomRowSize)
-								renderContextMeterReactive(s, func() *Thread { return snapMemo.Get().currentThread })
-							})
-
-							ui.Show(func() bool {
-								snap := snapMemo.Get()
-								return snap.sendState != sendStateStop && snap.sendState != sendStateContinue && snap.sendState != sendStateSaveEdit && snap.hasFailedAttachment
-							}, func() {
-								ui.Row().Key("composer-send-block-hint").
-									Style(style.Padding(0, Space1), style.Align(style.Center), motionCapsule()).
-									Children(func() {
-										ui.Text(locale.T("miscAttachmentUploadFailed")).
-											Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.SingleLine(true))
-									})
-							})
-
-							// 5 态主操作按钮：Key 固定，持久挂载在控件组末尾。
-							sendMetaMemo := ui.NewMemo(func() composerSendMeta {
-								snap := snapMemo.Get()
-								switch snap.sendState {
-								case sendStateStop:
-									lbl := locale.T("miscStop")
-									return composerSendMeta{lbl, lbl, snap.stopping, true, snap.sendState}
-								case sendStateQueue:
-									lbl := locale.T("miscQueue")
-									return composerSendMeta{lbl, lbl, snap.hasFailedAttachment || snap.isSendingDisabled, false, snap.sendState}
-								case sendStateSteer:
-									lbl := locale.T("miscSteer")
-									return composerSendMeta{lbl, lbl, snap.hasFailedAttachment || snap.isSendingDisabled, false, snap.sendState}
-								case sendStateInject:
-									return composerSendMeta{locale.T("miscInsert"), locale.T("miscInjectTooltip"), snap.hasFailedAttachment || snap.isSendingDisabled, false, snap.sendState}
-								case sendStateContinue:
-									return composerSendMeta{locale.T("miscContinue"), locale.T("miscContinueTooltip"), snap.isSendingDisabled, false, snap.sendState}
-								case sendStateSaveEdit:
-									lbl := locale.T("miscSaveEdit")
-									return composerSendMeta{lbl, lbl, snap.isSendingDisabled, false, snap.sendState}
-								default: // sendStateSend
-									canSend := (snap.trimmedDraft != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled
-									if snap.planFeedbackMode {
-										canSend = snap.trimmedDraft != "" && !snap.isSendingDisabled
+								if wantAutoFocus {
+									textareaEl.AutoFocus()
+								}
+								if initCaret {
+									initCaret = false
+									n := utf8.RuneCountInString(draftSig.Peek())
+									target := n
+									if initCaretTarget >= 0 && initCaretTarget < target {
+										target = initCaretTarget
 									}
-									lbl := locale.T("miscSend")
-									return composerSendMeta{lbl, lbl, !canSend, false, snap.sendState}
+									textarea.SetTextSelection(target, target)
 								}
 							})
+						})
 
-							iconFadeAnim := ui.NewAnimated(1, ui.Animation{Duration: motionIconFade, Ease: ui.EaseOut})
-							ui.Watch(func() sendDraftState {
-								return snapMemo.Get().sendState
-							}, func(nextState, prevState sendDraftState) {
-								if nextState == prevState {
-									return
-								}
-								s.composerView.sendIconPrevState = prevState
-								s.composerView.sendIconState = nextState
-								if reduceMotionPeek() {
-									iconFadeAnim.Jump(1)
-									return
-								}
-								iconFadeAnim.Jump(0)
-								iconFadeAnim.Set(1)
-							})
-
-							sendBtn := ui.ButtonBase().Key("composer-primary-btn").
-								Label(locale.T("miscSend")).
-								Disabled(func() bool {
-									return sendMetaMemo.Get().disabled
-								}).
+						// 底行：左侧配额槽位（低优先级）+ 右侧控制按钮组
+						bottomRow := ui.Row().Key("composer-bottom-row").
+							Style(style.Padding(Space0, Space2), style.Align(style.Center), style.Overflow(style.Clip))
+						bottomRowSize := bottomRow.Size()
+						bottomRow.Children(func() {
+							attachLabel := locale.T("miscAddAttachment")
+							attachBtn := ui.ButtonBase().Key("composer-attach-btn").
+								Label(attachLabel).
+								Tooltip(attachLabel).
+								Disabled(func() bool { return snapMemo.Get().isSendingDisabled }).
 								Style(
 									style.Width(composerActionBtnSize),
 									style.Height(composerActionBtnSize),
@@ -2133,116 +2029,270 @@ func renderComposerWithDockPromotion(s *chatState, dockPromote *ui.Signal[bool])
 										_, buttonRadius := composerShellRadii(!snapMemo.Get().docked)
 										return buttonRadius
 									}),
-									style.Background(func() style.Color {
-										meta := sendMetaMemo.Get()
-										if meta.isDanger {
-											return ThemeDanger()
-										}
-										if !meta.disabled {
-											return ThemeAccent()
-										}
-										return style.Transparent
-									}),
-									style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
-									style.When(func() bool { m := sendMetaMemo.Get(); return !m.isDanger && !m.disabled }, style.Hover(style.Background(style.Palette.AccentHover))),
-									style.When(func() bool { return sendMetaMemo.Get().isDanger }, style.Hover(style.Background(style.Palette.Danger.Alpha(0.84)))),
-									style.When(func() bool { m := sendMetaMemo.Get(); return m.state == sendStateStop && snapMemo.Get().stopping }, style.Opacity(0.6)),
-									motionFeedback(),
-									composerPressStyleBind(func() bool { return !sendMetaMemo.Get().disabled }),
+									composerHoverBgBind(s.composerView.downloadsOpenSignal().Get),
+									composerPressStyleBind(func() bool { return !snapMemo.Get().isSendingDisabled }),
 								).
 								OnClick(func() {
-									snap := s.composerSnapshot()
+									s.composerView.setDownloadsOpen(!s.composerView.downloadsOpenSignal().Peek())
+									s.publishComposerDownloads()
+									s.invalidate()
+								})
+							attachBtn.Children(func() {
+								ui.Icon(IconPaperclip()).Style(style.Width(IconSM), style.Height(IconSM), style.TextColor(style.Palette.TextMuted))
+							})
+
+							bg := ui.Untrack(ThemeSurface)
+							ui.Effect(func() { bg = ThemeSurface() })
+							appFlyoutPopover(composerKeyPrefix(s, initThreadID)+"downloads-popover", attachBtn, s.composerView.downloadsOpenSignal(), func() {
+								s.composerView.setDownloadsOpen(false)
+								s.composerView.mcpMenuOpen = false
+								s.publishComposerMCPMenu()
+								s.invalidate()
+							}, appFlyoutProps{Width: 360, Placement: mygo.PlacementTopStart, Background: &bg}, func() {
+								s.mu.Lock()
+								tid := s.selectedThreadID
+								s.mu.Unlock()
+								renderAttachMenuPanel(s, tid, func() {
+									s.composerView.setDownloadsOpen(false)
+									s.publishComposerDownloads()
+									s.invalidate()
+								})
+							})
+
+							// 左侧额度条只随挂载条件变化重建，读数和浮窗内容各自更新。
+							type quotaSlot struct {
+								threadID, provider string
+								editing            bool
+								tier               composerChinSize
+							}
+							ui.Row().Key("composer-quota-slot").
+								Style(style.Align(style.Center), style.Overflow(style.Clip)).
+								Children(func() {
+									ui.DynamicOn(func() quotaSlot {
+										snap := snapMemo.Get()
+										tier := composerChinTierFor(s, bottomRowSize.Get().Width)
+										return quotaSlot{snap.currentThreadID, threadQuotaProvider(snap.currentThread), snap.isEditingQueued, tier}
+									}, func(slot quotaSlot) {
+										ui.Row().Style(style.Align(style.Center)).Children(func() {
+											if slot.editing {
+												renderEditQueuedPill(s, slot.tier)
+												return
+											}
+											if slot.provider != "" {
+												renderComposerQuotaStripReactive(s, slot.provider, slot.tier, func() *Thread { return snapMemo.Get().currentThread })
+											}
+										})
+									})
+								})
+
+							ui.Spacer()
+
+							// 右侧控制按钮组：用 ui.Show 按会话身份挂载各子控件，保持权限/模型/上下文节点持久不重建。
+							ui.Row().Key("composer-controls").Style(style.Align(style.Center), style.NoShrink(true), style.Gap(composerControlGap)).Children(func() {
+								if composerPanelRenderHook != nil {
+									composerPanelRenderHook()
+								}
+								isStewardMemo := ui.NewMemo(func() bool {
+									snap := snapMemo.Get()
+									stewardID := s.stewardThreadID()
+									return stewardID != "" && ((snap.currentThread != nil && snap.currentThread.ID == stewardID) || (snap.currentThread == nil && snap.selectedID == stewardID))
+								})
+								hasNormalThreadMemo := ui.NewMemo(func() bool {
+									return !isStewardMemo.Get() && snapMemo.Get().currentThread != nil
+								})
+								ui.Show(isStewardMemo.Get, func() {
+									renderStewardComposerModel(s)
+								})
+								ui.Show(hasNormalThreadMemo.Get, func() {
+									if !s.embeddedBee {
+										renderModePermissionComboReactive(s, snapMemo)
+									}
+									renderComposerModelSelectorReactive(s, snapMemo, bottomRowSize)
+									renderContextMeterReactive(s, func() *Thread { return snapMemo.Get().currentThread })
+								})
+
+								ui.Show(func() bool {
+									snap := snapMemo.Get()
+									return snap.sendState != sendStateStop && snap.sendState != sendStateContinue && snap.sendState != sendStateSaveEdit && snap.hasFailedAttachment
+								}, func() {
+									ui.Row().Key("composer-send-block-hint").
+										Style(style.Padding(0, Space1), style.Align(style.Center), motionCapsule()).
+										Children(func() {
+											ui.Text(locale.T("miscAttachmentUploadFailed")).
+												Style(style.FontSize(uiFontBind(TypeCaption)), style.TextColor(style.Palette.Danger), style.SingleLine(true))
+										})
+								})
+
+								// 5 态主操作按钮：Key 固定，持久挂载在控件组末尾。
+								sendMetaMemo := ui.NewMemo(func() composerSendMeta {
+									snap := snapMemo.Get()
 									switch snap.sendState {
 									case sendStateStop:
-										s.stopOrRecall()
+										lbl := locale.T("miscStop")
+										return composerSendMeta{lbl, lbl, snap.stopping, true, snap.sendState}
 									case sendStateQueue:
-										text := strings.TrimSpace(s.draft)
-										if (text != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled {
-											s.enqueueMessage(text)
-										}
+										lbl := locale.T("miscQueue")
+										return composerSendMeta{lbl, lbl, snap.hasFailedAttachment || snap.isSendingDisabled, false, snap.sendState}
 									case sendStateSteer:
-										text := strings.TrimSpace(s.draft)
-										if (text != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled {
-											s.steerMessage(text)
-										}
+										lbl := locale.T("miscSteer")
+										return composerSendMeta{lbl, lbl, snap.hasFailedAttachment || snap.isSendingDisabled, false, snap.sendState}
 									case sendStateInject:
-										text := strings.TrimSpace(s.draft)
-										if (text != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled {
-											s.injectMessage(text)
-										}
+										return composerSendMeta{locale.T("miscInsert"), locale.T("miscInjectTooltip"), snap.hasFailedAttachment || snap.isSendingDisabled, false, snap.sendState}
 									case sendStateContinue:
-										s.continueLastTurn()
+										return composerSendMeta{locale.T("miscContinue"), locale.T("miscContinueTooltip"), snap.isSendingDisabled, false, snap.sendState}
 									case sendStateSaveEdit:
-										text := strings.TrimSpace(s.draft)
-										s.saveQueuedEdit(text)
-									default:
-										text := s.draft
-										if s.sendPlanFeedback(snap.currentThreadID, text) {
-											return
+										lbl := locale.T("miscSaveEdit")
+										return composerSendMeta{lbl, lbl, snap.isSendingDisabled, false, snap.sendState}
+									default: // sendStateSend
+										canSend := (snap.trimmedDraft != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled
+										if snap.planFeedbackMode {
+											canSend = snap.trimmedDraft != "" && !snap.isSendingDisabled
 										}
-										text = strings.TrimSpace(text)
-										if (text != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled {
-											s.sendDraft(snap.currentThreadID, text)
-										}
+										lbl := locale.T("miscSend")
+										return composerSendMeta{lbl, lbl, !canSend, false, snap.sendState}
 									}
 								})
-							ui.Effect(func() {
-								meta := sendMetaMemo.Get()
-								sendBtn.Label(meta.label).Tooltip(meta.tip)
-							})
-							sendBtn.Children(func() {
-								iconColor := func() style.Color {
-									meta := sendMetaMemo.Get()
-									if meta.isDanger || !meta.disabled {
-										return ThemeOnAccent()
+
+								iconFadeAnim := ui.NewAnimated(1, ui.Animation{Duration: motionIconFade, Ease: ui.EaseOut})
+								ui.Watch(func() sendDraftState {
+									return snapMemo.Get().sendState
+								}, func(nextState, prevState sendDraftState) {
+									if nextState == prevState {
+										return
 									}
-									return ThemeSecondaryText()
-								}
-								ui.Row().Key("composer-send-icon-layer").
-									Style(style.Width(composerActionBtnSize), style.Height(composerActionBtnSize), style.Align(style.Center), style.Justify(style.Center)).
-									Children(func() {
-										ui.Show(func() bool {
-											return iconFadeAnim.Get() < 1 && !reduceMotion()
-										}, func() {
+									s.composerView.sendIconPrevState = prevState
+									s.composerView.sendIconState = nextState
+									if reduceMotionPeek() {
+										iconFadeAnim.Jump(1)
+										return
+									}
+									iconFadeAnim.Jump(0)
+									iconFadeAnim.Set(1)
+								})
+
+								sendBtn := ui.ButtonBase().Key("composer-primary-btn").
+									Label(locale.T("miscSend")).
+									Disabled(func() bool {
+										return sendMetaMemo.Get().disabled
+									}).
+									Style(
+										style.Width(composerActionBtnSize),
+										style.Height(composerActionBtnSize),
+										style.Radius(func() float32 {
+											_, buttonRadius := composerShellRadii(!snapMemo.Get().docked)
+											return buttonRadius
+										}),
+										style.Background(func() style.Color {
+											meta := sendMetaMemo.Get()
+											if meta.isDanger {
+												return ThemeDanger()
+											}
+											if !meta.disabled {
+												return ThemeAccent()
+											}
+											return style.Transparent
+										}),
+										style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+										style.When(func() bool { m := sendMetaMemo.Get(); return !m.isDanger && !m.disabled }, style.Hover(style.Background(style.Palette.AccentHover))),
+										style.When(func() bool { return sendMetaMemo.Get().isDanger }, style.Hover(style.Background(style.Palette.Danger.Alpha(0.84)))),
+										style.When(func() bool { m := sendMetaMemo.Get(); return m.state == sendStateStop && snapMemo.Get().stopping }, style.Opacity(0.6)),
+										motionFeedback(),
+										composerPressStyleBind(func() bool { return !sendMetaMemo.Get().disabled }),
+									).
+									OnClick(func() {
+										snap := s.composerSnapshot()
+										switch snap.sendState {
+										case sendStateStop:
+											s.stopOrRecall()
+										case sendStateQueue:
+											text := strings.TrimSpace(s.draft)
+											if (text != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled {
+												s.enqueueMessage(text)
+											}
+										case sendStateSteer:
+											text := strings.TrimSpace(s.draft)
+											if (text != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled {
+												s.steerMessage(text)
+											}
+										case sendStateInject:
+											text := strings.TrimSpace(s.draft)
+											if (text != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled {
+												s.injectMessage(text)
+											}
+										case sendStateContinue:
+											s.continueLastTurn()
+										case sendStateSaveEdit:
+											text := strings.TrimSpace(s.draft)
+											s.saveQueuedEdit(text)
+										default:
+											text := s.draft
+											if s.sendPlanFeedback(snap.currentThreadID, text) {
+												return
+											}
+											text = strings.TrimSpace(text)
+											if (text != "" || snap.hasAttachment) && !snap.hasFailedAttachment && !snap.isSendingDisabled {
+												s.sendDraft(snap.currentThreadID, text)
+											}
+										}
+									})
+								ui.Effect(func() {
+									meta := sendMetaMemo.Get()
+									sendBtn.Label(meta.label).Tooltip(meta.tip)
+								})
+								sendBtn.Children(func() {
+									iconColor := func() style.Color {
+										meta := sendMetaMemo.Get()
+										if meta.isDanger || !meta.disabled {
+											return ThemeOnAccent()
+										}
+										return ThemeSecondaryText()
+									}
+									ui.Row().Key("composer-send-icon-layer").
+										Style(style.Width(composerActionBtnSize), style.Height(composerActionBtnSize), style.Align(style.Center), style.Justify(style.Center)).
+										Children(func() {
+											ui.Show(func() bool {
+												return iconFadeAnim.Get() < 1 && !reduceMotion()
+											}, func() {
+												ui.Icon(func() *ui.SVG {
+													prevIcon, _ := composerSendIconFor(s.composerView.sendIconPrevState)
+													return prevIcon
+												}).Style(
+													style.Width(func() float32 {
+														_, prevSize := composerSendIconFor(s.composerView.sendIconPrevState)
+														return prevSize
+													}),
+													style.Height(func() float32 {
+														_, prevSize := composerSendIconFor(s.composerView.sendIconPrevState)
+														return prevSize
+													}),
+													style.TextColor(iconColor),
+													style.Attach(style.AnchorCenter, style.AnchorCenter),
+													style.Opacity(func() float32 { return float32(1 - iconFadeAnim.Get()) }),
+												)
+											})
 											ui.Icon(func() *ui.SVG {
-												prevIcon, _ := composerSendIconFor(s.composerView.sendIconPrevState)
-												return prevIcon
+												curIcon, _ := composerSendIconFor(sendMetaMemo.Get().state)
+												return curIcon
 											}).Style(
 												style.Width(func() float32 {
-													_, prevSize := composerSendIconFor(s.composerView.sendIconPrevState)
-													return prevSize
+													_, curSize := composerSendIconFor(sendMetaMemo.Get().state)
+													return curSize
 												}),
 												style.Height(func() float32 {
-													_, prevSize := composerSendIconFor(s.composerView.sendIconPrevState)
-													return prevSize
+													_, curSize := composerSendIconFor(sendMetaMemo.Get().state)
+													return curSize
 												}),
 												style.TextColor(iconColor),
-												style.Attach(style.AnchorCenter, style.AnchorCenter),
-												style.Opacity(func() float32 { return float32(1 - iconFadeAnim.Get()) }),
+												style.When(func() bool { return iconFadeAnim.Get() < 1 && !reduceMotion() }, style.Attach(style.AnchorCenter, style.AnchorCenter)),
+												style.Opacity(func() float32 {
+													if iconFadeAnim.Get() < 1 && !reduceMotion() {
+														return float32(iconFadeAnim.Get())
+													}
+													return 1
+												}),
 											)
 										})
-										ui.Icon(func() *ui.SVG {
-											curIcon, _ := composerSendIconFor(sendMetaMemo.Get().state)
-											return curIcon
-										}).Style(
-											style.Width(func() float32 {
-												_, curSize := composerSendIconFor(sendMetaMemo.Get().state)
-												return curSize
-											}),
-											style.Height(func() float32 {
-												_, curSize := composerSendIconFor(sendMetaMemo.Get().state)
-												return curSize
-											}),
-											style.TextColor(iconColor),
-											style.When(func() bool { return iconFadeAnim.Get() < 1 && !reduceMotion() }, style.Attach(style.AnchorCenter, style.AnchorCenter)),
-											style.Opacity(func() float32 {
-												if iconFadeAnim.Get() < 1 && !reduceMotion() {
-													return float32(iconFadeAnim.Get())
-												}
-												return 1
-											}),
-										)
-									})
+								})
 							})
 						})
 					})

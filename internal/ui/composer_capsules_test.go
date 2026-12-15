@@ -118,6 +118,7 @@ func TestComposerRunningChangesCapsule(t *testing.T) {
 	if _, ok := tt.Find("输入区状态胶囊"); ok {
 		t.Fatal("没有胶囊时不应渲染胶囊行容器")
 	}
+	assertReactiveClean(t, tt, "/composer.go:", "composer_capsules.go", "composer_changes_tab.go")
 }
 
 // TestComposerPlanCapsuleEmbeddedBee 验证子代理浮动面板里的输入框不显示待办条，
