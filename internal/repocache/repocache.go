@@ -32,16 +32,18 @@ var ErrInvalidInput = errors.New("repocache: invalid input")
 var repoSegmentRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 var allowedSubcommands = map[string]bool{
-	"log":       true,
-	"show":      true,
-	"diff":      true,
-	"grep":      true,
-	"ls-tree":   true,
-	"rev-parse": true,
-	"rev-list":  true,
-	"cat-file":  true,
-	"blame":     true,
-	"shortlog":  true,
+	"log":          true,
+	"show":         true,
+	"diff":         true,
+	"grep":         true,
+	"ls-tree":      true,
+	"rev-parse":    true,
+	"rev-list":     true,
+	"cat-file":     true,
+	"blame":        true,
+	"shortlog":     true,
+	"for-each-ref": true,
+	"show-ref":     true,
 }
 
 var forbiddenArgPrefixes = []string{
@@ -194,7 +196,7 @@ func (c *Cache) remoteURL(host, path string) string {
 
 func (c *Cache) ensureMirror(ctx context.Context, mirrorDir, remoteURL string, forceFetch bool) (string, error) {
 	stampPath := filepath.Join(mirrorDir, stampName)
-	if mirrorExists(mirrorDir) && !forceFetch && !stampExpired(stampPath) {
+	if mirrorExists(mirrorDir) && !isPartialMirror(mirrorDir) && !forceFetch && !stampExpired(stampPath) {
 		return "", nil
 	}
 
@@ -217,6 +219,20 @@ func (c *Cache) ensureMirror(ctx context.Context, mirrorDir, remoteURL string, f
 		return "", nil
 	}
 
+	if isPartialMirror(mirrorDir) {
+		warn, err := c.replaceMirror(ctx, mirrorDir, remoteURL)
+		if err != nil {
+			return "", err
+		}
+		if warn != "" {
+			return warn, nil
+		}
+		if err := touchStamp(stampPath); err != nil {
+			return "", fmt.Errorf("write fetch stamp: %w", err)
+		}
+		return "", nil
+	}
+
 	if !forceFetch && !stampExpired(stampPath) {
 		return "", nil
 	}
@@ -231,26 +247,55 @@ func (c *Cache) ensureMirror(ctx context.Context, mirrorDir, remoteURL string, f
 }
 
 func (c *Cache) cloneMirror(ctx context.Context, mirrorDir, remoteURL string) error {
-	cloneCtx, cancel := context.WithTimeout(ctx, cloneTimeout)
-	defer cancel()
-
 	tmpDir := fmt.Sprintf("%s.tmp-%d", mirrorDir, os.Getpid())
-	_ = os.RemoveAll(tmpDir)
-	cleanup := func() {
-		_ = os.RemoveAll(tmpDir)
-	}
-
-	if _, err := c.execGit(cloneCtx, "", "clone", "--bare", "--filter=blob:none", remoteURL, tmpDir); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := c.execGit(cloneCtx, "", "--git-dir="+tmpDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"); err != nil {
-		cleanup()
+	if err := c.cloneMirrorTo(ctx, tmpDir, remoteURL); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpDir, mirrorDir); err != nil {
-		cleanup()
+		_ = os.RemoveAll(tmpDir)
 		return fmt.Errorf("rename mirror: %w", err)
+	}
+	return nil
+}
+
+// replaceMirror 将旧版 blob:none 稀疏镜像重拉为完整 bare 镜像，拉取失败时保留旧镜像并降级告警。
+func (c *Cache) replaceMirror(ctx context.Context, mirrorDir, remoteURL string) (string, error) {
+	tmpDir := fmt.Sprintf("%s.tmp-%d", mirrorDir, os.Getpid())
+	if err := c.cloneMirrorTo(ctx, tmpDir, remoteURL); err != nil {
+		return "warning: re-clone partial mirror failed (using cached mirror): " + singleLineError(err) + "\n", nil
+	}
+
+	backupDir := fmt.Sprintf("%s.old-%d", mirrorDir, os.Getpid())
+	_ = os.RemoveAll(backupDir)
+	if err := os.Rename(mirrorDir, backupDir); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return "", fmt.Errorf("backup partial mirror: %w", err)
+	}
+	if err := os.Rename(tmpDir, mirrorDir); err != nil {
+		_ = os.Rename(backupDir, mirrorDir)
+		_ = os.RemoveAll(tmpDir)
+		return "", fmt.Errorf("replace mirror: %w", err)
+	}
+	_ = os.RemoveAll(backupDir)
+	return "", nil
+}
+
+func (c *Cache) cloneMirrorTo(ctx context.Context, targetDir, remoteURL string) error {
+	cloneCtx, cancel := context.WithTimeout(ctx, cloneTimeout)
+	defer cancel()
+
+	_ = os.RemoveAll(targetDir)
+	cleanup := func() {
+		_ = os.RemoveAll(targetDir)
+	}
+
+	if _, err := c.execGit(cloneCtx, "", "clone", "--bare", remoteURL, targetDir); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := c.execGit(cloneCtx, "", "--git-dir="+targetDir, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"); err != nil {
+		cleanup()
+		return err
 	}
 	return nil
 }
@@ -308,6 +353,30 @@ func gitEnv() []string {
 func mirrorExists(mirrorDir string) bool {
 	info, err := os.Stat(filepath.Join(mirrorDir, "HEAD"))
 	return err == nil && !info.IsDir()
+}
+
+// isPartialMirror 检测已有镜像是否仍带有 partial clone / promisor 配置。
+func isPartialMirror(mirrorDir string) bool {
+	data, err := os.ReadFile(filepath.Join(mirrorDir, "config"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		val = strings.TrimSpace(val)
+		if (key == "partialclonefilter" && val != "") || (key == "promisor" && strings.EqualFold(val, "true")) {
+			return true
+		}
+	}
+	return false
 }
 
 func stampExpired(stampPath string) bool {

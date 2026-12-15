@@ -172,6 +172,8 @@ func TestRepoCacheRejectsArgs(t *testing.T) {
 	ctx := context.Background()
 	badCases := [][]string{
 		{"push"},
+		{"tag"},
+		{"tag", "--sort=-creatordate"},
 		{"diff", "--output=x"},
 		{"grep", "-Ofoo", "x"},
 		{"-c"},
@@ -214,6 +216,8 @@ func TestRepoCacheAllowsCommonArgs(t *testing.T) {
 		{"show", "HEAD:dir/f.txt"},
 		{"diff", "v1", "v2", "--", "internal/ui"},
 		{"grep", "-n", "foo", "HEAD", "--", "dir/"},
+		{"for-each-ref", "--sort=-creatordate", "--format=%(refname:short)", "refs/tags"},
+		{"show-ref", "--tags"},
 	}
 	for _, args := range goodCases {
 		if err := validateGitArgs(args); err != nil {
@@ -296,5 +300,146 @@ func TestRepoCacheConcurrentClone(t *testing.T) {
 		if err != nil {
 			t.Fatalf("worker %d failed: %v", i, err)
 		}
+	}
+}
+
+func TestRepoCacheForEachRefAndShowRef(t *testing.T) {
+	t.Parallel()
+	requireGit(t)
+
+	remoteDir, remoteURL := initTestRemoteRepo(t)
+	runGitInDir(t, remoteDir, "tag", "v1.0.0")
+
+	cache := &Cache{
+		Root: t.TempDir(),
+		RemoteURL: func(host, path string) string {
+			return remoteURL
+		},
+	}
+
+	ctx := context.Background()
+	forEachOut, err := cache.Run(ctx, "github.com/owner/repo", []string{"for-each-ref", "--sort=-creatordate", "--format=%(refname:short)", "refs/tags"}, false)
+	if err != nil {
+		t.Fatalf("for-each-ref failed: %v", err)
+	}
+	if !strings.Contains(string(forEachOut), "v1.0.0") {
+		t.Fatalf("for-each-ref output missing tag v1.0.0:\n%s", forEachOut)
+	}
+
+	showRefOut, err := cache.Run(ctx, "github.com/owner/repo", []string{"show-ref", "--tags"}, false)
+	if err != nil {
+		t.Fatalf("show-ref --tags failed: %v", err)
+	}
+	if !strings.Contains(string(showRefOut), "refs/tags/v1.0.0") {
+		t.Fatalf("show-ref output missing refs/tags/v1.0.0:\n%s", showRefOut)
+	}
+
+	if _, err := cache.Run(ctx, "github.com/owner/repo", []string{"tag", "--sort=-creatordate"}, false); err == nil {
+		t.Fatal("expected tag subcommand to be rejected")
+	}
+}
+
+func TestIsPartialMirror(t *testing.T) {
+	t.Parallel()
+	dirURLOnly := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dirURLOnly, "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/org/promisor.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if isPartialMirror(dirURLOnly) {
+		t.Fatal("did not expect URL containing 'promisor' to be treated as partial mirror")
+	}
+
+	dirPromisor := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dirPromisor, "config"), []byte("[remote \"origin\"]\n\tpromisor = true\n\tpartialclonefilter = blob:none\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !isPartialMirror(dirPromisor) {
+		t.Fatal("expected mirror with promisor=true and partialclonefilter=blob:none to be detected")
+	}
+}
+
+func TestRepoCacheUpgradesPartialMirror(t *testing.T) {
+	t.Parallel()
+	requireGit(t)
+
+	remoteDir, remoteURL := initTestRemoteRepo(t)
+	cacheRoot := t.TempDir()
+	mirrorDir := filepath.Join(cacheRoot, "github.com", "owner", "repo.git")
+	if err := os.MkdirAll(filepath.Dir(mirrorDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitInDir(t, filepath.Dir(mirrorDir), "clone", "--bare", "--filter=blob:none", remoteURL, mirrorDir)
+	if err := touchStamp(filepath.Join(mirrorDir, stampName)); err != nil {
+		t.Fatal(err)
+	}
+	if !isPartialMirror(mirrorDir) {
+		t.Fatalf("expected initial clone at %s to be a partial mirror", mirrorDir)
+	}
+
+	cache := &Cache{
+		Root: cacheRoot,
+		RemoteURL: func(host, path string) string {
+			return remoteURL
+		},
+	}
+
+	ctx := context.Background()
+	out, err := cache.Run(ctx, "github.com/owner/repo", []string{"log", "--oneline"}, false)
+	if err != nil {
+		t.Fatalf("Run on partial mirror failed: %v", err)
+	}
+	if !strings.Contains(string(out), "second commit") {
+		t.Fatalf("expected commit in log output:\n%s", out)
+	}
+	if isPartialMirror(mirrorDir) {
+		t.Fatalf("expected partial mirror at %s to be replaced by full bare clone", mirrorDir)
+	}
+
+	// 删除远端仓库后，未过期镜像执行 grep 应纯本地命中，证明所有 blob 已在本地。
+	if err := os.RemoveAll(remoteDir); err != nil {
+		t.Fatal(err)
+	}
+	grepOut, err := cache.Run(ctx, "github.com/owner/repo", []string{"grep", "-n", "hello", "HEAD"}, false)
+	if err != nil {
+		t.Fatalf("offline grep on upgraded mirror failed: %v", err)
+	}
+	if !strings.Contains(string(grepOut), "hello.txt") {
+		t.Fatalf("expected grep output to hit hello.txt:\n%s", grepOut)
+	}
+
+	// 降级路径：若旧稀疏镜像重拉失败，保留原镜像并附加告警前缀。
+	remoteDir2, remoteURL2 := initTestRemoteRepo(t)
+	cacheRoot2 := t.TempDir()
+	mirrorDir2 := filepath.Join(cacheRoot2, "github.com", "owner", "repo.git")
+	if err := os.MkdirAll(filepath.Dir(mirrorDir2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitInDir(t, filepath.Dir(mirrorDir2), "clone", "--bare", "--filter=blob:none", remoteURL2, mirrorDir2)
+	if err := touchStamp(filepath.Join(mirrorDir2, stampName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(remoteDir2); err != nil {
+		t.Fatal(err)
+	}
+
+	cache2 := &Cache{
+		Root: cacheRoot2,
+		RemoteURL: func(host, path string) string {
+			return remoteURL2
+		},
+	}
+	fallbackOut, err := cache2.Run(ctx, "github.com/owner/repo", []string{"log", "--oneline"}, false)
+	if err != nil {
+		t.Fatalf("expected fallback to cached partial mirror on re-clone failure, got: %v", err)
+	}
+	lines := strings.SplitN(string(fallbackOut), "\n", 2)
+	if len(lines) < 2 || !strings.HasPrefix(lines[0], "warning: re-clone partial mirror failed") {
+		t.Fatalf("expected re-clone warning prefix, got:\n%s", fallbackOut)
+	}
+	if !strings.Contains(lines[1], "second commit") {
+		t.Fatalf("expected cached log output after warning, got:\n%s", fallbackOut)
+	}
+	if !isPartialMirror(mirrorDir2) {
+		t.Fatal("expected original partial mirror to stay intact after failed re-clone")
 	}
 }

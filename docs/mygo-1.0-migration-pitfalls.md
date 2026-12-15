@@ -206,6 +206,8 @@
 
 ## 升级与验证流程
 
+升级前只用 `repo_git` 确认目标版本与提交摘要，不在更新 `go.mod` 前逐文件审计上游源码。
+
 每次升级 `github.com/egoist/mygo` 版本按以下顺序执行：
 
 1. **升级依赖**：更新 `go.mod` 与 `go.sum`。
@@ -226,6 +228,8 @@
    - 开启 / 关闭「减少动效」下的折叠、浮层与侧栏头像条表现。
 
 ## 升级时必查清单
+
+以下核对在「升级依赖（更新 `go.mod` 与 `go.sum`）」之后执行；需要查看 mygo 上游源码时，直接读取本地模块目录（`go list -m -f '{{.Dir}}' github.com/egoist/mygo`）。
 
 - [ ] `rg -n 'shortcut:' internal/ui`：逐条复查针对上游行为或 bug 的临时绕法，上游已修复的立即删掉并恢复标准 API。
 - [ ] `internal/ui/tester_text_test.go:13` `visibleTexts`：核对反射访问的 mygo 内部渲染树字段名（`e`、`nodes`、`texts`、`root`、`layers`、`flags`、`kind`、`first`、`next`）及标志位常量，若上游提供了只含可见文字的公开 API 则立即替换。
