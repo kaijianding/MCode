@@ -379,6 +379,7 @@ func TestSidebarIdleBeesHiddenUntilSelected(t *testing.T) {
 	}
 
 	t.Run("reduce_motion_immediate_no_pending_frame", func(t *testing.T) {
+		setAppReduceMotion(t, true)
 		ResetBeeFolded()
 		ResetBeeShowAll()
 		resetSidebarHoverCardForTest()

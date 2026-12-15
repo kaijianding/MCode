@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // previewPage 只暴露轮询需要的能力，测试可用阻塞页面替代原生页面。
@@ -20,6 +21,19 @@ type nativePreviewPage struct {
 
 func (p *nativePreviewPage) Destroy()                     { p.web.Destroy() }
 func (p *nativePreviewPage) CapturePage() ([]byte, error) { return p.web.CapturePage() }
+
+type previewMemoryTargetPage interface {
+	SetMemoryTarget(mygo.MemoryTarget)
+}
+
+func setPreviewPageMemoryTarget(page previewPage, target mygo.MemoryTarget) {
+	if polling, ok := page.(browserPollingPage); ok {
+		page = polling.previewPage
+	}
+	if targetPage, ok := page.(previewMemoryTargetPage); ok {
+		targetPage.SetMemoryTarget(target)
+	}
+}
 
 type previewCapturePage interface{ CapturePage() ([]byte, error) }
 
@@ -49,7 +63,7 @@ type previewSnapshot struct {
 	visible                          bool
 	hasPage                          bool
 	url, html                        string
-	web                              *mygo.WebView
+	web                              ui.NativeWebView
 	addr, err                        string
 	addressEditing                   bool
 	canGoBack, canGoForward, loading bool
@@ -105,9 +119,15 @@ func previewSnapshotLocked(st *browserTab) previewSnapshot {
 	for seq, value := range st.consoleSelected {
 		selected[seq] = value
 	}
+	var web ui.NativeWebView
+	if st.testWeb != nil {
+		web = st.testWeb
+	} else if st.web != nil {
+		web = st.web
+	}
 	return previewSnapshot{
 		token: previewPageTokenLocked(st), visible: st.visible, hasPage: st.page != nil,
-		url: st.url, html: st.html, web: st.web,
+		url: st.url, html: st.html, web: web,
 		addr: st.addr, err: st.err, webFailed: st.webFailed, viewport: st.viewport,
 		addressEditing: st.addressEditing, canGoBack: st.canGoBack, canGoForward: st.canGoForward, loading: st.loading,
 		consoleErrors: append([]previewConsoleError(nil), st.consoleErrors...),

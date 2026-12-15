@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +24,22 @@ type browserTestPage struct {
 	index                                                               int
 	backCalls, forwardCalls, reloadCalls, stopCalls, urlReads, offCount int
 	loading                                                             bool
+	memMu                                                               sync.Mutex
+	memTargets                                                          []mygo.MemoryTarget
+}
+
+func (p *browserTestPage) SetMemoryTarget(target mygo.MemoryTarget) {
+	previewMu.Lock()
+	previewMu.Unlock()
+	p.memMu.Lock()
+	p.memTargets = append(p.memTargets, target)
+	p.memMu.Unlock()
+}
+
+func (p *browserTestPage) memoryTargets() []mygo.MemoryTarget {
+	p.memMu.Lock()
+	defer p.memMu.Unlock()
+	return slices.Clone(p.memTargets)
 }
 
 func (p *browserTestPage) URL() string {
@@ -331,11 +350,16 @@ func TestBrowserTabCloseButtonClick(t *testing.T) {
 	}, 480, 600)
 	tester.Frame()
 	tester.Advance(DurSheet + 50*time.Millisecond)
-	closeBtn, ok := tester.AccessByRole(ui.RoleButton, "关闭网页标签")
+	for _, a := range tester.AccessAll() {
+		if a.Role == ui.RoleButton && strings.Contains(a.Name, "关闭网页标签") {
+			t.Fatalf("WAI-ARIA tabs 关闭按钮不应暴露在可访问树中: %+v", a)
+		}
+	}
+	closeRect, ok := tester.Find("关闭网页标签 https://example.test/a")
 	if !ok {
 		t.Fatal("未找到关闭网页标签按钮")
 	}
-	tester.ClickAt(closeBtn.Bounds.Center())
+	tester.ClickAt(closeRect.Center())
 	tester.Frame()
 	previewMu.Lock()
 	remainingCount := len(first.owner.tabs)
@@ -487,4 +511,119 @@ func TestBrowserHTMLPreviewMenuHasNoExternalURL(t *testing.T) {
 		}
 		inspectorDisposeAllSessions(s)
 	}
+}
+
+func TestBrowserTabsDragReorder(t *testing.T) {
+	setAppReduceMotion(t, true)
+	s := &chatState{}
+	defer inspectorDisposeAllSessions(s)
+	first, _ := browserAttachTestPage(s, "https://example.test/a")
+	inspectorSelect(s, sidePanePreviewID, false)
+	browserNewTab(s)
+	second, _ := browserAttachTestPage(s, "https://example.test/b")
+
+	tester := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderPreviewPanel(s)
+	}, 800, 600)
+	tester.Frame()
+	tester.Advance(DurSheet + 50*time.Millisecond)
+
+	tabA, ok := tester.AccessByRole(ui.RoleTab, "https://example.test/a")
+	if !ok {
+		t.Fatal("未找到标签 a")
+	}
+	tabB, ok := tester.AccessByRole(ui.RoleTab, "https://example.test/b")
+	if !ok {
+		t.Fatal("未找到标签 b")
+	}
+	from := ui.Point{X: tabA.Bounds.X + min(float32(14), tabA.Bounds.W/3), Y: tabA.Bounds.Center().Y}
+	to := ui.Point{X: tabB.Bounds.X + tabB.Bounds.W*0.8, Y: tabB.Bounds.Center().Y}
+	tester.Drag(from, to)
+	tester.Frame()
+	tester.Advance(DurSheet + 50*time.Millisecond)
+
+	previewMu.Lock()
+	tabs := slices.Clone(first.owner.tabs)
+	activeID := first.owner.activeTabID
+	previewMu.Unlock()
+	if len(tabs) != 2 || tabs[0] != second || tabs[1] != first {
+		t.Fatalf("拖拽重排后标签顺序错误: got=%+v", tabs)
+	}
+	if activeID != first.tabID {
+		t.Fatalf("拖拽重排后应选中被拖标签 %d，实际=%d", first.tabID, activeID)
+	}
+	assertReactiveClean(t, tester, "preview_tabs.go")
+}
+
+func TestBrowserTabsDeleteKeyClosesActiveTab(t *testing.T) {
+	setAppReduceMotion(t, true)
+	s := &chatState{}
+	defer inspectorDisposeAllSessions(s)
+	first, pageA := browserAttachTestPage(s, "https://example.test/a")
+	inspectorSelect(s, sidePanePreviewID, false)
+	browserNewTab(s)
+	second, _ := browserAttachTestPage(s, "https://example.test/b")
+
+	tester := ui.NewTester(func() {
+		s.bindUIContext(ui.Current())
+		renderPreviewPanel(s)
+	}, 800, 600)
+	tester.Frame()
+
+	tabA, ok := tester.AccessByRole(ui.RoleTab, "https://example.test/a")
+	if !ok {
+		t.Fatal("未找到标签 a")
+	}
+	tester.ClickAt(ui.Point{X: tabA.Bounds.X + min(float32(14), tabA.Bounds.W/3), Y: tabA.Bounds.Center().Y})
+	tester.Frame()
+	if getPreviewState(s) != first {
+		t.Fatal("点击未激活标签 a")
+	}
+
+	tester.Key(0, ui.KeyDelete)
+	tester.Frame()
+
+	previewMu.Lock()
+	tabs := slices.Clone(second.owner.tabs)
+	previewMu.Unlock()
+	if len(tabs) != 1 || tabs[0] != second || getPreviewState(s) != second {
+		t.Fatalf("Delete 键关闭标签后状态错误: tabs=%v active=%v", tabs, getPreviewState(s))
+	}
+	if pageA.destroyed.Load() != 1 {
+		t.Fatalf("Delete 键关闭标签未销毁页面: destroyed=%d", pageA.destroyed.Load())
+	}
+	assertReactiveClean(t, tester, "preview_tabs.go")
+}
+
+func TestBrowserMemoryTargetOnTabSwitchAndVisibility(t *testing.T) {
+	s := &chatState{}
+	defer inspectorDisposeAllSessions(s)
+	first, pageA := browserAttachTestPage(s, "https://example.test/a")
+	inspectorSelect(s, sidePanePreviewID, false)
+	browserNewTab(s)
+	second, pageB := browserAttachTestPage(s, "https://example.test/b")
+
+	browserActivateTab(s, first.owner, first.tabID)
+	targetsB := pageB.memoryTargets()
+	if len(targetsB) == 0 || targetsB[len(targetsB)-1] != mygo.MemoryLow {
+		t.Fatalf("切离标签 B 后未降为 MemoryLow: %v", targetsB)
+	}
+	targetsA := pageA.memoryTargets()
+	if len(targetsA) == 0 || targetsA[len(targetsA)-1] != mygo.MemoryNormal {
+		t.Fatalf("激活标签 A 后未恢复为 MemoryNormal: %v", targetsA)
+	}
+
+	inspectorSelect(s, sidePaneFileID, false)
+	targetsA = pageA.memoryTargets()
+	if targetsA[len(targetsA)-1] != mygo.MemoryLow {
+		t.Fatalf("隐藏预览面板后标签 A 未降为 MemoryLow: %v", targetsA)
+	}
+
+	inspectorSelect(s, sidePanePreviewID, false)
+	targetsA = pageA.memoryTargets()
+	if targetsA[len(targetsA)-1] != mygo.MemoryNormal {
+		t.Fatalf("重新显示预览面板后标签 A 未恢复为 MemoryNormal: %v", targetsA)
+	}
+	_ = second
 }

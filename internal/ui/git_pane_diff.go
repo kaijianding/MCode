@@ -32,6 +32,7 @@ type gitDiffClient interface {
 
 const gitDiffMaxBytes = 2 << 20
 const gitDiffSplitWidth float32 = 560
+const diffSplitSideMin float32 = 220
 
 type gitDiffKey struct {
 	threadID, root, path string
@@ -345,7 +346,7 @@ func renderGitPaneDiff(s *chatState, threadID string, ps *gitPaneState, path str
 			st.applied, st.appliedKey = result, key
 			st.menuOpen.Set(false)
 			if st.view == nil && result != nil && !key.conflict && !result.file.Binary && !result.large && !gitDiffTooLarge(result.file) {
-				st.view = &editor.DiffState{Layout: editor.DiffUnified, Inline: editor.DiffInlineWordAlt, Indicators: editor.DiffClassic, Font: editor.Font{Size: uiFont(TypeCode)}}
+				st.view = &editor.DiffState{Layout: editor.DiffUnified, Inline: editor.DiffInlineWordAlt, Indicators: editor.DiffClassic, SideMin: diffSplitSideMin, Connectors: true, Font: editor.Font{Size: uiFont(TypeCode)}}
 				st.view.SetPatch(gitFilePatch(result.file))
 			}
 		}

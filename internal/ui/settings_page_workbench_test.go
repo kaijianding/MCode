@@ -830,10 +830,16 @@ func TestGlobalInstructionsEditorSurvivesThemeSwitch(t *testing.T) {
 	}
 	const before, after = "切换前", "切换后"
 	typeInEditor(before)
+	if !st.globalInstructionsEditor.state.NoStickyScroll {
+		t.Fatal("全局指令编辑器初始应开启 NoStickyScroll")
+	}
 
 	setActiveTheme(config.AppearanceConfig{Theme: config.ThemeDark, ReduceMotion: true})
 	waitFor(t, tt, func() bool { return themeDark.Load() })
 	typeInEditor(after)
+	if !st.globalInstructionsEditor.state.NoStickyScroll {
+		t.Fatal("全局指令编辑器主题切换克隆后应保持 NoStickyScroll")
+	}
 	const want = before + after
 	waitFor(t, tt, func() bool {
 		info, ok := editorInfo()

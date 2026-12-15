@@ -350,10 +350,22 @@ func inspectorSyncVisibility(st *inspectorSessionState) {
 	} else {
 		open, active, browser, gitPane = st.Open, st.Active, st.Browser, st.Git
 	}
+	vis := open && active == sidePanePreviewID
+	var activePage previewPage
 	previewMu.Lock()
-	browser.visible = open && active == sidePanePreviewID
-	browserActiveTabLocked(browser).visible = browser.visible
+	if browser != nil {
+		browser.visible = vis
+		if activeTab := browserActiveTabLocked(browser); activeTab != nil {
+			activeTab.visible = vis
+			activePage = activeTab.page
+		}
+	}
 	previewMu.Unlock()
+	target := mygo.MemoryLow
+	if vis {
+		target = mygo.MemoryNormal
+	}
+	setPreviewPageMemoryTarget(activePage, target)
 	fileManagerMu.Lock()
 	files := st.Files
 	fileManagerMu.Unlock()
@@ -469,6 +481,7 @@ func hideBrowserTab(s *chatState, st *browserTab) {
 	if off != nil {
 		off()
 	}
+	setPreviewPageMemoryTarget(page, mygo.MemoryLow)
 	if page != nil && picking {
 		_, _ = page.Eval(previewAnnotateStopScript)
 	}

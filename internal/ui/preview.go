@@ -368,7 +368,7 @@ func ensureWebView(s *chatState, st *browserTab) bool {
 	web, pageExists, generation := st.web, st.page != nil, st.generation
 	untrustedMismatch := pageExists && st.pageUntrusted != st.untrusted
 	captureMismatch := pageExists && st.consoleConfigured && st.pageConsoleCapture != capture
-	blocked := st.webFailed || st.webCreating
+	blocked := st.webFailed || st.webCreating || st.testWeb != nil
 	previewMu.Unlock()
 	if blocked {
 		return false
@@ -957,7 +957,7 @@ func renderPreviewPanel(s *chatState) {
 	captureMenuOpen := ui.NewSignal(false)
 
 	type previewWebKey struct {
-		web *mygo.WebView
+		web ui.NativeWebView
 	}
 	activeWeb := ui.NewMemo(func() previewWebKey {
 		cur, snap, _ := readTab()
@@ -1471,7 +1471,7 @@ func renderPreviewPanel(s *chatState) {
 }
 
 // renderPreviewViewport 渲染 Web 视图：桌面铺满面板，平板与手机居中并限制宽度。
-func renderPreviewViewport(s *chatState, web *mygo.WebView) {
+func renderPreviewViewport(s *chatState, web ui.NativeWebView) {
 	readViewport := func() previewViewportMode {
 		if s != nil {
 			s.previewSignal().Get()

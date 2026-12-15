@@ -195,6 +195,8 @@ func (st *changeReviewState) viewForLocked(path string, file git.FileDiff) *edit
 		Layout:     editor.DiffUnified,
 		Inline:     editor.DiffInlineWordAlt,
 		Indicators: editor.DiffClassic,
+		SideMin:    diffSplitSideMin,
+		Connectors: true,
 		Font:       editor.Font{Size: codeFontSize()},
 	}
 	view.SetPatch(gitFilePatch(file))

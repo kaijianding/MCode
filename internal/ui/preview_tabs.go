@@ -32,6 +32,7 @@ type browserTab struct {
 	visible                        bool
 	url, html                      string
 	web                            *mygo.WebView
+	testWeb                        ui.NativeWebView
 	page                           previewPage
 	pageID, generation             uint64
 	consoleRevision, annotRevision uint64
@@ -184,13 +185,51 @@ func browserActivateTab(s *chatState, st *previewState, id uint64) {
 	st.activeTabID = id
 	st.lastUsed = time.Now()
 	target.visible = st.visible
+	vis, page := st.visible, target.page
 	previewMu.Unlock()
+	if vis {
+		setPreviewPageMemoryTarget(page, mygo.MemoryNormal)
+	}
+	s.previewInvalidate()
+}
+
+func browserMoveTab(s *chatState, st *previewState, from, to int) {
+	if st == nil {
+		return
+	}
+	previewMu.Lock()
+	if from < 0 || from >= len(st.tabs) || to < 0 || to > len(st.tabs) {
+		previewMu.Unlock()
+		return
+	}
+	old := browserActiveTabLocked(st)
+	moved := st.tabs[from]
+	st.tabs = ui.MoveItems(st.tabs, []int{from}, to)
+	previewMu.Unlock()
+	if moved != old {
+		hideBrowserTab(s, old)
+	}
+	var vis bool
+	var page previewPage
+	previewMu.Lock()
+	st.activeTabID = moved.tabID
+	st.lastUsed = time.Now()
+	moved.visible = st.visible
+	if moved != old {
+		vis, page = st.visible, moved.page
+	}
+	previewMu.Unlock()
+	if vis {
+		setPreviewPageMemoryTarget(page, mygo.MemoryNormal)
+	}
 	s.previewInvalidate()
 }
 
 func browserCloseTab(s *chatState, st *previewState, id uint64) bool {
 	previewMu.Lock()
 	var removed *browserTab
+	var nextVisible bool
+	var nextPage previewPage
 	for i, tab := range st.tabs {
 		if tab.tabID != id {
 			continue
@@ -202,7 +241,9 @@ func browserCloseTab(s *chatState, st *previewState, id uint64) bool {
 			if len(st.tabs) > 0 {
 				st.activeTabID = st.tabs[min(i, len(st.tabs)-1)].tabID
 			}
-			browserActiveTabLocked(st).visible = st.visible
+			next := browserActiveTabLocked(st)
+			next.visible = st.visible
+			nextVisible, nextPage = st.visible, next.page
 		}
 		break
 	}
@@ -211,6 +252,9 @@ func browserCloseTab(s *chatState, st *previewState, id uint64) bool {
 		return false
 	}
 	disposeBrowserTab(s, removed)
+	if nextVisible {
+		setPreviewPageMemoryTarget(nextPage, mygo.MemoryNormal)
+	}
 	s.previewInvalidate()
 	return true
 }
@@ -609,131 +653,161 @@ func renderBrowserTabs(s *chatState, st *previewState) {
 		items, _ := readTabs()
 		return items
 	}, slices.Equal)
+	tabIDsMemo := ui.NewMemoFunc(func() []uint64 {
+		items := itemsMemo.Get()
+		ids := make([]uint64, len(items))
+		for i, item := range items {
+			ids[i] = item.id
+		}
+		return ids
+	}, slices.Equal)
 	activeIDMemo := ui.NewMemo(func() uint64 {
 		_, activeID := readTabs()
 		return activeID
 	})
-	ui.Show(func() bool { return len(itemsMemo.Get()) >= 2 }, func() {
-		selection := ui.NewSignal(0)
-		ui.Watch(func() int {
-			items := itemsMemo.Get()
-			activeID := activeIDMemo.Get()
-			for i, item := range items {
-				if item.id == activeID {
-					return i
-				}
+	ui.Show(func() bool { return len(tabIDsMemo.Get()) >= 2 }, func() {
+		initIdx := ui.Untrack(func() int {
+			if i := slices.Index(tabIDsMemo.Get(), activeIDMemo.Get()); i >= 0 {
+				return i
 			}
-			return -1
+			return 0
+		})
+		selection := ui.NewSignal(initIdx)
+		ui.Watch(func() int {
+			return slices.Index(tabIDsMemo.Get(), activeIDMemo.Get())
 		}, func(idx, _ int) {
 			if idx >= 0 && selection.Peek() != idx {
 				selection.Set(idx)
 			}
 		})
-		ui.Watch(selection.Get, func(idx, prev int) {
-			items := itemsMemo.Peek()
-			if idx != prev && idx >= 0 && idx < len(items) && items[idx].id != activeIDMemo.Peek() {
-				browserActivateTab(s, st, items[idx].id)
+		ui.Watch(selection.Get, func(idx, _ int) {
+			var targetID uint64
+			previewMu.Lock()
+			if st != nil && idx >= 0 && idx < len(st.tabs) && st.tabs[idx].tabID != st.activeTabID {
+				targetID = st.tabs[idx].tabID
+			}
+			previewMu.Unlock()
+			if targetID != 0 {
+				browserActivateTab(s, st, targetID)
 			}
 		})
 		ui.Row().Key("browser-tabs-row").
 			Style(style.Width(style.Fill), style.Height(ControlLG), style.Padding(Space1, Space2, 0, Space2), style.Gap(Space1), style.Align(style.Center), style.Background(style.Palette.Background), style.BorderColor(style.Palette.Text.Alpha(0.10)), style.NoShrink(true), style.BorderWidth(0, 0, Hairline, 0)).
 			Children(func() {
-				ui.Dynamic(func() {
-					items := itemsMemo.Get()
-					tabs := ui.TabsBase(selection)
-					tabs.List.Key("browser-tabs").
-						Style(style.Direction(style.Horizontal), style.Gap(Space0), style.Height(style.Fill), style.MinWidth(0)).
-						Children(func() {
-							for i, item := range items {
-								idx := i
-								id := item.id
-								isActive := func() bool { return selection.Get() == idx }
-								ink := motionAnimateTo(func() float32 {
-									if isActive() {
-										return 1
+				tabs := ui.TabsBase(selection)
+				tabs.Reorder(func(from, to int) { browserMoveTab(s, st, from, to) })
+				tabs.OnClose(func(i int) {
+					var id uint64
+					previewMu.Lock()
+					if st != nil && i >= 0 && i < len(st.tabs) {
+						id = st.tabs[i].tabID
+					}
+					previewMu.Unlock()
+					if id != 0 {
+						browserCloseTab(s, st, id)
+					}
+				})
+				tabs.List.Key("browser-tabs").
+					Style(style.Direction(style.Horizontal), style.Gap(Space0), style.Height(style.Fill), style.MinWidth(0), style.NoShrink(false)).
+					Children(func() {
+						ui.For(tabIDsMemo, func(id uint64) uint64 { return id }, func(id uint64) {
+							readItem := func() browserTabBarItem {
+								for _, item := range itemsMemo.Get() {
+									if item.id == id {
+										return item
 									}
-									return 0
-								}, DurSheet, EaseOut)
-								tabRow := ui.Row().Key(fmt.Sprintf("browser-tab-%d", id)).
-									Group().
-									Style(
-										style.Height(style.Fill),
-										style.Align(style.Center),
-										style.MinWidth(0),
-										style.MaxWidth(184),
-										style.Padding(0, Space1, 0, 0),
-										style.Radius(RadiusSM, RadiusSM, 0, 0),
+								}
+								return browserTabBarItem{id: id}
+							}
+							readTitle := func() string { return readItem().title }
+							isActive := func() bool { return activeIDMemo.Get() == id }
+							ink := motionAnimateTo(func() float32 {
+								if isActive() {
+									return 1
+								}
+								return 0
+							}, DurSheet, EaseOut)
+							tabs.Tab().
+								Key(fmt.Sprintf("browser-tab-%d", id)).
+								Group().
+								Label(readTitle).
+								Style(
+									style.Direction(style.Horizontal),
+									style.Height(style.Fill),
+									style.Align(style.Center),
+									style.Gap(Space1),
+									style.MinWidth(0),
+									style.MaxWidth(184),
+									style.NoShrink(false),
+									style.Padding(0, Space1, 0, Space2),
+									style.Radius(RadiusSM, RadiusSM, 0, 0),
+									style.Background(func() style.Color {
+										if isActive() {
+											return ThemeSurfaceMain()
+										}
+										return style.Transparent
+									}),
+									style.When(func() bool { return !isActive() }, style.Hover(style.Background(style.Palette.Text.Alpha(0.05)))),
+									style.When(isActive, style.Of(
+										style.BorderWidth(Hairline, Hairline, 0, Hairline),
+										style.BorderColor(style.Palette.Text.Alpha(0.10)),
+									)),
+									motionListItem(),
+								).
+								Children(func() {
+									ui.Box().Style(
+										style.Width(Space2),
+										style.Height(Space2),
+										style.Radius(RadiusPill),
 										style.Background(func() style.Color {
-											if isActive() {
-												return ThemeSurfaceMain()
+											item := readItem()
+											if item.hasErr {
+												return ThemeDanger()
 											}
-											return style.Transparent
+											if isActive() {
+												return ThemeSuccess()
+											}
+											return ThemeTertiaryText()
 										}),
-										style.When(func() bool { return !isActive() }, style.Hover(style.Background(style.Palette.Text.Alpha(0.05)))),
-										style.When(isActive, style.Of(
-											style.BorderWidth(Hairline, Hairline, 0, Hairline),
-											style.BorderColor(style.Palette.Text.Alpha(0.10)),
-										)),
-										motionListItem(),
+										style.NoShrink(true),
 									)
-								tabRow.Children(func() {
-									tabs.Tab().
-										Label(item.title).
+									ui.Text(readTitle).
 										Style(
-											style.Height(style.Fill),
-											style.Padding(0, Space1, 0, Space2),
-											style.Gap(Space1),
-											style.Align(style.Center),
+											style.FontSize(uiFontBind(TypeCaption)),
+											style.TextColor(style.Palette.TextMuted),
+											style.GroupHover(style.TextColor(style.Palette.Text)),
+											style.When(isActive, style.TextColor(style.Palette.Text)),
+											style.SingleLine(true),
+											style.Ellipsis("…"),
 											style.MinWidth(0),
+											style.FontWeight(func() style.Weight {
+												if isActive() {
+													return style.Weight(weightFor(500))
+												}
+												return style.Weight(400)
+											}),
+										)
+									tabs.CloseButton().
+										Key(fmt.Sprintf("browser-close-%d", id)).
+										Label(func() string { return locale.T("sidePreviewTabClose") + " " + readTitle() }).
+										Tooltip(locale.T("sidePreviewTabClose")).
+										Style(
+											style.Width(ControlXS),
+											style.Height(ControlXS),
+											style.Radius(RadiusSM),
+											style.NoShrink(true),
+											style.TextColor(style.Palette.TextMuted),
+											style.Hover(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.Text)),
+											style.Pressed(style.Background(style.Palette.SurfacePressed)),
 										).
 										Children(func() {
-											ui.Box().Style(
-												style.Width(Space2),
-												style.Height(Space2),
-												style.Radius(RadiusPill),
-												style.Background(func() style.Color {
-													if item.hasErr {
-														return ThemeDanger()
-													}
-													if isActive() {
-														return ThemeSuccess()
-													}
-													return ThemeTertiaryText()
-												}),
-												style.NoShrink(true),
-											)
-											ui.Text(item.title).
-												Style(
-													style.FontSize(uiFontBind(TypeCaption)),
-													style.TextColor(style.Palette.TextMuted),
-													style.GroupHover(style.TextColor(style.Palette.Text)),
-													style.When(isActive, style.TextColor(style.Palette.Text)),
-													style.SingleLine(true),
-													style.Ellipsis("…"),
-													style.MinWidth(0),
-													style.FontWeight(func() style.Weight {
-														if isActive() {
-															return style.Weight(weightFor(500))
-														}
-														return style.Weight(400)
-													}),
-												)
+											ui.Icon(IconX()).Style(style.Width(IconSM), style.Height(IconSM))
 										})
-									IconButton(IconButtonProps{
-										Key:     fmt.Sprintf("browser-close-%d", id),
-										Icon:    IconX(),
-										Label:   locale.T("sidePreviewTabClose"),
-										Tooltip: locale.T("sidePreviewTabClose"),
-										Size:    ControlXS,
-										Variant: ButtonGhost,
-										OnClick: func() { browserCloseTab(s, st, id) },
-									}).Style(style.NoShrink(true))
 									ui.Box().
 										Style(style.Position(style.Absolute), style.Left(Space2), style.Right(Space2), style.Bottom(0), style.Height(Space0), style.Radius(RadiusPill), style.Background(func() style.Color { return ThemeAccent().Alpha(ink.Get()) }))
 								})
-							}
 						})
-				})
+					})
 				IconButton(IconButtonProps{
 					Key:     "browser-tabs-new",
 					Icon:    IconPlus(),

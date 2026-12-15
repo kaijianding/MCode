@@ -293,8 +293,8 @@ func TestFileManagerCodeViewRefreshesMountedOptions(t *testing.T) {
 	tt.Frame()
 
 	preview := manager.codeViews["file-manager-pane-0-a.go"]
-	if preview == nil || preview.state == nil || !preview.state.ReadOnly {
-		t.Fatalf("挂载初期应为只读: %+v", preview)
+	if preview == nil || preview.state == nil || !preview.state.ReadOnly || !preview.state.NoScrollbarCarets {
+		t.Fatalf("挂载初期应为只读并隐藏滚动条标注: %+v", preview)
 	}
 	if err := tt.Click("a.go"); err != nil {
 		t.Fatal(err)
@@ -313,8 +313,8 @@ func TestFileManagerCodeViewRefreshesMountedOptions(t *testing.T) {
 	revSig.Set(revSig.Peek() + 1)
 	tt.Frame()
 
-	if preview.state.ReadOnly || len(preview.state.LineBackgrounds) != 1 {
-		t.Fatalf("挂载后应刷新为可编辑并应用高亮: ReadOnly=%v LineBackgrounds=%+v", preview.state.ReadOnly, preview.state.LineBackgrounds)
+	if preview.state.ReadOnly || preview.state.NoScrollbarCarets || len(preview.state.LineBackgrounds) != 1 {
+		t.Fatalf("挂载后应刷新为可编辑并开启高亮与滚动条标注: ReadOnly=%v NoScrollbarCarets=%v LineBackgrounds=%+v", preview.state.ReadOnly, preview.state.NoScrollbarCarets, preview.state.LineBackgrounds)
 	}
 	tt.Type("X")
 	if got := preview.state.Buffer.String(); !strings.Contains(got, "X") {

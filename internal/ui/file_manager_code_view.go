@@ -116,15 +116,16 @@ func newFileManagerCodeState(filePath, content string, size float32) *editor.Sta
 	buffer := editor.NewBuffer(content)
 	buffer.SetLanguage(editor.LanguageFor(filePath))
 	return &editor.State{
-		Buffer:        buffer,
-		Font:          editor.Font{Size: size},
-		LineNumbers:   editor.LineNumbersOn,
-		ReadOnly:      true,
-		NoActiveLine:  true,
-		SoftWrap:      false,
-		Label:         path.Base(filePath),
-		Bindings:      []editor.Binding{{Mods: ui.Cmd, Key: ui.KeyF, Command: editor.NoCommand}},
-		RenderFindBar: renderFileManagerEditorFindBar,
+		Buffer:            buffer,
+		Font:              editor.Font{Size: size},
+		LineNumbers:       editor.LineNumbersOn,
+		ReadOnly:          true,
+		NoActiveLine:      true,
+		NoScrollbarCarets: true,
+		SoftWrap:          false,
+		Label:             path.Base(filePath),
+		Bindings:          []editor.Binding{{Mods: ui.Cmd, Key: ui.KeyF, Command: editor.NoCommand}},
+		RenderFindBar:     renderFileManagerEditorFindBar,
 	}
 }
 
@@ -191,15 +192,16 @@ func renderFileManagerCodePreview(s *chatState, tab fileManagerTabSnapshot, keyP
 		// mygo ui.Dynamic 先建新树再清理旧树；若直接复用同一 State，旧树 OnCleanup 会把新视图的 ed.c 置 nil。
 		old := preview.state
 		next := &editor.State{
-			Buffer:        old.Buffer,
-			Font:          old.Font,
-			LineNumbers:   old.LineNumbers,
-			ReadOnly:      old.ReadOnly,
-			NoActiveLine:  old.NoActiveLine,
-			SoftWrap:      old.SoftWrap,
-			Label:         old.Label,
-			Bindings:      old.Bindings,
-			RenderFindBar: old.RenderFindBar,
+			Buffer:            old.Buffer,
+			Font:              old.Font,
+			LineNumbers:       old.LineNumbers,
+			ReadOnly:          old.ReadOnly,
+			NoActiveLine:      old.NoActiveLine,
+			NoScrollbarCarets: old.NoScrollbarCarets,
+			SoftWrap:          old.SoftWrap,
+			Label:             old.Label,
+			Bindings:          old.Bindings,
+			RenderFindBar:     old.RenderFindBar,
 		}
 		ui.Untrack(func() struct{} {
 			if sels := old.Selections(); len(sels) > 0 {
@@ -268,6 +270,10 @@ func renderFileManagerCodePreview(s *chatState, tab fileManagerTabSnapshot, keyP
 		}
 		if st.NoActiveLine != !editable {
 			st.NoActiveLine = !editable
+			changed = true
+		}
+		if st.NoScrollbarCarets != !editable {
+			st.NoScrollbarCarets = !editable
 			changed = true
 		}
 		pendingFind := false

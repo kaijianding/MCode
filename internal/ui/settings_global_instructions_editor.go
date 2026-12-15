@@ -42,12 +42,13 @@ func openGlobalInstructionsEditor(st *SettingsState) {
 	buf := editor.NewBuffer(content)
 	buf.SetLanguage(editor.LanguageFor(langPath))
 	edState := &editor.State{
-		Buffer:      buf,
-		Font:        editor.Font{Family: codeFontFamily(appCfg), Size: codeFontSize()},
-		LineNumbers: editor.LineNumbersOn,
-		ReadOnly:    false,
-		SoftWrap:    true,
-		Label:       locale.T("setExtGlobalInstrEditor"),
+		Buffer:         buf,
+		Font:           editor.Font{Family: codeFontFamily(appCfg), Size: codeFontSize()},
+		LineNumbers:    editor.LineNumbersOn,
+		ReadOnly:       false,
+		SoftWrap:       true,
+		NoStickyScroll: true,
+		Label:          locale.T("setExtGlobalInstrEditor"),
 	}
 	st.globalInstructionsEditor = globalInstructionsEditorState{
 		open:  true,
@@ -187,12 +188,13 @@ func renderGlobalInstructionsEditor(st *SettingsState) {
 		if current.mounted {
 			// 主题切换先挂载新视图，旧视图清理时会清空 Editor State 的挂载数据。
 			ed = &editor.State{
-				Buffer:      old.Buffer,
-				Font:        old.Font,
-				LineNumbers: old.LineNumbers,
-				ReadOnly:    old.ReadOnly,
-				SoftWrap:    old.SoftWrap,
-				Label:       old.Label,
+				Buffer:         old.Buffer,
+				Font:           old.Font,
+				LineNumbers:    old.LineNumbers,
+				ReadOnly:       old.ReadOnly,
+				SoftWrap:       old.SoftWrap,
+				NoStickyScroll: old.NoStickyScroll,
+				Label:          old.Label,
 			}
 			current.state = ed
 		}

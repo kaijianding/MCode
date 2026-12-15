@@ -27,6 +27,15 @@ func assertReactiveClean(tb testing.TB, tt *ui.Tester, files ...string) {
 			tb.Errorf("%s: %s", c.kind, loc)
 		}
 	}
+	for _, r := range tt.Remakes() {
+		if r.Cause != ui.RemakeSameKey {
+			continue
+		}
+		if len(files) > 0 && !matchesAnyReactiveFile(r.At, files) {
+			continue
+		}
+		tb.Errorf("same-key remake: %s (frame=%d runs=%d made=%d)", r.At, r.Frame, r.Runs, r.Made)
+	}
 }
 
 func matchesAnyReactiveFile(loc string, files []string) bool {
@@ -90,5 +99,32 @@ func TestAssertReactiveClean(t *testing.T) {
 	assertReactiveClean(cleanRec, cleanTT, "reactive_assert_test.go")
 	if len(cleanRec.errors) != 0 {
 		t.Fatalf("干净视图不应报错，实际：%v", cleanRec.errors)
+	}
+
+	type sameKeyModel struct{ Value string }
+	ver := ui.NewSignal(0)
+	sameTT := ui.NewTester(func() {
+		lay := ui.NewMemoFunc(func() *sameKeyModel {
+			_ = ver.Get()
+			return &sameKeyModel{Value: "same"}
+		}, func(a, b *sameKeyModel) bool { return a == b })
+		ui.DynamicOn(lay.Get, func(m *sameKeyModel) {
+			ui.Text(m.Value)
+		})
+	}, 200, 100)
+	sameTT.Frame()
+	for i := 1; i <= 5; i++ {
+		ver.Set(i)
+		sameTT.Frame()
+	}
+	sameRec := &reactiveAssertRecorder{TB: t}
+	assertReactiveClean(sameRec, sameTT, "reactive_assert_test.go")
+	if len(sameRec.errors) == 0 {
+		t.Fatal("连续返回同内容新指针的 DynamicOn 应报出 same-key remake")
+	}
+	for _, msg := range sameRec.errors {
+		if !strings.Contains(msg, "same-key remake:") || !strings.Contains(msg, "reactive_assert_test.go") {
+			t.Fatalf("same-key remake 报错格式或来源不符：%q", msg)
+		}
 	}
 }

@@ -89,7 +89,7 @@ func TestUIReview32PreviewTabsNarrow(t *testing.T) {
 
 	const eps float32 = 0.5
 	var tabListFound bool
-	var tabCount, closeCount int
+	var tabCount int
 	for _, a := range tester.AccessAll() {
 		switch {
 		case a.Role == ui.RoleTabList:
@@ -102,17 +102,20 @@ func TestUIReview32PreviewTabsNarrow(t *testing.T) {
 			if a.Bounds.W <= 0 || a.Bounds.X < -eps || a.Bounds.X+a.Bounds.W > inspectorMinWidth+eps {
 				t.Fatalf("标签项[%d] 宽度或右缘异常: %+v", tabCount, a.Bounds)
 			}
-		case a.Role == ui.RoleButton && a.Name == "关闭网页标签":
-			closeCount++
-			if a.Bounds.W <= 0 || a.Bounds.H <= 0 || a.Bounds.X+a.Bounds.W > inspectorMinWidth+eps {
-				t.Fatalf("关闭按钮[%d] 被压扁或越界: %+v", closeCount, a.Bounds)
-			}
+		case a.Role == ui.RoleButton && strings.Contains(a.Name, "关闭网页标签"):
+			t.Fatalf("WAI-ARIA tabs 关闭按钮不应暴露在可访问树中: %+v", a)
 		}
 	}
 	if !tabListFound {
 		t.Fatal("未找到标签栏 RoleTabList")
 	}
-	if tabCount != 3 || closeCount != 3 {
-		t.Fatalf("标签或关闭按钮数量错误: tabs=%d closeButtons=%d", tabCount, closeCount)
+	if tabCount != 3 {
+		t.Fatalf("标签数量错误: tabs=%d", tabCount)
+	}
+	for i, prefix := range []string{"TabOne", "TabTwo", "TabThree"} {
+		closeRect, ok := tester.Find("关闭网页标签 " + longTitle(prefix))
+		if !ok || closeRect.W <= 0 || closeRect.H <= 0 || closeRect.X+closeRect.W > inspectorMinWidth+eps {
+			t.Fatalf("关闭按钮[%d] 未找到、被压扁或越界: ok=%v rect=%+v", i+1, ok, closeRect)
+		}
 	}
 }
