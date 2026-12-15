@@ -300,6 +300,9 @@ func renderCommandCardReactive(s *chatState, msgFn func() Message, beatToolsFn f
 		verb, target, _ := toolCallTitle(m)
 		return toolChipFullTitle(m, verb, target)
 	})
+	monoTitleMemo := ui.NewMemo(func() bool {
+		return !toolChipCommandDescription(msgFn())
+	})
 	labelMemo := ui.NewMemo(func() string {
 		verb, target, detail := toolCallTitle(msgFn())
 		return toolCallRowLabel(verb, target, detail)
@@ -364,10 +367,7 @@ func renderCommandCardReactive(s *chatState, msgFn func() Message, beatToolsFn f
 					m := msgFn()
 					return isToolRunning(m) || isToolBackground(m)
 				}, func() ui.Element {
-					nameStyle := style.Of(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0))
-					if toolChipDescription(initMsg) == "" {
-						nameStyle = style.Of(nameStyle, style.Font(fontFam))
-					}
+					nameStyle := style.Of(style.FontSize(scaledFontBind(TypeFootnote)), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Ellipsis("…"), style.MinWidth(0), style.When(monoTitleMemo, style.Font(fontFam)))
 					return ui.Text(titleMemo).Style(nameStyle)
 				})
 			})

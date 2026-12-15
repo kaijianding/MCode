@@ -809,6 +809,11 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 		background bool
 		editPath   string
 		editPatch  string
+		// blank 表示首帧的 tool_call 没带输入（参数还没开始流出），tool_start 还补不上标题。
+		blank bool
+		// held 表示空输入的首帧还没发给界面：标题在随后的 tool_call_update 里，先发会让胶囊闪一下工具名。
+		held     bool
+		toolName string
 	}
 	type startedTool struct {
 		id      string
@@ -817,6 +822,9 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	}
 	pendingTools := make(map[string]pendingTool)
 	seenToolCalls := make(map[string]bool)
+	// callTitles 记录已经落到标题上的意图说明。首帧 tool_call 可能只有工具名、输入为空；
+	// description 在随后的 tool_call_update.title 里，不在 rawInput 单独一帧。
+	callTitles := make(map[string]string)
 	startedTools := make(map[string]bool)
 	pendingOrder := make([]string, 0)
 	var toolStartOrder []startedTool
@@ -1361,6 +1369,46 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			}
 			if u.ToolCallID != "" {
 				if seenToolCalls[u.ToolCallID] {
+					pending := pendingTools[u.ToolCallID]
+					if pending.held {
+						// 空首帧还在挂起时，同一 toolCallId 的第二条 tool_call 补齐输入或标题后直接解挂。
+						toolTitle := toolCallDescription(input)
+						if toolTitle == "" {
+							toolTitle = toolCallTitle(u.Title, pending.toolName, "")
+						}
+						if len(input) > 0 || toolTitle != "" {
+							pending.held = false
+							pending.blank = len(input) == 0
+							pendingTools[u.ToolCallID] = pending
+							if toolTitle != "" {
+								callTitles[u.ToolCallID] = toolTitle
+							}
+							_ = harness.Emit(emit, harness.Event{
+								Type:     harness.EventToolStart,
+								ToolID:   u.ToolCallID,
+								ToolName: pending.toolName,
+								Input:    input,
+								Title:    toolTitle,
+							})
+						}
+					} else if pending.blank && (len(input) > 0 || u.Title != "") {
+						if len(input) > 0 {
+							pending.blank = false
+							pendingTools[u.ToolCallID] = pending
+						}
+						prevTitle := callTitles[u.ToolCallID]
+						toolTitle := toolCallDescription(input)
+						if toolTitle == "" {
+							toolTitle = toolCallTitle(u.Title, pending.toolName, prevTitle)
+						}
+						if toolTitle == prevTitle {
+							toolTitle = ""
+						}
+						if toolTitle != "" {
+							callTitles[u.ToolCallID] = toolTitle
+							_ = harness.Emit(emit, harness.Event{Type: harness.EventToolTitle, ToolID: u.ToolCallID, Title: toolTitle})
+						}
+					}
 					toolsMu.Unlock()
 					break
 				}
@@ -1370,7 +1418,14 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			if h.opts.Agent == AgentAgy {
 				readPath = agyReadPath(u.Title, u.Locations, input)
 			}
-			pendingTools[u.ToolCallID] = pendingTool{readPath: readPath, editPath: editPath, editPatch: editPatch}
+			// blank 标记首帧没带输入：这类 tool_start 只是占了个位，参数要等 ToolStart 帧再上报。
+			// 命令工具的首帧 title 可能就是工具名、输入为空，description 在随后的 tool_call_update 里。
+			// 这时先发出去，胶囊会先画工具名再换成标题。只挂命令工具：read 一类没有这帧，挂起会把 tool_end 对不上。
+			held := commandTool && len(input) == 0 && toolCallTitle(u.Title, toolName, "") == ""
+			pendingTools[u.ToolCallID] = pendingTool{
+				readPath: readPath, editPath: editPath, editPatch: editPatch,
+				blank: len(input) == 0, held: held, toolName: toolName,
+			}
 			if commandTool {
 				startedTools[u.ToolCallID] = true
 			}
@@ -1380,11 +1435,24 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			if readPath != "" {
 				pendingOrder = append(pendingOrder, u.ToolCallID)
 			}
+			if held {
+				toolsMu.Unlock()
+				break
+			}
+			// 本分支已持 toolsMu。优先取 rawInput.description，其次取首帧自带的非工具名 title。
+			toolTitle := toolCallDescription(input)
+			if toolTitle == "" {
+				toolTitle = toolCallTitle(u.Title, toolName, "")
+			}
+			if toolTitle != "" && u.ToolCallID != "" {
+				callTitles[u.ToolCallID] = toolTitle
+			}
 			_ = harness.Emit(emit, harness.Event{
 				Type:     harness.EventToolStart,
 				ToolID:   u.ToolCallID,
 				ToolName: toolName,
 				Input:    input,
+				Title:    toolTitle,
 			})
 			if readPath != "" && earlyReads[readPath] > 0 {
 				servedReads[u.ToolCallID] = true
@@ -1424,6 +1492,56 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				}
 			}
 			if u.Status == "pending" || u.Status == "in_progress" {
+				// 上游在工具进行中补上意图说明（ToolStart 帧是 tool_call_update，title 是
+				// 插件算出的 description）。不能走 tool_output：那条事件要求带输出正文，
+				// 只有标题的帧会被校验丢掉，时间线就一直停在工具名上。
+				// 空首帧还挂着时，标题和输入跟 tool_start 一起发，界面不会先看到工具名。
+				updateInput := u.Input
+				if len(updateInput) == 0 {
+					updateInput = u.RawInput
+				}
+				toolsMu.Lock()
+				if toolsFinished {
+					toolsMu.Unlock()
+					break
+				}
+				pending, pendingOK := pendingTools[u.ToolCallID]
+				if pending.held {
+					pending.held = false
+					pending.blank = len(updateInput) == 0
+					pendingTools[u.ToolCallID] = pending
+					title := toolCallTitle(u.Title, pending.toolName, "")
+					if title == "" {
+						title = toolCallDescription(updateInput)
+					}
+					if title != "" && u.ToolCallID != "" {
+						callTitles[u.ToolCallID] = title
+					}
+					_ = harness.Emit(emit, harness.Event{
+						Type: harness.EventToolStart, ToolID: u.ToolCallID,
+						ToolName: pending.toolName, Input: updateInput, Title: title,
+					})
+					toolsMu.Unlock()
+					break
+				}
+				if pendingOK && pending.blank && len(updateInput) > 0 {
+					pending.blank = false
+					pendingTools[u.ToolCallID] = pending
+				}
+				prevTitle := callTitles[u.ToolCallID]
+				title := toolCallTitle(u.Title, pending.toolName, prevTitle)
+				if title == "" {
+					if desc := toolCallDescription(updateInput); desc != "" && desc != prevTitle {
+						title = desc
+					}
+				}
+				if title != "" && u.ToolCallID != "" {
+					callTitles[u.ToolCallID] = title
+				}
+				toolsMu.Unlock()
+				if title != "" && u.ToolCallID != "" {
+					_ = harness.Emit(emit, harness.Event{Type: harness.EventToolTitle, ToolID: u.ToolCallID, Title: title})
+				}
 				break
 			}
 			output := ""
@@ -1481,9 +1599,34 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				}
 			}
 			isErr := u.Status == "failed" || u.Status == "error" || u.Error != nil
+			// 完成帧先于标题帧到达时，挂起的首帧还没发给界面。先补 tool_start，否则 tool_end 对不上条目。
+			if pending.held {
+				endInput := u.Input
+				if len(endInput) == 0 {
+					endInput = u.RawInput
+				}
+				title := toolCallTitle(u.Title, pending.toolName, "")
+				if title == "" {
+					title = toolCallDescription(endInput)
+				}
+				if title != "" && u.ToolCallID != "" {
+					callTitles[u.ToolCallID] = title
+				}
+				_ = harness.Emit(emit, harness.Event{
+					Type: harness.EventToolStart, ToolID: u.ToolCallID,
+					ToolName: pending.toolName, Input: endInput, Title: title,
+				})
+			}
+			// 本分支已持 toolsMu。
+			prevTitle := callTitles[u.ToolCallID]
+			endTitle := toolCallTitle(u.Title, pending.toolName, prevTitle)
+			if endTitle != "" && u.ToolCallID != "" {
+				callTitles[u.ToolCallID] = endTitle
+			}
 			_ = harness.Emit(emit, harness.Event{
 				Type:    harness.EventToolEnd,
 				ToolID:  u.ToolCallID,
+				Title:   endTitle,
 				Output:  output,
 				IsError: isErr,
 			})
@@ -2276,11 +2419,18 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 	sort.Strings(ids)
 	interrupted := promptErr != nil || ctx.Err() != nil
 	for _, id := range ids {
+		// 标题帧没到回合就结束：挂起的首帧还没发给界面，先补 tool_start，否则 tool_end 对不上条目。
+		if pending := pendingTools[id]; pending.held {
+			_ = harness.Emit(emit, harness.Event{
+				Type: harness.EventToolStart, ToolID: id, ToolName: pending.toolName,
+			})
+		}
 		event := harness.Event{Type: harness.EventToolEnd, ToolID: id, IsError: interrupted}
 		if interrupted {
 			event.Output = locale.T("provAcpTurnInterruptedToolIncomplete")
 		}
 		_ = harness.Emit(emit, event)
+		delete(pendingTools, id)
 	}
 	toolsMu.Unlock()
 
@@ -2820,4 +2970,35 @@ func isSessionDataMissing(err error) bool {
 		return true
 	}
 	return strings.Contains(err.Error(), "Failed to read session")
+}
+
+// toolCallDescription 取工具输入里的 description。上游把这句写在 tool_call_update 的
+// title 上，rawInput.description 是同一句的备份；输入被裁剪或丢弃时标题仍能从 title 帧定下。
+func toolCallDescription(input json.RawMessage) string {
+	if len(input) == 0 {
+		return ""
+	}
+	var fields struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(input, &fields); err != nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(fields.Description), " ")
+}
+
+// toolCallTitle 判断一帧里的 title 是不是上游给的意图说明。协议允许 title 只写工具名
+// （tool_call 首帧可以是 "bash"），与工具名相同（不区分大小写）、或与本工具已有标题相同的都不算。
+func toolCallTitle(title, toolName, prevTitle string) string {
+	title = strings.Join(strings.Fields(title), " ")
+	if title == "" {
+		return ""
+	}
+	if name := strings.TrimSpace(toolName); name != "" && strings.EqualFold(title, name) {
+		return ""
+	}
+	if prevTitle != "" && title == prevTitle {
+		return ""
+	}
+	return title
 }

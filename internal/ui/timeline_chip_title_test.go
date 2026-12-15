@@ -76,6 +76,59 @@ func TestToolChipShortTitleDescription(t *testing.T) {
 			},
 			want: "math.go",
 		},
+		{
+			// ACP 的 tool_call.title 只带一句意图，输入里没有 description；界面优先显示这句意图（压成单行）。
+			name: "命令：输入无 description 时优先用 provider 标题",
+			msg: Message{
+				Role:      "tool",
+				ToolName:  "bash",
+				ToolInput: `{"command":"go test ./internal/ui"}`,
+				ToolTitle: "运行 ui 包的\n单元测试",
+			},
+			want: "运行 ui 包的 单元测试",
+		},
+		{
+			// ACP agent 的工具名不一定是 bash、输入字段不一定有命令正文：只有一句 title 时也把它当标题。
+			name: "命令行工具：只有 provider 标题时显示标题",
+			msg: Message{
+				Role:      "tool",
+				ToolName:  "run_shell_command",
+				ToolInput: `{"cwd":"/repo"}`,
+				ToolTitle: "跑全量测试",
+			},
+			want: "跑全量测试",
+		},
+		{
+			name: "命令行工具：输入没有 description 时 provider 标题优先",
+			msg: Message{
+				Role:      "tool",
+				ToolName:  "shell_command",
+				ToolInput: `{"cmd":"go build ./..."}`,
+				ToolTitle: "编译全部包",
+			},
+			want: "编译全部包",
+		},
+		{
+			name: "命令行工具：同时有 description 与 provider 标题时不重复拼接",
+			msg: Message{
+				Role:      "tool",
+				ToolName:  "run_command",
+				ToolInput: `{"command":"go test ./...","description":"运行全部测试"}`,
+				ToolTitle: "运行全部测试",
+			},
+			want: "运行全部测试",
+		},
+		{
+			// 读取类工具的对象是文件名，比 provider 的泛化描述更能定位这次调用。
+			name: "读取工具：provider 标题不覆盖文件名",
+			msg: Message{
+				Role:      "tool",
+				ToolName:  "read_file",
+				ToolInput: `{"file_path":"/repo/pkg/math.go"}`,
+				ToolTitle: "读取代码",
+			},
+			want: "math.go",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,5 +170,41 @@ func TestToolCallTitleWithoutJSONInput(t *testing.T) {
 				t.Fatalf("toolCallTitle target = %q, want %q", target, tc.want)
 			}
 		})
+	}
+}
+
+// TestToolGroupPreviewKeyTracksToolTitle 验证仅 ToolTitle 变化时 toolGroupPreviewKey 随之改变，
+// 确保折叠工具组的只读预览在晚到 EventToolTitle 时重建。
+func TestToolGroupPreviewKeyTracksToolTitle(t *testing.T) {
+	msg := Message{
+		ID:         "t1",
+		Role:       "tool",
+		ToolName:   "bash",
+		ToolInput:  `{"command":"go test ./..."}`,
+		ToolStatus: "completed",
+	}
+	before := toolGroupPreviewKey([]Message{msg})
+	msg.ToolTitle = "运行全部测试"
+	after := toolGroupPreviewKey([]Message{msg})
+	if before == after {
+		t.Fatalf("ToolTitle 变化后 toolGroupPreviewKey 未改变: %q", after)
+	}
+}
+
+// TestBeatToolHeaderKeyTracksToolTitle 验证仅 ToolTitle 变化时 makeBeatToolHeaderKey 随之改变，
+// 确保工具节拍内的胶囊在晚到 EventToolTitle 时刷新标题。
+func TestBeatToolHeaderKeyTracksToolTitle(t *testing.T) {
+	msg := Message{
+		ID:         "t1",
+		Role:       "tool",
+		ToolName:   "bash",
+		ToolInput:  `{"command":"go test ./..."}`,
+		ToolStatus: "completed",
+	}
+	before := makeBeatToolHeaderKey(msg)
+	msg.ToolTitle = "运行全部测试"
+	after := makeBeatToolHeaderKey(msg)
+	if before == after {
+		t.Fatalf("ToolTitle 变化后 makeBeatToolHeaderKey 未改变: %+v", after)
 	}
 }

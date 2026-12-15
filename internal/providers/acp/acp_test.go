@@ -1491,6 +1491,43 @@ func runFakeACPFeatures(mode string) {
 				}
 				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "vibe-read", "status": "completed"})
 			}
+			if mode == "feature_tool_title" {
+				notify := func(update map[string]any) {
+					write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": update}})
+				}
+				// ToolPending 是 tool_call，只有工具名、输入为空；
+				// ToolStart 是 tool_call_update，title 是插件算出的 description，rawInput 带参数。
+				// 第二帧不是又一条 tool_call。
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "titled", "title": "bash"})
+				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "titled", "status": "in_progress", "title": "跑 bash 用例", "rawInput": map[string]any{"command": "go test ./internal/ui", "description": "跑 bash 用例"}})
+				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "titled", "status": "completed"})
+			}
+			if mode == "feature_tool_title_inline" {
+				write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "inline", "name": "bash", "title": "bash", "rawInput": map[string]any{"command": "go test ./internal/ui", "description": "跑 bash 用例"}}}})
+			}
+			if mode == "feature_acp_title_plain_bash" {
+				notify := func(update map[string]any) {
+					write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": update}})
+				}
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "plain-bash", "name": "bash", "title": "bash", "rawInput": map[string]any{"command": "git status"}})
+				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "plain-bash", "status": "in_progress", "title": "bash"})
+				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "plain-bash", "status": "completed", "title": "bash"})
+			}
+			if mode == "feature_acp_title_first_frame" {
+				notify := func(update map[string]any) {
+					write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": update}})
+				}
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "first-title", "name": "bash", "title": "跑单元测试", "rawInput": map[string]any{"command": "go test ./..."}})
+				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "first-title", "status": "completed"})
+			}
+			if mode == "feature_acp_title_held_second_tool_call" {
+				notify := func(update map[string]any) {
+					write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": update}})
+				}
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "held-call", "title": "bash"})
+				notify(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "held-call", "name": "bash", "title": "bash", "rawInput": map[string]any{"command": "go test ./...", "description": "二次帧描述"}})
+				notify(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "held-call", "status": "completed"})
+			}
 			if mode == "feature_agy_tool_result" {
 				notify := func(update map[string]any) {
 					write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": update}})
@@ -4626,6 +4663,119 @@ func TestACPPermissionKindFromToolCall(t *testing.T) {
 	readReq := approver.reqs[2]
 	if readReq.ToolID != "vibe-read" || !readReq.ReadOnly || readReq.Summary != "Inspect main.go" {
 		t.Fatalf("readReq = %+v, want ReadOnly=true and Summary=Inspect main.go", readReq)
+	}
+}
+
+// TestACPToolCallTitleOnStart 验证首帧 tool_call 只有工具名、输入为空，
+// 随后 tool_call_update 的 title 才是 description。空首帧先挂起，标题和输入跟 tool_start 一起发，
+// 界面不会先看到工具名再换成标题。不能走 tool_output：那条事件要求带输出正文，只有标题的帧会被校验丢掉。
+func TestACPToolCallTitleOnStart(t *testing.T) {
+	_, events, err := runACPFeature(t, "feature_tool_title", AgentVibe, harness.Turn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titled []harness.Event
+	for _, event := range events {
+		if event.ToolID == "titled" {
+			titled = append(titled, event)
+		}
+	}
+	if len(titled) < 2 || titled[0].Type != harness.EventToolStart || titled[1].Type != harness.EventToolEnd {
+		t.Fatalf("titled 事件 = %+v, want tool_start 后直接 tool_end", titled)
+	}
+	if titled[0].Title != "跑 bash 用例" {
+		t.Fatalf("tool_start title = %q, want 跑 bash 用例", titled[0].Title)
+	}
+	if !strings.Contains(string(titled[0].Input), "go test ./internal/ui") {
+		t.Fatalf("tool_start input = %s, want 标题帧带上的 command", titled[0].Input)
+	}
+	for _, event := range titled {
+		if event.Type == harness.EventToolTitle {
+			t.Fatalf("空首帧不该先发 tool_start 再补 tool_title: %+v", titled)
+		}
+	}
+}
+
+// ToolStart 帧带 description 时，标题随 tool_start 一起到，界面的首个条目就有标题。
+func TestACPToolCallTitleInFirstFrame(t *testing.T) {
+	_, events, err := runACPFeature(t, "feature_tool_title_inline", AgentVibe, harness.Turn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Type == harness.EventToolStart && event.ToolID == "inline" {
+			if event.Title != "跑 bash 用例" {
+				t.Fatalf("tool_start title = %q, want 跑 bash 用例", event.Title)
+			}
+			return
+		}
+	}
+	t.Fatalf("没有 inline 的 tool_start 事件: %+v", events)
+}
+
+// TestACPToolCallTitleIgnoresToolNameAcrossUpdates 验证无 description 的 bash 调用在后续更新和结束帧带 "title":"bash" 时，
+// 不会被误当成意图标题发出，避免界面从命令正文退化为字面 "bash"。
+func TestACPToolCallTitleIgnoresToolNameAcrossUpdates(t *testing.T) {
+	_, events, err := runACPFeature(t, "feature_acp_title_plain_bash", AgentVibe, harness.Turn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matched []harness.Event
+	for _, ev := range events {
+		if ev.ToolID == "plain-bash" {
+			matched = append(matched, ev)
+		}
+	}
+	if len(matched) != 2 || matched[0].Type != harness.EventToolStart || matched[1].Type != harness.EventToolEnd {
+		t.Fatalf("plain-bash 事件 = %+v, want tool_start + tool_end", matched)
+	}
+	if matched[0].Title != "" {
+		t.Fatalf("tool_start title = %q, want empty", matched[0].Title)
+	}
+	if matched[1].Title != "" {
+		t.Fatalf("tool_end title = %q, want empty", matched[1].Title)
+	}
+}
+
+// TestACPToolCallTitlePreservedFromFirstFrame 验证首帧 tool_call 自带不同于工具名的 title 且无 description 时，
+// EventToolStart 保留该意图标题。
+func TestACPToolCallTitlePreservedFromFirstFrame(t *testing.T) {
+	_, events, err := runACPFeature(t, "feature_acp_title_first_frame", AgentVibe, harness.Turn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		if ev.Type == harness.EventToolStart && ev.ToolID == "first-title" {
+			if ev.Title != "跑单元测试" {
+				t.Fatalf("tool_start title = %q, want 跑单元测试", ev.Title)
+			}
+			return
+		}
+	}
+	t.Fatalf("没有 first-title 的 tool_start 事件: %+v", events)
+}
+
+// TestACPToolCallHeldReleasedBySecondToolCall 验证挂起的首帧在第二条同 ID tool_call 带来输入和描述时，
+// 正确解挂并发出带 Input 和 Title 的 EventToolStart，且不额外发 EventToolTitle。
+func TestACPToolCallHeldReleasedBySecondToolCall(t *testing.T) {
+	_, events, err := runACPFeature(t, "feature_acp_title_held_second_tool_call", AgentVibe, harness.Turn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matched []harness.Event
+	for _, ev := range events {
+		if ev.ToolID == "held-call" {
+			matched = append(matched, ev)
+		}
+	}
+	if len(matched) != 2 || matched[0].Type != harness.EventToolStart || matched[1].Type != harness.EventToolEnd {
+		t.Fatalf("held-call 事件 = %+v, want tool_start + tool_end", matched)
+	}
+	if matched[0].Title != "二次帧描述" {
+		t.Fatalf("tool_start title = %q, want 二次帧描述", matched[0].Title)
+	}
+	if !strings.Contains(string(matched[0].Input), "go test ./...") {
+		t.Fatalf("tool_start input = %s, want command", matched[0].Input)
 	}
 }
 
