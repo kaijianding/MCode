@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 var inspectorFollowInterval = 300 * time.Millisecond
@@ -327,13 +328,34 @@ func inspectorFollowTick(s *chatState, st *inspectorSessionState) {
 	}
 }
 
+func editorScrollYPeek(st *editor.State) float64 {
+	if st == nil {
+		return 0
+	}
+	return ui.Untrack(func() float64 { return st.ScrollY() })
+}
+
 func inspectorFollowScrollPositions(st *inspectorSessionState) map[string]float64 {
 	positions := make(map[string]float64)
+	type fileScrollTarget struct {
+		key   string
+		state *editor.State
+	}
+	var fileTargets []fileScrollTarget
 	fileManagerMu.Lock()
-	for key, view := range st.Files.codeViews {
-		positions["file:"+key] = view.state.ScrollY()
+	if st.Files != nil {
+		fileTargets = make([]fileScrollTarget, 0, len(st.Files.codeViews))
+		for key, view := range st.Files.codeViews {
+			if view == nil || view.state == nil {
+				continue
+			}
+			fileTargets = append(fileTargets, fileScrollTarget{key: key, state: view.state})
+		}
 	}
 	fileManagerMu.Unlock()
+	for _, target := range fileTargets {
+		positions["file:"+target.key] = editorScrollYPeek(target.state)
+	}
 	diffPanelMu.Lock()
 	for key, view := range st.Review.views {
 		positions[fmt.Sprint("review:", key)] = view.state.ScrollY()
@@ -417,7 +439,7 @@ func inspectorFollowCodePreview(s *chatState, tab fileManagerTabSnapshot, keyPre
 			return
 		}
 		state := view.state
-		if motion.active && state.ScrollY() != motion.at {
+		if motion.active && editorScrollYPeek(state) != motion.at {
 			inspectorFollowPause(s, "")
 			motion.active = false
 			return
@@ -435,7 +457,7 @@ func inspectorFollowCodePreview(s *chatState, tab fileManagerTabSnapshot, keyPre
 			state.ScrollTo(min(curTab.hlFirst, state.Buffer.LineCount()) - 1)
 			motion.to = max(0, state.LineTop(min(curTab.hlFirst, state.Buffer.LineCount())-1)-state.ViewportHeight()/2)
 			span := 2 * state.ViewportHeight()
-			motion.from = min(max(state.ScrollY(), motion.to-span), motion.to+span)
+			motion.from = min(max(editorScrollYPeek(state), motion.to-span), motion.to+span)
 			motion.active = true
 			followAnim.Jump(0)
 			if reduceMotionPeek() {
@@ -493,7 +515,7 @@ func inspectorFollowCodePreview(s *chatState, tab fileManagerTabSnapshot, keyPre
 		}
 		state := view.state
 		state.SetScrollY(motion.from + (motion.to-motion.from)*float64(progress))
-		motion.at = state.ScrollY()
+		motion.at = editorScrollYPeek(state)
 		motion.active = progress < 1
 		s.mu.Lock()
 		slot := inspectorExistingSessionLocked(s, s.selectedThreadID)

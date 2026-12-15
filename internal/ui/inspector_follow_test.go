@@ -81,6 +81,7 @@ func TestInspectorFollowRevealsAgentFileWithoutFocusSteal(t *testing.T) {
 	if first != 120 || last != 122 || inspectorFollowPaused(s) || inspectorFollowBadge(s, "t1", sidePaneFileID) != 0 {
 		t.Fatalf("定位范围或跟随状态错误: %d:%d paused=%v", first, last, inspectorFollowPaused(s))
 	}
+	assertReactiveClean(t, tt, "inspector_follow.go")
 }
 
 func TestInspectorFollowPausesOnUserNavigation(t *testing.T) {
