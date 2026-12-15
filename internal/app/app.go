@@ -884,11 +884,12 @@ func Open(opts Options) (*App, error) {
 		nowledgeClient = nil
 		localDocs = localmem.New("")
 	}
+	repoCache := &repocache.Cache{Root: filepath.Join(opts.DataDir, "repo-cache")}
 	mcpOpts := mcp.Options{
 		Store:       dbStore,
 		Kanban:      kanbanSvc,
 		WorktreeDir: filepath.Join(opts.DataDir, "worktrees"),
-		RepoCache:   &repocache.Cache{Root: filepath.Join(opts.DataDir, "repo-cache")},
+		RepoCache:   repoCache,
 		KanbanEnabled: func() bool {
 			if c, err := config.Load(opts.DataDir); err == nil {
 				config.ApplyEnv(&c, os.LookupEnv)
@@ -1674,7 +1675,7 @@ func Open(opts Options) (*App, error) {
 	// 内置「对话」项目：无论总管是否启用都在后端可用后确保存在，供随手问答会话使用。
 	ensureChatsProject(context.Background(), backend, client, opts.DataDir)
 
-	// 数据保留与清理：后台每天按各自开关执行 bee 消息压缩、冷归档、已归档 bee 删除与空闲页回收。
+	// 数据保留与清理：后台每天按各自开关执行 bee 消息压缩、冷归档、已归档 bee 删除、外部仓库缓存清理与空闲页回收。
 	// 每轮开头只读一次配置，读不到配置时跳过本轮，不动数据。
 	if dbStore != nil {
 		appInstance.retention = startMessageRetentionScheduler(
@@ -1799,6 +1800,23 @@ func Open(opts Options) (*App, error) {
 						}
 					} else {
 						log.Printf("会话文件压缩: 压缩 %d 个文件，节省 %d 字节", files, savedBytes)
+					}
+				}
+
+				if ctx.Err() == nil && repoCache != nil {
+					report, err := repoCache.Prune(ctx, repocache.PruneConfig{})
+					if err != nil {
+						if ctx.Err() != nil {
+							return err
+						}
+						log.Printf("外部仓库缓存清理: 执行失败（已清理镜像 %d 个、临时目录 %d 个，释放 %d 字节）: %v",
+							report.MirrorsRemoved, report.OrphansRemoved, report.FreedBytes, err)
+						if firstErr == nil {
+							firstErr = err
+						}
+					} else if report.MirrorsRemoved > 0 || report.OrphansRemoved > 0 {
+						log.Printf("外部仓库缓存清理: 清理镜像 %d 个、临时目录 %d 个，释放 %d 字节",
+							report.MirrorsRemoved, report.OrphansRemoved, report.FreedBytes)
 					}
 				}
 

@@ -18,12 +18,13 @@ import (
 )
 
 const (
-	cloneTimeout = 120 * time.Second
-	fetchTimeout = 120 * time.Second
-	queryTimeout = 30 * time.Second
-	fetchTTL     = 10 * time.Minute
-	stampName    = "mcode-fetched"
-	maxArgs      = 64
+	cloneTimeout  = 120 * time.Second
+	fetchTimeout  = 120 * time.Second
+	queryTimeout  = 30 * time.Second
+	fetchTTL      = 10 * time.Minute
+	stampName     = "mcode-fetched"
+	usedStampName = "mcode-used"
+	maxArgs       = 64
 )
 
 // ErrInvalidInput 表示仓库标识或 git 参数校验失败。
@@ -67,7 +68,6 @@ var forbiddenArgPrefixes = []string{
 // 工具在沙箱外运行，不能让参数读到 mirror 以外的文件。
 var forbiddenPathArgRe = regexp.MustCompile(`(^|[=:,]|^-[A-Za-z0-9]+)([/~\\]|[A-Za-z]:[/\\])`)
 
-// shortcut: mirror 不自动清理，磁盘占用成问题时接入 StorageScan。
 type Cache struct {
 	Root      string
 	Git       string
@@ -196,7 +196,9 @@ func (c *Cache) remoteURL(host, path string) string {
 
 func (c *Cache) ensureMirror(ctx context.Context, mirrorDir, remoteURL string, forceFetch bool) (string, error) {
 	stampPath := filepath.Join(mirrorDir, stampName)
+	usedPath := filepath.Join(mirrorDir, usedStampName)
 	if mirrorExists(mirrorDir) && !isPartialMirror(mirrorDir) && !forceFetch && !stampExpired(stampPath) {
+		_ = touchUsedStamp(usedPath)
 		return "", nil
 	}
 
@@ -216,6 +218,7 @@ func (c *Cache) ensureMirror(ctx context.Context, mirrorDir, remoteURL string, f
 		if err := touchStamp(stampPath); err != nil {
 			return "", fmt.Errorf("write fetch stamp: %w", err)
 		}
+		_ = touchUsedStamp(usedPath)
 		return "", nil
 	}
 
@@ -225,24 +228,29 @@ func (c *Cache) ensureMirror(ctx context.Context, mirrorDir, remoteURL string, f
 			return "", err
 		}
 		if warn != "" {
+			_ = touchUsedStamp(usedPath)
 			return warn, nil
 		}
 		if err := touchStamp(stampPath); err != nil {
 			return "", fmt.Errorf("write fetch stamp: %w", err)
 		}
+		_ = touchUsedStamp(usedPath)
 		return "", nil
 	}
 
 	if !forceFetch && !stampExpired(stampPath) {
+		_ = touchUsedStamp(usedPath)
 		return "", nil
 	}
 
 	if err := c.fetchMirror(ctx, mirrorDir); err != nil {
+		_ = touchUsedStamp(usedPath)
 		return "warning: fetch failed (using cached mirror): " + singleLineError(err) + "\n", nil
 	}
 	if err := touchStamp(stampPath); err != nil {
 		return "", fmt.Errorf("write fetch stamp: %w", err)
 	}
+	_ = touchUsedStamp(usedPath)
 	return "", nil
 }
 
@@ -393,6 +401,14 @@ func touchStamp(stampPath string) error {
 		return err
 	}
 	return os.Chtimes(stampPath, now, now)
+}
+
+func touchUsedStamp(stampPath string) error {
+	now := time.Now()
+	if err := os.Chtimes(stampPath, now, now); err == nil {
+		return nil
+	}
+	return touchStamp(stampPath)
 }
 
 func singleLineError(err error) string {
