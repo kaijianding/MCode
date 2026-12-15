@@ -325,7 +325,7 @@ func openTurnFileAt(s *chatState, threadID, workDir string, f turnEditedFile, fi
 	}
 	rel := turnFilePreviewPath(workDir, f)
 	if rel == "" {
-		openItemInFinder(f.abs)
+		revealItemForChat(s, f.abs)
 		return
 	}
 	if !isFileManagerOpen(s) {
@@ -344,7 +344,7 @@ func turnFileContextMenu(s *chatState, threadID, workDir string, f turnEditedFil
 			openTurnFile(s, threadID, workDir, f)
 		})
 		m.Item(revealInFileManagerLabel()).OnClick(func() {
-			openItemInFinder(f.abs)
+			revealItemForChat(s, f.abs)
 		})
 		m.Item(locale.T("tlMenuCopyPath")).OnClick(func() {
 			c.WriteClipboard(f.abs)

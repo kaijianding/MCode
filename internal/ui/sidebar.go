@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -2915,9 +2914,7 @@ func renderSidebarProjectBlock(s *chatState, frameMemo *ui.Memo[*sidebarFrameDat
 					}
 				})
 				m.Item(revealInFileManagerLabel()).OnClick(func() {
-					if pVal.Path != "" {
-						mygo.Shell.ShowItemInFolder(pVal.Path)
-					}
+					revealItemForChat(s, pVal.Path)
 				})
 				m.Item(locale.T("sideProjCopyPath")).OnClick(func() {
 					c.WriteClipboard(pVal.Path)
@@ -4168,7 +4165,7 @@ func threadContextMenu(s *chatState, projectID string, thVal Thread) func(*ui.Me
 				s.setToast(locale.T("sideProjCopiedPath"))
 			})
 			m.Item(revealInFileManagerLabel()).OnClick(func() {
-				mygo.Shell.ShowItemInFolder(threadDir)
+				revealItemForChat(s, threadDir)
 			})
 		}
 		m.Separator()
@@ -5153,6 +5150,7 @@ func renderWorktreeMoveModal(s *chatState) {
 				}))
 
 				ui.TextInput(branchSig).
+					Keyboard(ui.KeyboardASCII).
 					Placeholder(locale.T("sideWorktreeMovePlaceholder")).
 					OnTextKey(func(k ui.TextKey) bool {
 						if k.Key == ui.KeyEnter {

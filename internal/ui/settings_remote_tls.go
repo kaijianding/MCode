@@ -51,7 +51,7 @@ var remoteTLSSection = settingsSection{
 			ID:       "row-remote-tls-domain",
 			TitleKey: "setPageRemoteTLSDomain",
 			Aliases:  []string{"域名", "Cloudflare", "DNS", "托管", "例外"},
-			Control:  text(val(func(c *config.Config) *string { return &c.Remote.TLSDomain }, ""), "mcode.example.com"),
+			Control:  text(val(func(c *config.Config) *string { return &c.Remote.TLSDomain }, ""), "mcode.example.com").withKeyboard(ui.KeyboardURL),
 			Visible:  remoteTLSEnabled,
 		},
 		{
@@ -180,6 +180,7 @@ func (remoteTLSPortControl) renderDisabled(st *SettingsState, s setting, disable
 			Placeholder: strconv.Itoa(config.DefaultRemoteTLSPort),
 			Width:       settingsTextFieldWidth,
 			Label:       locale.T("setCoreEditLabel", "title", s.Title),
+			Keyboard:    ui.KeyboardNumber,
 			Disabled:    func() bool { return disabled },
 			OnChange: func(text string) {
 				st.mu.Lock()
@@ -275,6 +276,7 @@ func (remoteTLSTokenControl) renderDisabled(st *SettingsState, s setting, disabl
 				Placeholder: placeholder,
 				Width:       settingsTextFieldWidth,
 				Password:    true,
+				Keyboard:    ui.KeyboardASCII,
 				Label:       locale.T("setCoreEditLabel", "title", s.Title),
 				Disabled: func() bool {
 					st.domainSignal(settingsDomainRemote).Get()

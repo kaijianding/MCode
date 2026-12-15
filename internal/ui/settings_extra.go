@@ -775,6 +775,7 @@ func renderGlobalShortcutControl(st *SettingsState) {
 				Label:       locale.T("setExtGlobalShortcutInputA11y"),
 				Placeholder: globalShortcutPlaceholder(),
 				Width:       settingsTextFieldWidth,
+				Keyboard:    ui.KeyboardASCII,
 				Disabled: func() bool {
 					st.domainSignal(settingsDomainSave).Get()
 					st.domainSignal(settingsDomainCfg).Get()
@@ -974,6 +975,7 @@ func renderShortcutOverrideControl(st *SettingsState, sc appShortcut, conflicts 
 						Label:       locale.T("setExtShortcutA11y", "title", sc.title),
 						Placeholder: defaultKeys,
 						Width:       160,
+						Keyboard:    ui.KeyboardASCII,
 						OnChange: func(text string) {
 							shortcutDraftsMu.Lock()
 							*draft = text

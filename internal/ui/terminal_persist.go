@@ -422,9 +422,15 @@ func prepareTerminalRestoreTabs(s *chatState, plan terminalRestorePlan, fallback
 				activeIdx = len(prepared)
 			}
 			feedTerminalSnapshot(term, rec.Output)
+			dir := rec.Dir
+			if term != nil {
+				if live := strings.TrimSpace(terminalDir(term)); live != "" {
+					dir = live
+				}
+			}
 			prepared = append(prepared, preparedTerminalTab{
 				term:     term,
-				dir:      rec.Dir,
+				dir:      dir,
 				main:     rec.Main,
 				fontSize: fontSize,
 			})
@@ -445,9 +451,15 @@ func prepareTerminalRestoreTabs(s *chatState, plan terminalRestorePlan, fallback
 			lastErr = err.Error()
 			continue
 		}
+		dir := rec.Dir
+		if term != nil {
+			if live := strings.TrimSpace(terminalDir(term)); live != "" {
+				dir = live
+			}
+		}
 		prepared = append(prepared, preparedTerminalTab{
 			term:     term,
-			dir:      rec.Dir,
+			dir:      dir,
 			main:     rec.Main,
 			fontSize: fontSize,
 		})
@@ -511,6 +523,9 @@ func applyTerminalRestoreTabs(s *chatState, st *terminalState, threadID string, 
 
 	for _, tab := range created {
 		attachTerminalListener(s, threadID, tab, tab.term)
+		if tab.term != nil {
+			updateTerminalTabDir(s, tab.term, terminalDir(tab.term))
+		}
 	}
 	if usedFallback {
 		persistTerminalState(s, threadID)

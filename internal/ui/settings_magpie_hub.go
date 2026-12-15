@@ -206,6 +206,7 @@ func renderMagpieGatewayForm(st *SettingsState, id, keyDraft, webKeyDraft, perso
 					Label:       locale.T("setExtEditItem", "name", locale.T("setExtGatewayBaseURL")),
 					Placeholder: magpieDefaultBaseURL,
 					Width:       settingsTextFieldWidth,
+					Keyboard:    ui.KeyboardURL,
 					OnChange: func(v string) {
 						st.mu.Lock()
 						st.endpoints.editBaseURL = v
@@ -224,6 +225,7 @@ func renderMagpieGatewayForm(st *SettingsState, id, keyDraft, webKeyDraft, perso
 						Label:       locale.T("setExtEditItem", "name", locale.T("setExtGatewayDefaultModel")),
 						Placeholder: locale.T("setExtAuto"),
 						Width:       settingsTextFieldWidth,
+						Keyboard:    ui.KeyboardASCII,
 						OnChange: func(v string) {
 							st.mu.Lock()
 							st.endpoints.editModel = v
@@ -243,6 +245,7 @@ func renderMagpieGatewayForm(st *SettingsState, id, keyDraft, webKeyDraft, perso
 					Placeholder: keyPlaceholder,
 					Width:       settingsTextFieldWidth,
 					Password:    true,
+					Keyboard:    ui.KeyboardASCII,
 					OnChange: func(v string) {
 						st.mu.Lock()
 						st.endpoints.editAPIKey = v
@@ -270,6 +273,7 @@ func renderMagpieGatewayForm(st *SettingsState, id, keyDraft, webKeyDraft, perso
 					Label:       locale.T("setExtEditItem", "name", locale.T("setExtMagpiePersonaWebURLA11y")),
 					Placeholder: locale.T("setExtMagpiePersonaWebURLPlaceholder"),
 					Width:       settingsTextFieldWidth,
+					Keyboard:    ui.KeyboardURL,
 					OnChange: func(v string) {
 						st.mu.Lock()
 						st.endpoints.editPersonaWebURL = v
@@ -301,6 +305,7 @@ func renderMagpieGatewayForm(st *SettingsState, id, keyDraft, webKeyDraft, perso
 					Placeholder: placeholder,
 					Width:       settingsTextFieldWidth,
 					Password:    true,
+					Keyboard:    ui.KeyboardASCII,
 					OnChange: func(v string) {
 						st.mu.Lock()
 						st.endpoints.editWebKey = v

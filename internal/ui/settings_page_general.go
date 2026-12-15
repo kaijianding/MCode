@@ -4,6 +4,7 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
 	"mcode/internal/config"
 	"mcode/internal/locale"
 )
@@ -270,7 +271,7 @@ var pageGeneral = settingsPage{
 					ID:      "row-notify-webhook",
 					Title:   "Webhook",
 					Aliases: []string{"webhook", "飞书", "钉钉", "推送", "通知"},
-					Control: text(val(func(c *config.Config) *string { return &c.Notifications.WebhookURL }, ""), "https://open.feishu.cn/open-apis/bot/v2/hook/..."),
+					Control: text(val(func(c *config.Config) *string { return &c.Notifications.WebhookURL }, ""), "https://open.feishu.cn/open-apis/bot/v2/hook/...").withKeyboard(ui.KeyboardURL),
 				},
 				{
 					ID:       "row-terminal-scrollback-lines",
@@ -282,7 +283,7 @@ var pageGeneral = settingsPage{
 					ID:       "row-browser-quick-ports",
 					TitleKey: "setPageWbQuickPorts",
 					Aliases:  []string{"浏览器", "端口", "预览", "port", "localhost", "逗号"},
-					Control:  text(val(func(c *config.Config) *string { return &c.Workbench.BrowserQuickPorts }, ""), "3000, 5173, 8080, 4321"),
+					Control:  text(val(func(c *config.Config) *string { return &c.Workbench.BrowserQuickPorts }, ""), "3000, 5173, 8080, 4321").withKeyboard(ui.KeyboardASCII),
 				},
 			},
 		},

@@ -986,3 +986,46 @@ func TestSkillBadgeAnimationSettles(t *testing.T) {
 		}
 	})
 }
+
+func TestSkillsRevealItemErrorSurfaces(t *testing.T) {
+	origReveal := shellRevealItem
+	shellRevealItem = func(string) error { return errors.New("missing path") }
+	t.Cleanup(func() { shellRevealItem = origReveal })
+
+	setAppReduceMotion(t, true)
+	testenv.TempHome(t)
+	skill := agentconf.Skill{
+		Agent:  "claude",
+		Scope:  "global",
+		Name:   "reveal-fail-skill",
+		Digest: "1111aaaa",
+		Path:   "/tmp/no-such-skill/SKILL.md",
+	}
+	st := NewSettingsState(settingsTestDir(t), nil, nil)
+	st.agentConfLoaded = true
+	st.skills = []agentconf.Skill{skill}
+
+	tt := ui.NewTester(func() { renderSkillsContent(st) }, 1000, 800)
+	tt.Frame()
+	if err := tt.Click("更多操作「reveal-fail-skill」"); err != nil {
+		t.Fatalf("打开行菜单失败: %v", err)
+	}
+	tt.Advance(motionPop + 60*time.Millisecond)
+	tt.Frame()
+
+	beforeSaveRev := st.domainSignal(settingsDomainSave).Peek()
+	if err := tt.Click(revealInFileManagerLabel() + " · Claude"); err != nil {
+		t.Fatalf("点击访达定位失败: %v", err)
+	}
+	tt.Frame()
+
+	st.cfgMu.Lock()
+	errMsg := st.errorMessage
+	st.cfgMu.Unlock()
+	if !strings.Contains(errMsg, "在文件管理器中显示失败: missing path") {
+		t.Fatalf("errorMessage = %q, want contains reveal error", errMsg)
+	}
+	if st.domainSignal(settingsDomainSave).Peek() == beforeSaveRev {
+		t.Fatal("定位失败后应发布 settingsDomainSave 刷新错误横幅")
+	}
+}

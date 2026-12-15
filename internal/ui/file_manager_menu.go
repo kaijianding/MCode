@@ -179,7 +179,7 @@ func fileManagerEntryMenu(s *chatState, threadID string, entry FileEntry) func(*
 				})
 			}
 			m.Item(revealInFileManagerLabel()).OnClick(func() {
-				openItemInFinder(abs)
+				revealItemForChat(s, abs)
 			})
 		}
 
@@ -301,7 +301,7 @@ func fileManagerTabMenu(s *chatState, snap fileManagerPanelSnapshot, tab fileMan
 		})
 		if fileManagerLocalPath(abs) {
 			m.Item(revealInFileManagerLabel()).OnClick(func() {
-				openItemInFinder(abs)
+				revealItemForChat(s, abs)
 			})
 		}
 	}

@@ -509,7 +509,8 @@ func main() {
 	startuptrace.Mark("theme set")
 
 	mygo.Use(updater.New(updater.Options{
-		Language: "zh-Hans",
+		OfferRelaunch: true,
+		ErrorDetail:   updaterErrorDetail,
 	}))
 	startuptrace.Mark("updater registered")
 
@@ -700,4 +701,30 @@ func main() {
 	if runErr := mygo.App.Run(); runErr != nil {
 		fatalExit("failed to run app: %v", runErr)
 	}
+}
+
+// updaterErrorDetail 记录完整更新错误并过滤原始框架或底层网络细节，
+// 在后台检查 goroutine 上调用，保持无状态且并发安全。
+func updaterErrorDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	log.Printf("updater error: %v", err)
+	msg := strings.TrimSpace(err.Error())
+	if msg == "" || strings.ContainsAny(msg, "\r\n") {
+		return ""
+	}
+	lower := strings.ToLower(msg)
+	for _, token := range []string{
+		"mygo", "sparkle", "winsparkle", "updater:", "update:",
+		"delta", "bsdiff", "archive", "feed", "releases", "signed",
+		"github.com/", "http://", "https://", "get \"", "post \"", "head \"",
+		"dial ", "tcp", "tls", "x509", "eof", "context ", "deadline",
+		"timeout", "connection ", "no such host",
+	} {
+		if strings.Contains(lower, token) {
+			return ""
+		}
+	}
+	return msg
 }

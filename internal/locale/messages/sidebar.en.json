@@ -495,6 +495,7 @@
   "sideProjSettings": "Project Settings…",
   "sideProjUnnamed": "Untitled Project",
   "sideProjWorktreeManageMenu": "Manage Worktrees…",
+  "sideRevealItemFailed": "Failed to reveal in file manager: {err}",
   "sideScAddProject": "Add Project",
   "sideScApproveRequest": "Approve Pending Request",
   "sideScArchiveThread": "Archive Chat",

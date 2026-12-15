@@ -156,7 +156,8 @@ func renderAssistantMessage(s *chatState, m Message, liveID, lastLiveID string, 
 	col := ui.Column().Key("msg-md-"+m.ID).
 		Style(baseColStyle, motionMessageEnterAttr(messageEnterShift, enter)).
 		Group().
-		Selectable()
+		Selectable().
+		CopyData(markdown.CopyData)
 	col = col.ContextMenu(messageContextMenuWithSelection(s, m, func() []ui.SelectedText {
 		return col.SelectedTexts()
 	}))
@@ -510,7 +511,7 @@ func renderReasoningMessage(s *chatState, m Message, liveID string, isLastAssist
 		// 展开后正文左侧加发丝导引线并留出内边距，与助手正文一样走 Markdown 渲染（字号 12、次要文本色）；
 		// 展开/收起统一走 motionUnfoldBody：高度从 0 长到渲染后的完整高度，收起时反向收拢。
 		motionUnfoldBody("think-body-"+m.ID, openMemo, func() {
-			timelineGutter(ui.Column().Key("think-body-"+m.ID).Selectable().Style(style.Width(style.Fill)), Space2).Children(func() {
+			timelineGutter(ui.Column().Key("think-body-"+m.ID).Selectable().CopyData(markdown.CopyData).Style(style.Width(style.Fill)), Space2).Children(func() {
 				if isLive {
 					renderLiveMarkdown(s, m, func() *markdown.Options { return reasoningMarkdownOptions(s) })
 				} else {

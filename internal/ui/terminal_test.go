@@ -1428,3 +1428,88 @@ func TestTerminal_InvalidEnvShell(t *testing.T) {
 		t.Fatalf("?? SHELL ????: %q", got)
 	}
 }
+
+func TestTerminal_OSC7DirChangeAndOpenLink(t *testing.T) {
+	t.Setenv("MCODE_DATA", t.TempDir())
+	initDir := t.TempDir()
+	nextDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(initDir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(nextDir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initTarget := filepath.Join(initDir, "sub", "target.txt")
+	nextTarget := filepath.Join(nextDir, "sub", "target.txt")
+	if err := os.WriteFile(initTarget, []byte("init"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nextTarget, []byte("next"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origNew, origClose, origDone, origDir := newTerminal, closeTerminal, terminalDone, terminalDir
+	origOpenEditor := fileJumpOpenDefaultEditorFn
+	t.Cleanup(func() {
+		newTerminal, closeTerminal, terminalDone, terminalDir = origNew, origClose, origDone, origDir
+		fileJumpOpenDefaultEditorFn = origOpenEditor
+	})
+
+	var capturedOpts terminal.Options
+	fakeTerm := &terminal.Terminal{}
+	liveDir := ""
+	newTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
+		capturedOpts = opts
+		return fakeTerm, nil
+	}
+	closeTerminal = func(*terminal.Terminal) error { return nil }
+	terminalDone = func(*terminal.Terminal) <-chan struct{} { return nil }
+	terminalDir = func(*terminal.Terminal) string { return liveDir }
+
+	var opened []string
+	fileJumpOpenDefaultEditorFn = func(_ *chatState, absPath string) {
+		opened = append(opened, absPath)
+	}
+
+	s := newChatState(NewFakeClient())
+	t.Cleanup(func() { closeTerminals(s) })
+	s.selectedThreadID = "t1"
+	s.projects = []Project{{ID: "p1", Path: initDir}}
+	s.threads = []Thread{{ID: "t1", ProjectID: "p1"}}
+	st := getTerminalState(s)
+
+	tab, err := createTerminalTab(s, st, initDir, false)
+	if err != nil {
+		t.Fatalf("createTerminalTab failed: %v", err)
+	}
+	if capturedOpts.OnDirChange == nil || capturedOpts.OpenLink == nil {
+		t.Fatalf("OnDirChange 或 OpenLink 未注入: %+v", capturedOpts)
+	}
+
+	// OnDirChange 应更新 tab.dir 并落盘新目录到终端快照。
+	capturedOpts.OnDirChange(nextDir)
+	terminalMu.Lock()
+	gotTabDir := tab.dir
+	terminalMu.Unlock()
+	if gotTabDir != nextDir {
+		t.Fatalf("OnDirChange 后 tab.dir = %q, want %q", gotTabDir, nextDir)
+	}
+	snap, ok := loadTerminalThreadSnapshot("t1")
+	if !ok || len(snap.Tabs) != 1 || snap.Tabs[0].Dir != nextDir {
+		t.Fatalf("OnDirChange 后快照目录 = %+v (ok=%v), want %q", snap, ok, nextDir)
+	}
+
+	// term.Dir() 非空时，OpenLink 应优先使用最新工作目录解析相对路径。
+	liveDir = nextDir
+	if !capturedOpts.OpenLink("sub/target.txt") {
+		t.Fatal("OpenLink 本地文件应返回 true")
+	}
+	// term.Dir() 为空时，OpenLink 应回退到初始 dir。
+	liveDir = ""
+	if !capturedOpts.OpenLink("sub/target.txt") {
+		t.Fatal("OpenLink 回退初始目录应返回 true")
+	}
+	if len(opened) != 2 || opened[0] != nextTarget || opened[1] != initTarget {
+		t.Fatalf("OpenLink 解析路径顺序不符: got %v, want [%q %q]", opened, nextTarget, initTarget)
+	}
+}

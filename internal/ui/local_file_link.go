@@ -397,7 +397,7 @@ func chatLinkHTMLPreviewPath(path, workDir string, first int) (rel string, ok bo
 func openLocalFilePreview(s *chatState, path string, first, last int) {
 	path = filepath.Clean(path)
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
-		openItemInFinder(path)
+		revealItemForChat(s, path)
 		return
 	}
 	if s != nil {
@@ -510,7 +510,7 @@ func localFileLinkItems(s *chatState, menu *ui.Menu, path string, first, last in
 		})
 	})
 	menu.Item(revealInFileManagerLabel()).OnClick(func() {
-		openItemInFinder(path)
+		revealItemForChat(s, path)
 	})
 	menu.Item(locale.T("miscCopyPath")).OnClick(func() {
 		mygo.Clipboard.WriteText(path)

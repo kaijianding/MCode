@@ -2,6 +2,7 @@ package native
 
 import (
 	_ "embed"
+	"fmt"
 	"runtime"
 	"sync"
 
@@ -50,6 +51,7 @@ func NewTray(opts TrayOptions) (*Tray, error) {
 	if err != nil {
 		return nil, err
 	}
+	rawTray.SetAccessibilityLabel(trayAccessibilityLabel(0))
 
 	t := &Tray{
 		tray:     rawTray,
@@ -107,12 +109,18 @@ func (t *Tray) Refresh() {
 	})
 }
 
+// trayAccessibilityLabel 生成菜单栏托盘图标的无障碍描述（供 macOS VoiceOver 朗读）。
+func trayAccessibilityLabel(count int) string {
+	return fmt.Sprintf("MCode, %s", locale.T("trayRunning", "count", count))
+}
+
 // applyLocked 按 t.count 更新菜单与 ToolTip，调用方须持锁且 t.tray 非 nil。
 func (t *Tray) applyLocked() {
 	if !t.menuless {
 		t.tray.SetMenu(makeTrayMenu(t.opts, t.count))
 	}
 	t.tray.SetToolTip(locale.T("trayRunning", "count", t.count))
+	t.tray.SetAccessibilityLabel(trayAccessibilityLabel(t.count))
 }
 
 // SetTitle 设置托盘标题（文本）。

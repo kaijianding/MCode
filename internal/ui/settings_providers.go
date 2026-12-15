@@ -662,7 +662,7 @@ func apiProviderListEntries(st *SettingsState) []providerListEntry {
 }
 
 // providerDraftInput 从草稿快照初始化控件；清空输入也写回草稿。
-func providerDraftInput(st *SettingsState, key, label, placeholder string, value string, password bool, set func(string), domains ...settingsDomain) {
+func providerDraftInput(st *SettingsState, key, label, placeholder string, value string, password bool, keyboard ui.KeyboardKind, set func(string), domains ...settingsDomain) {
 	TextField(TextFieldProps{
 		Key:         key + "-input",
 		Label:       locale.T("setCoreEditLabel", "title", label),
@@ -670,6 +670,7 @@ func providerDraftInput(st *SettingsState, key, label, placeholder string, value
 		Value:       ui.NewSignal(value),
 		Width:       settingsTextFieldWidth,
 		Password:    password,
+		Keyboard:    keyboard,
 		OnChange: func(v string) {
 			st.mu.Lock()
 			set(v)
@@ -845,22 +846,22 @@ func apiProviderSheetSections(st *SettingsState, kind, id string) []providerShee
 					if kind == "custom" {
 						nextRow("div-ep-form-name", func() {
 							renderSettingRow("row-ep-form-name", locale.T("setExtName"), func() {
-								providerDraftInput(st, "input-ep-sheet-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), state.name, false, func(v string) { st.endpoints.editName = v })
+								providerDraftInput(st, "input-ep-sheet-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), state.name, false, ui.KeyboardDefault, func(v string) { st.endpoints.editName = v })
 							})
 						})
 						nextRow("div-ep-form-baseurl", func() {
 							renderSettingRow("row-ep-form-baseurl", locale.T("setExtBaseURL"), func() {
-								providerDraftInput(st, "input-ep-sheet-baseurl", locale.T("setExtEndpointBaseURL"), "https://host/v1", state.base, false, func(v string) { st.endpoints.editBaseURL = v })
+								providerDraftInput(st, "input-ep-sheet-baseurl", locale.T("setExtEndpointBaseURL"), "https://host/v1", state.base, false, ui.KeyboardURL, func(v string) { st.endpoints.editBaseURL = v })
 							})
 						})
 						nextRow("div-ep-form-model", func() {
 							renderSettingRow("row-ep-form-model", locale.T("setExtDefaultModel"), func() {
-								providerDraftInput(st, "input-ep-sheet-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtDefaultModel"), state.model, false, func(v string) { st.endpoints.editModel = v })
+								providerDraftInput(st, "input-ep-sheet-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtDefaultModel"), state.model, false, ui.KeyboardASCII, func(v string) { st.endpoints.editModel = v })
 							})
 						})
 						nextRow("div-ep-form-apikey", func() {
 							renderSettingRow("row-ep-form-apikey", locale.T("setExtAPIKey"), func() {
-								providerDraftInput(st, "input-ep-sheet-apikey", locale.T("setExtEndpointAPIKey"), locale.T("setExtKeepSavedKeyPlaceholder"), state.key, true, func(v string) { st.endpoints.editAPIKey = v })
+								providerDraftInput(st, "input-ep-sheet-apikey", locale.T("setExtEndpointAPIKey"), locale.T("setExtKeepSavedKeyPlaceholder"), state.key, true, ui.KeyboardASCII, func(v string) { st.endpoints.editAPIKey = v })
 							})
 						})
 						return
@@ -868,18 +869,18 @@ func apiProviderSheetSections(st *SettingsState, kind, id string) []providerShee
 					if needsEndpoint {
 						nextRow("div-preset-form-baseurl", func() {
 							renderSettingRow("row-preset-form-baseurl", locale.T("setExtBaseURL"), func() {
-								providerDraftInput(st, "input-preset-sheet-baseurl", locale.T("setExtPresetBaseURL"), providerDefaultPlaceholder(state.provider.DefaultBaseURL), state.base, false, func(v string) { st.presets.baseURLDraft = v })
+								providerDraftInput(st, "input-preset-sheet-baseurl", locale.T("setExtPresetBaseURL"), providerDefaultPlaceholder(state.provider.DefaultBaseURL), state.base, false, ui.KeyboardURL, func(v string) { st.presets.baseURLDraft = v })
 							})
 						})
 						nextRow("div-preset-form-model", func() {
 							renderSettingRow("row-preset-form-model", locale.T("setExtDefaultModel"), func() {
-								providerDraftInput(st, "input-preset-sheet-model", locale.T("setExtPresetDefaultModel"), providerDefaultPlaceholder(state.provider.DefaultModel), state.model, false, func(v string) { st.presets.modelDraft = v })
+								providerDraftInput(st, "input-preset-sheet-model", locale.T("setExtPresetDefaultModel"), providerDefaultPlaceholder(state.provider.DefaultModel), state.model, false, ui.KeyboardASCII, func(v string) { st.presets.modelDraft = v })
 							})
 						})
 					}
 					nextRow("div-preset-form-apikey", func() {
 						renderSettingRow("row-preset-form-apikey", locale.T("setExtAPIKey"), func() {
-							providerDraftInput(st, "input-preset-sheet-apikey", locale.T("setExtPresetAPIKey"), locale.T("setExtKeepSavedKeyPlaceholder"), state.key, true, func(v string) { st.presets.apiKeyDraft = v })
+							providerDraftInput(st, "input-preset-sheet-apikey", locale.T("setExtPresetAPIKey"), locale.T("setExtKeepSavedKeyPlaceholder"), state.key, true, ui.KeyboardASCII, func(v string) { st.presets.apiKeyDraft = v })
 						})
 					})
 					renderProviderBalancePanel(st, id)
@@ -1218,24 +1219,24 @@ func renderProviderAddForm(st *SettingsState, cliCandidates func() []providerLis
 			if customMode {
 				renderSettingsDivider("div-provider-add-name")
 				renderSettingRow("row-provider-add-name", locale.T("setExtName"), func() {
-					providerDraftInput(st, "provider-add-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), name, false, func(v string) { st.endpoints.editName = v })
+					providerDraftInput(st, "provider-add-name", locale.T("setExtEndpointName"), locale.T("setExtEndpointName"), name, false, ui.KeyboardDefault, func(v string) { st.endpoints.editName = v })
 				})
 				renderSettingsDivider("div-provider-add-baseurl")
 				renderSettingRow("row-provider-add-baseurl", locale.T("setExtBaseURL"), func() {
-					providerDraftInput(st, "provider-add-baseurl", locale.T("setExtEndpointBaseURL"), "https://api.example.com/v1", base, false, func(v string) { st.endpoints.editBaseURL = v })
+					providerDraftInput(st, "provider-add-baseurl", locale.T("setExtEndpointBaseURL"), "https://api.example.com/v1", base, false, ui.KeyboardURL, func(v string) { st.endpoints.editBaseURL = v })
 				})
 				renderSettingsDivider("div-provider-add-model")
 				renderSettingRow("row-provider-add-model", locale.T("setExtDefaultModel"), func() {
-					providerDraftInput(st, "provider-add-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtDefaultModel"), model, false, func(v string) { st.endpoints.editModel = v })
+					providerDraftInput(st, "provider-add-model", locale.T("setExtEndpointDefaultModel"), locale.T("setExtDefaultModel"), model, false, ui.KeyboardASCII, func(v string) { st.endpoints.editModel = v })
 				})
 				renderSettingsDivider("div-provider-add-apikey")
 				renderSettingRow("row-provider-add-apikey", locale.T("setExtAPIKey"), func() {
-					providerDraftInput(st, "provider-add-key", locale.T("setExtEndpointAPIKey"), "API Key", key, true, func(v string) { st.endpoints.editAPIKey = v })
+					providerDraftInput(st, "provider-add-key", locale.T("setExtEndpointAPIKey"), "API Key", key, true, ui.KeyboardASCII, func(v string) { st.endpoints.editAPIKey = v })
 				})
 			} else if chosen, _ := providerAddSelectedPreset(available, selected); chosen != nil {
 				renderSettingsDivider("div-provider-add-apikey")
 				renderSettingRow("row-provider-add-apikey", locale.T("setExtAPIKey"), func() {
-					providerDraftInput(st, "provider-add-preset-key", locale.T("setExtPresetAPIKey"), "API Key", presetKey, true, func(v string) {
+					providerDraftInput(st, "provider-add-preset-key", locale.T("setExtPresetAPIKey"), "API Key", presetKey, true, ui.KeyboardASCII, func(v string) {
 						st.presets.apiKeyDraft = v
 					}, settingsDomainSave)
 				})

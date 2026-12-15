@@ -3,7 +3,6 @@ package mcodeui
 import (
 	"context"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -534,9 +533,6 @@ func renderActiveBackgroundTaskRow(s *chatState, key, threadID string, m Message
 					v.backgroundTaskExpanded = ""
 				} else {
 					v.backgroundTaskExpanded = m.ID
-					if v.backgroundTaskScrollOwner != m.ID {
-						v.backgroundTaskScrolledLog = ""
-					}
 					v.backgroundTaskScrollOwner = m.ID
 				}
 				v.backgroundTaskGeneration++
@@ -629,14 +625,8 @@ func renderBackgroundTaskLog(s *chatState, id, key string) {
 		ui.ScrollView().Key(key+"/log").Style(style.Width(style.Fill), style.MaxHeight(func() float32 {
 			return backgroundTaskLogMaxLines * scaledFont(TypeCaption) * backgroundTaskLogLineHeight
 		})).Label(locale.T("tlBgTasksLogLabel", "id", id)).
-			TrackScroll(scroll).Children(func() {
+			TrackScroll(scroll).FollowEnd().Children(func() {
 			ui.Text(log).Style(style.Font(terminalFontFamily()), style.FontSize(scaledFontBind(TypeCaption)), style.LineHeight(backgroundTaskLogLineHeight), style.TextColor(style.Palette.TextMuted)).Selectable()
-		})
-		ui.Watch(log.Get, func(text, _ string) {
-			if text != "" && text != s.composerView.backgroundTaskScrolledLog {
-				scroll.ScrollTo(0, math.MaxFloat32)
-				s.composerView.backgroundTaskScrolledLog = text
-			}
 		})
 	})
 }

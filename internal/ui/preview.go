@@ -1065,6 +1065,7 @@ func renderPreviewPanel(s *chatState) {
 						style.NoShrink(true),
 					)
 					in := ui.TextInput(addrSig).
+						Keyboard(ui.KeyboardURL).
 						Placeholder(locale.T("sidePreviewAddressPlaceholder")).
 						OnSubmit(func() {
 							openPreviewURL(s, addrSig.Peek())

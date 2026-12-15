@@ -451,7 +451,7 @@ func artifactsRowMenu(s *chatState, it openartifact.ArtifactSummary) func(*ui.Me
 		})
 		m.Separator()
 		m.Item(revealInFileManagerLabel()).Disabled(it.Root == "").OnClick(func() {
-			openItemInFinder(it.Root)
+			revealItemForChat(s, it.Root)
 		})
 	}
 }

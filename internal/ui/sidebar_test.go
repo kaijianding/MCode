@@ -994,3 +994,26 @@ func TestSidebarSearchClearButton(t *testing.T) {
 		return !ok && hasText(tt, "可清除的会话")
 	})
 }
+
+func TestSidebarRevealItemErrorToast(t *testing.T) {
+	origReveal := shellRevealItem
+	shellRevealItem = func(string) error { return errors.New("reveal permission denied") }
+	t.Cleanup(func() { shellRevealItem = origReveal })
+
+	fake := NewFakeClient()
+	state, view := buildRoot(fake)
+	t.Cleanup(state.close)
+	tt := ui.NewTester(view, 1000, 700)
+	waitFor(t, tt, func() bool { return hasText(tt, "mcode-test") })
+
+	if err := tt.RightClick("mcode-test"); err != nil {
+		t.Fatalf("右键项目失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem(revealInFileManagerLabel()); err != nil {
+		t.Fatalf("点击 %s 失败: %v", revealInFileManagerLabel(), err)
+	}
+	waitFor(t, tt, func() bool {
+		return hasText(tt, "在文件管理器中显示失败: reveal permission denied")
+	})
+}

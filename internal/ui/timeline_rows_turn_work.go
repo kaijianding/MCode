@@ -863,7 +863,7 @@ func renderToolBeatReasoning(s *chatState, m Message, liveID string) {
 				})
 			}
 
-			timelineGutter(ui.Column().Key("tool-beat-think-body-"+m.ID).Selectable().Style(style.Width(style.Fill)), 0).Children(func() {
+			timelineGutter(ui.Column().Key("tool-beat-think-body-"+m.ID).Selectable().CopyData(markdown.CopyData).Style(style.Width(style.Fill)), 0).Children(func() {
 				if isLive {
 					renderLiveMarkdown(s, m, func() *markdown.Options { return toolBeatMarkdownOptions(s) })
 				} else if src != nil {

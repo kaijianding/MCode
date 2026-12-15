@@ -192,7 +192,7 @@ func (globalInstructionsControl) renderDisabled(st *SettingsState, s setting, di
 					Variant: ButtonGhost,
 					Size:    ControlSM,
 					Tooltip: displayPath,
-					OnClick: func() { revealGlobalInstructionsPath(path) },
+					OnClick: func() { revealGlobalInstructionsPath(st, path) },
 				})
 			}
 			Button(ButtonOpts{

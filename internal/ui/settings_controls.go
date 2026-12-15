@@ -376,6 +376,7 @@ func (n numberControl) renderDisabled(st *SettingsState, s setting, disabled boo
 				Placeholder: strconv.Itoa(n.b.def),
 				Width:       90,
 				Label:       locale.T("setCoreEditLabel", "title", s.Title),
+				Keyboard:    ui.KeyboardNumber,
 				Disabled:    func() bool { return disabled },
 				OnChange: func(txt string) {
 					if disabled {
@@ -481,6 +482,13 @@ type textControl struct {
 	b              bind[string]
 	placeholder    string
 	placeholderKey string
+	keyboard       ui.KeyboardKind
+}
+
+// withKeyboard 指定输入法/键盘模式。
+func (t textControl) withKeyboard(k ui.KeyboardKind) textControl {
+	t.keyboard = k
+	return t
 }
 
 // text 声明一个文本行，持久化走 noteTextEdit 的防抖。
@@ -512,6 +520,7 @@ func (t textControl) renderDisabled(st *SettingsState, s setting, disabled bool)
 		Placeholder: placeholder,
 		Grow:        true,
 		Label:       locale.T("setCoreEditLabel", "title", s.Title),
+		Keyboard:    t.keyboard,
 		Disabled:    func() bool { return disabled },
 		OnChange: func(text string) {
 			if t.b.value(&st.cfg) == text {

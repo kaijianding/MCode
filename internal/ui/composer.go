@@ -45,7 +45,6 @@ type composerViewState struct {
 	backgroundTaskStopped     map[string]time.Time // 已停止消息的动画起始时间。
 	backgroundTaskScroll      *ui.ScrollState      // 日志滚动位置。
 	backgroundTaskScrollOwner string               // 当前或最后展开的日志所属消息。
-	backgroundTaskScrolledLog string               // 上次滚动到底部时的日志。
 	downloadsOpen             bool
 	downloadsOpenSig          *ui.Signal[bool]
 	usageOpen                 bool

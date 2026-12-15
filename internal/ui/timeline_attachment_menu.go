@@ -211,7 +211,7 @@ func buildTimelineRefCapsuleMenu(menu *ui.Menu, s *chatState, threadID string, r
 			})
 		}
 		menu.Item(revealInFileManagerLabel()).OnClick(func() {
-			openItemInFinder(abs)
+			revealItemForChat(s, abs)
 		})
 	}
 

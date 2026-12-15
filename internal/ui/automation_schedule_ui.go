@@ -519,7 +519,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 							Style(style.Gap(Space1)).
 							Children(func() {
 								ui.Row().Key("automation-interval-row").Style(style.Wrap(true), style.Gap(Space2)).Children(func() {
-									ui.TextInput(intervalSig).Key("automation-interval-input").Label(locale.T("swmAutoIntervalA11y")).Style(style.Width(110))
+									ui.TextInput(intervalSig).Keyboard(ui.KeyboardNumber).Key("automation-interval-input").Label(locale.T("swmAutoIntervalA11y")).Style(style.Width(110))
 									ui.SelectNamed(unitSig, []string{"s", "m", "h"}, automationIntervalUnitLabel).Key("automation-interval-unit").Label(locale.T("swmAutoIntervalUnitA11y")).Style(style.MinWidth(100))
 								})
 								schedErrText("interval")
@@ -534,6 +534,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 							Style(style.Width(150), style.Gap(Space1)).
 							Children(func() {
 								ui.TextInput(timeSig).
+									Keyboard(ui.KeyboardASCII).
 									Placeholder(locale.T("swmAutoTimePlaceholder")).
 									Key("automation-time-input").
 									Label("automation-time-input").
@@ -556,6 +557,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 									Style(style.Width(120), style.Gap(Space1)).
 									Children(func() {
 										ui.TextInput(timeSig).
+											Keyboard(ui.KeyboardASCII).
 											Placeholder(locale.T("swmAutoWeeklyTimePlaceholder")).
 											Key("automation-time-input").
 											Label("automation-time-input").
@@ -570,6 +572,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 							Style(style.Width(210), style.Gap(Space1)).
 							Children(func() {
 								ui.TextInput(cronSig).
+									Keyboard(ui.KeyboardASCII).
 									Placeholder(locale.T("swmAutoCronPlaceholder")).
 									Key("automation-cron-input").
 									Label("automation-cron-input").
@@ -583,6 +586,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 							Style(style.Width(200), style.Gap(Space1)).
 							Children(func() {
 								ui.TextInput(onceSig).
+									Keyboard(ui.KeyboardASCII).
 									Placeholder(locale.T("swmAutoOncePlaceholder")).
 									Key("automation-once-input").
 									Label("automation-once-input").
@@ -594,7 +598,7 @@ func renderAutomationScheduleFields(s *chatState, as *automationState) {
 		})
 	ui.Row().Key("automation-timezone-row").Style(style.Width(style.Fill), style.Gap(Space2), style.Align(style.Center)).Children(func() {
 		ui.Text(locale.T("swmAutoTimezone")).Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
-		ui.TextInput(tzSig).Placeholder(locale.T("swmAutoTimezonePlaceholder")).Key("automation-timezone-input").Label(locale.T("swmAutoTimezone")).Style(style.Grow(1))
+		ui.TextInput(tzSig).Keyboard(ui.KeyboardASCII).Placeholder(locale.T("swmAutoTimezonePlaceholder")).Key("automation-timezone-input").Label(locale.T("swmAutoTimezone")).Style(style.Grow(1))
 	})
 	ui.Dynamic(func() {
 		kanbanStateSignal(s).Get()

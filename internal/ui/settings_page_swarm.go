@@ -1658,6 +1658,7 @@ func (ctrl swarmProjectCommandControl) renderDisabled(st *SettingsState, s setti
 			Value:       cmdSig,
 			Placeholder: initPlaceholder,
 			FillWidth:   true,
+			Keyboard:    ui.KeyboardASCII,
 			Label:       locale.T("setPageEditNamed", "name", s.Title),
 			Disabled: func() bool {
 				st.domainSignal(settingsDomainCfg).Get()

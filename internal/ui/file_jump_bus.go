@@ -146,7 +146,7 @@ func (s *chatState) openFileAtLocation(req fileJumpRequest) bool {
 	absPath, rel := resolveFileJumpPaths(workDir, req.Path)
 	if absPath != "" {
 		if info, err := os.Stat(absPath); err == nil && info.IsDir() {
-			openItemInFinder(absPath)
+			revealItemForChat(s, absPath)
 			return true
 		}
 	}

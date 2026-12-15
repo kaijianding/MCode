@@ -172,12 +172,31 @@ func renderSkillDeleteDialog(st *SettingsState) {
 	})
 }
 
+var shellRevealItem = func(path string) error { return mygo.Shell.RevealItem(path) }
+
+func revealItemInFileManager(path string) error {
+	if path == "" {
+		return nil
+	}
+	return shellRevealItem(path)
+}
+
+func revealItemForChat(s *chatState, path string) {
+	if err := revealItemInFileManager(path); err != nil && s != nil {
+		s.setToast(locale.T("sideRevealItemFailed", "err", err.Error()))
+	}
+}
+
+func revealItemForSettings(st *SettingsState, domain settingsDomain, path string) {
+	if err := revealItemInFileManager(path); err != nil && st != nil {
+		st.noteError(locale.T("sideRevealItemFailed", "err", err.Error()))
+		st.publish(domain, settingsDomainSave)
+	}
+}
+
 // openItemInFinder 在系统访达中定位并高亮显示指定文件或目录。
 func openItemInFinder(path string) {
-	if path == "" {
-		return
-	}
-	mygo.Shell.ShowItemInFolder(path)
+	_ = revealItemInFileManager(path)
 }
 
 // skillAgentLabel 返回 Agent 徽标的可读名称；未知 Agent 回退为首字母大写。
@@ -1087,7 +1106,7 @@ func renderSkillRowMenu(st *SettingsState, page *skillsPageState, skillKey, proj
 							page.rowMenuOpen = false
 							page.rowMenuLinks = nil
 							st.publish(settingsDomainSkills)
-							openItemInFinder(mVal.Path)
+							revealItemForSettings(st, settingsDomainSkills, mVal.Path)
 						},
 					})
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/richtext"
 	"mcode/internal/locale"
@@ -23,9 +24,11 @@ func messageContextMenuWithSelection(s *chatState, m Message, sel func() []ui.Se
 	c := ui.Current()
 	return func(menu *ui.Menu) {
 		m.Text = currentMessageText(s, m)
+		var parts []ui.SelectedText
 		selected := ""
 		if sel != nil {
-			selected = selectedQuoteText(sel())
+			parts = sel()
+			selected = selectedQuoteText(parts)
 		}
 		menu.Item(locale.T("commonCopy")).OnClick(func() {
 			text := selected
@@ -36,7 +39,13 @@ func messageContextMenuWithSelection(s *chatState, m Message, sel func() []ui.Se
 			s.setToast(locale.T("commonCopied"))
 		})
 		menu.Item(locale.T("tlMenuCopyMarkdown")).OnClick(func() {
-			c.WriteClipboard(m.Text)
+			text := m.Text
+			if selected != "" {
+				if md := markdown.CopyMarkdown(parts); strings.TrimSpace(md) != "" {
+					text = md
+				}
+			}
+			c.WriteClipboard(text)
 			s.setToast(locale.T("commonCopied"))
 		})
 		// 仅助手消息提供「复制最后一个代码块」，且只在正文确实含围栏代码块时出现

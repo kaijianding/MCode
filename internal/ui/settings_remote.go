@@ -1317,6 +1317,7 @@ func (remotePortControl) renderDisabled(st *SettingsState, s setting, disabled b
 				Placeholder: strconv.Itoa(config.DefaultRemoteHTTPPort),
 				Width:       settingsTextFieldWidth,
 				Label:       locale.T("setCoreEditLabel", "title", s.Title),
+				Keyboard:    ui.KeyboardNumber,
 				Disabled:    func() bool { return disabled },
 				OnChange: func(text string) {
 					st.mu.Lock()

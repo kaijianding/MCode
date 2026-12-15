@@ -484,14 +484,14 @@ func renderBackupPasswordDialog(st *SettingsState) {
 				}).Style(style.FontSize(uiFontBind(TypeTitle)), style.FontWeight(600), style.TextColor(style.Palette.Text))
 			}))
 			TextField(TextFieldProps{
-				Key: "backup-password-input", Value: pwSig, Placeholder: locale.T("setExtPasswordPlaceholder"), Password: true, FillWidth: true, AutoFocus: true,
+				Key: "backup-password-input", Value: pwSig, Placeholder: locale.T("setExtPasswordPlaceholder"), Password: true, Keyboard: ui.KeyboardASCII, FillWidth: true, AutoFocus: true,
 				OnChange: func(v string) { backupPasswordDraft.password = v },
 				OnSubmit: func(string) { submit() },
 			})
 			ui.Show(func() bool { return modeSig.Get() == "backup" }, func() {
 				ui.Column().Style(style.Width(style.Fill), style.Gap(Space4)).Children(func() {
 					TextField(TextFieldProps{
-						Key: "backup-password-repeat", Value: repSig, Placeholder: locale.T("setExtConfirmPasswordPlaceholder"), Password: true, FillWidth: true,
+						Key: "backup-password-repeat", Value: repSig, Placeholder: locale.T("setExtConfirmPasswordPlaceholder"), Password: true, Keyboard: ui.KeyboardASCII, FillWidth: true,
 						OnChange: func(v string) { backupPasswordDraft.repeat = v },
 						OnSubmit: func(string) { submit() },
 					})

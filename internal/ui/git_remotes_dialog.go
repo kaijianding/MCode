@@ -393,8 +393,8 @@ func gitRemoteInputs(nameSig, urlSig *ui.Signal[string], key string, busy func()
 			return false
 		}
 	}
-	ui.TextInput(nameSig).Placeholder("origin").OnTextKey(keyHandler(nameSig)).Key(key+"-name").Label(locale.T("gitName")).Style(style.Grow(1), style.MinWidth(0)).Disabled(busy)
-	ui.TextInput(urlSig).Placeholder(locale.T("gitRemoteURLPlaceholder")).OnTextKey(keyHandler(urlSig)).Key(key+"-url").Label("URL").Style(style.Grow(2), style.MinWidth(0)).Disabled(busy)
+	ui.TextInput(nameSig).Keyboard(ui.KeyboardASCII).Placeholder("origin").OnTextKey(keyHandler(nameSig)).Key(key+"-name").Label(locale.T("gitName")).Style(style.Grow(1), style.MinWidth(0)).Disabled(busy)
+	ui.TextInput(urlSig).Keyboard(ui.KeyboardURL).Placeholder(locale.T("gitRemoteURLPlaceholder")).OnTextKey(keyHandler(urlSig)).Key(key+"-url").Label("URL").Style(style.Grow(2), style.MinWidth(0)).Disabled(busy)
 }
 
 func init() { gitPaneRemotesDialog = renderGitRemotesDialog }

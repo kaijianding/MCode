@@ -1516,7 +1516,7 @@ func renderGitHistoryDialog(s *chatState, ps *gitPaneState, h *gitHistoryState, 
 				}
 				return locale.T("gitNewBranchFromCommitTitle")
 			}).Style(style.FontSize(uiFontBind(TypeTitle)), style.TextColor(style.Palette.Text))
-			TextField(TextFieldProps{Key: "git-history-name", Label: locale.T("gitName"), Value: h.dialogNameSig, AutoFocus: true, FillWidth: true, OnChange: func(value string) { h.mu.Lock(); h.dialogName = value; h.mu.Unlock() }})
+			TextField(TextFieldProps{Key: "git-history-name", Label: locale.T("gitName"), Value: h.dialogNameSig, Keyboard: ui.KeyboardASCII, AutoFocus: true, FillWidth: true, OnChange: func(value string) { h.mu.Lock(); h.dialogName = value; h.mu.Unlock() }})
 			ui.Row().Key("git-history-dialog-actions").Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(Space2)).Children(func() {
 				Button(ButtonOpts{Key: "git-history-dialog-cancel", Text: locale.T("commonCancel"), Variant: ButtonSecondary, OnClick: close})
 				confirmDisabled := func() bool {

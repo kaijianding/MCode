@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -385,6 +386,56 @@ func TestCommandCardReactiveUpdatesTitleOnLateToolTitle(t *testing.T) {
 	tt.Frame()
 	if !hasText(tt, "运行全部测试") {
 		t.Fatalf("补发 ToolTitle 后应更新标题，当前文本: %q", tt.Texts())
+	}
+	assertReactiveClean(t, tt, "command_activity_view")
+}
+
+func TestCommandCardOutputFollowEndAndScrollAway(t *testing.T) {
+	setAppReduceMotion(t, true)
+	s := newChatState(NewFakeClient())
+	t.Cleanup(s.close)
+
+	makeLines := func(n int) string {
+		lines := make([]string, n)
+		for i := range lines {
+			lines[i] = fmt.Sprintf("output-line-%02d", i+1)
+		}
+		return strings.Join(lines, "\n")
+	}
+
+	msgID := "cmd-follow-end"
+	textSig := ui.NewSignal(makeLines(12))
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(320), style.Height(100)).Children(func() {
+			renderCommandCardOutputReactive(s, msgID, textSig, "monospace", 60)
+		})
+	}, 360, 120)
+	tt.Frame()
+
+	scroll := s.toolOutputScrollStateFor(msgID)
+	if scroll.MaxY() <= 0 {
+		t.Fatalf("测试前滚动条应已溢出，got MaxY=%v", scroll.MaxY())
+	}
+	if scroll.Y() < scroll.MaxY()-1 {
+		t.Fatalf("FollowEnd 初始应贴底: Y=%v MaxY=%v", scroll.Y(), scroll.MaxY())
+	}
+
+	textSig.Set(makeLines(20))
+	tt.Frame()
+	if scroll.Y() < scroll.MaxY()-1 {
+		t.Fatalf("输出追加后应自动跟随到底部: Y=%v MaxY=%v", scroll.Y(), scroll.MaxY())
+	}
+
+	// 用户手动上滚离开底部后，追加输出不再自动拉回底部。
+	scroll.ScrollTo(0, 0)
+	tt.Frame()
+	if scroll.Y() != 0 {
+		t.Fatalf("手动滚到顶部失败: Y=%v", scroll.Y())
+	}
+	textSig.Set(makeLines(25))
+	tt.Frame()
+	if scroll.Y() >= scroll.MaxY()-10 {
+		t.Fatalf("用户上滚后不应再自动追底: Y=%v MaxY=%v", scroll.Y(), scroll.MaxY())
 	}
 	assertReactiveClean(t, tt, "command_activity_view")
 }

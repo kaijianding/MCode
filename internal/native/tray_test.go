@@ -3,6 +3,8 @@ package native
 import (
 	"fmt"
 	"testing"
+
+	"github.com/egoist/mygo/i18n"
 )
 
 func TestTrayMenu(t *testing.T) {
@@ -81,5 +83,25 @@ func TestTrayMenuCheckForUpdates(t *testing.T) {
 			t.Fatal("点击检查更新应调用 OnCheckForUpdates")
 		}
 		called = false
+	}
+}
+
+func TestTrayAccessibilityLabel(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	if got := trayAccessibilityLabel(0); got != "MCode, 正在运行 0 个会话" {
+		t.Fatalf("zh-Hans count=0 = %q", got)
+	}
+	if got := trayAccessibilityLabel(2); got != "MCode, 正在运行 2 个会话" {
+		t.Fatalf("zh-Hans count=2 = %q", got)
+	}
+
+	i18n.SetLocaleFunc(func() string { return "en" })
+	if got := trayAccessibilityLabel(1); got != "MCode, 1 chat running" {
+		t.Fatalf("en count=1 = %q", got)
+	}
+	if got := trayAccessibilityLabel(3); got != "MCode, 3 chats running" {
+		t.Fatalf("en count=3 = %q", got)
 	}
 }

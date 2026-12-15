@@ -39,6 +39,8 @@ type TextFieldProps struct {
 	OnFocusChange func(bool)
 	// OnKeyDown 只对单行输入生效。
 	OnKeyDown func(k ui.TextKey) bool
+	// Keyboard 指定虚拟键盘类型及 macOS/Windows 上的初始输入法模式。
+	Keyboard ui.KeyboardKind
 	// Trailing 渲染在输入框行内、清空按钮之后的附加控件。
 	Trailing func()
 }
@@ -176,6 +178,9 @@ func renderTextField(p TextFieldProps, search bool) ui.Element {
 			in.OnTextKey(p.OnKeyDown)
 		}
 		in.Password(p.Password).ReadOnly(p.ReadOnly)
+		if p.Keyboard != 0 {
+			in.Keyboard(p.Keyboard)
+		}
 		in.Disabled(disabled).OnFocus(func(on bool) {
 			focused.Set(on)
 			if p.OnFocusChange != nil {
@@ -239,6 +244,9 @@ func renderTextArea(p TextFieldProps, value *ui.Signal[string], label string, ra
 	area := ui.TextArea(value).Placeholder(p.Placeholder)
 	if p.ReadOnly {
 		area.ReadOnly(true)
+	}
+	if p.Keyboard != 0 {
+		area.Keyboard(p.Keyboard)
 	}
 	areaStyle := s.Of(
 		s.Radius(radius), s.Padding(Space2, Space3),

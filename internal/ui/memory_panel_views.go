@@ -1008,7 +1008,7 @@ func renderMemoryCreateDialog(s *chatState, readSnap func() memoryPanelSnapshot)
 						style.LineHeight(1.4),
 						style.TextColor(style.Palette.Text),
 					)
-				TextField(TextFieldProps{Key: "memory-new-unit", Value: unitSig, Label: locale.T("sideMemoryFieldType"), Placeholder: "fact / insight / preference", FillWidth: true, OnChange: func(value string) {
+				TextField(TextFieldProps{Key: "memory-new-unit", Value: unitSig, Label: locale.T("sideMemoryFieldType"), Placeholder: "fact / insight / preference", Keyboard: ui.KeyboardASCII, FillWidth: true, OnChange: func(value string) {
 					lastUnit = value
 					s.setMemoryNewField("unit", value)
 				}})

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,5 +198,24 @@ func TestTrayKeepsAppAlive(t *testing.T) {
 				t.Fatalf("goos %q tray %v: got %v, want %v", tc.goos, tc.trayActive, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestUpdaterErrorDetail(t *testing.T) {
+	if got := updaterErrorDetail(nil); got != "" {
+		t.Fatalf("nil error = %q, want empty", got)
+	}
+	for _, raw := range []string{
+		"mygo: updater: failed",
+		"Sparkle framework error 42",
+		"the update is not signed with the app's key",
+		"Get \"https://example.com/feed.xml\": dial tcp 127.0.0.1:443: EOF",
+	} {
+		if got := updaterErrorDetail(errors.New(raw)); got != "" {
+			t.Fatalf("raw framework error %q = %q, want filtered empty", raw, got)
+		}
+	}
+	if got := updaterErrorDetail(errors.New("请稍后重试")); got != "请稍后重试" {
+		t.Fatalf("plain error = %q, want %q", got, "请稍后重试")
 	}
 }

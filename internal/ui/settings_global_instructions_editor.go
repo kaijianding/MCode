@@ -281,7 +281,7 @@ func renderGlobalInstructionsEditor(st *SettingsState) {
 						Variant: ButtonGhost,
 						Size:    ControlSM,
 						Tooltip: displayPath,
-						OnClick: func() { revealGlobalInstructionsPath(path) },
+						OnClick: func() { revealGlobalInstructionsPath(st, path) },
 					})
 				}
 				ui.Spacer()
@@ -412,7 +412,7 @@ func renderGlobalInstructionsEditor(st *SettingsState) {
 }
 
 // revealGlobalInstructionsPath 在系统文件管理器中定位全局指令文件；文件不存在时定位到父目录。
-func revealGlobalInstructionsPath(path string) {
+func revealGlobalInstructionsPath(st *SettingsState, path string) {
 	if path == "" {
 		return
 	}
@@ -420,5 +420,5 @@ func revealGlobalInstructionsPath(path string) {
 	if _, err := os.Stat(target); os.IsNotExist(err) {
 		target = filepath.Dir(target)
 	}
-	openItemInFinder(target)
+	revealItemForSettings(st, settingsDomainPage, target)
 }

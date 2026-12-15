@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"math"
 	"mcode/internal/config"
 	"mcode/internal/git"
 	"mcode/internal/locale"
@@ -935,13 +934,12 @@ func renderToolDetail(s *chatState, m Message) {
 							return preview
 						}
 						st := s.toolOutputScrollStateFor(m.ID)
-						if ui.Untrack(func() bool {
-							return !foldedFn() && isToolRunning(m) && (st.MaxY() <= 0 || st.Y() >= st.MaxY()-toolOutputFollowThreshold)
-						}) {
-							st.ScrollTo(0, math.MaxFloat32)
-						}
 						ui.Box().Key("tool-output-wrap-" + m.ID).Style(style.Width(style.Fill)).Children(func() {
-							ui.ScrollView().Key("tool-output-scroll-"+m.ID).Style(style.Width(style.Fill), style.MaxHeight(outputMax)).TrackScroll(st).Children(func() {
+							sv := ui.ScrollView().Key("tool-output-scroll-"+m.ID).Style(style.Width(style.Fill), style.MaxHeight(outputMax)).TrackScroll(st)
+							if isToolRunning(m) && !ui.Untrack(foldedFn) {
+								sv.FollowEnd()
+							}
+							sv.Children(func() {
 								ui.Text(previewText).Style(style.Font(fontFam), style.FontSize(scaledCodeFontBind), style.LineHeight(1.4), style.TextColor(style.Palette.TextMuted)).Selectable()
 							})
 							ui.Show(foldedFn, func() {

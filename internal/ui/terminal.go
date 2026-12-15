@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -34,6 +35,8 @@ var (
 	// terminalDone 供测试替换，获取终端退出通知 channel。
 	terminalDone = func(t *terminal.Terminal) <-chan struct{} { return t.Done() }
 	sendTerminal = func(t *terminal.Terminal, data []byte) { t.Send(data) }
+	// terminalDir 供测试替换，返回终端通过 OSC 7 报告的工作目录。
+	terminalDir = func(t *terminal.Terminal) string { return t.Dir() }
 )
 
 // 终端 dock 高度相关常量：默认高度、最小高度、拖拽条高度，以及 dock 之上聊天区至少保留的高度。
@@ -619,6 +622,7 @@ func openDirInExternalTerminal(dir, configured string) error {
 
 // startTerminalProcess 根据指定目录启动底层终端实例，缓冲行数、字体字号与终端 Shell 读取当前配置。
 func startTerminalProcess(s *chatState, dir string) (*terminal.Terminal, error) {
+	var termRef atomic.Pointer[terminal.Terminal]
 	opts := terminal.Options{
 		Dir:        dir,
 		Scrollback: getTerminalScrollbackLines(s),
@@ -635,10 +639,21 @@ func startTerminalProcess(s *chatState, dir string) (*terminal.Terminal, error) 
 				publishTerminalState(s, st)
 			}
 		},
+		OnDirChange: func(newDir string) {
+			updateTerminalTabDir(s, termRef.Load(), newDir)
+		},
 		OnSearch: func(status terminal.SearchStatus) { handleTerminalSearchStatus(s, status) },
 		OnKey:    func(mods ui.Modifiers, key ui.Key) bool { return handleTerminalSearchKey(s, mods, key) },
 		// Command+click 打开链接：URL 交回 mygo 用系统浏览器打开，文件路径在 handleTerminalOpenLink 里处理。
-		OpenLink: func(link string) bool { return handleTerminalOpenLink(s, dir, link) },
+		OpenLink: func(link string) bool {
+			cwd := dir
+			if t := termRef.Load(); t != nil {
+				if live := strings.TrimSpace(terminalDir(t)); live != "" {
+					cwd = live
+				}
+			}
+			return handleTerminalOpenLink(s, cwd, link)
+		},
 		// 列数变化时先按旧宽度清掉 zsh 提示符，避免右提示符重排后留下错位残行。
 		ShellIntegration: true,
 	}
@@ -648,7 +663,42 @@ func startTerminalProcess(s *chatState, dir string) (*terminal.Terminal, error) 
 	if os.Getenv("LANG") == "" && os.Getenv("LC_ALL") == "" {
 		opts.Env = append(opts.Env, "LANG=en_US.UTF-8")
 	}
-	return newTerminal(opts)
+	term, err := newTerminal(opts)
+	if err == nil && term != nil {
+		termRef.Store(term)
+	}
+	return term, err
+}
+
+// updateTerminalTabDir 在 shell 通过 OSC 7 报告工作目录变化时同步 tab.dir 并更新快照。
+func updateTerminalTabDir(s *chatState, term *terminal.Terminal, newDir string) {
+	newDir = strings.TrimSpace(newDir)
+	if s == nil || term == nil || newDir == "" {
+		return
+	}
+	terminalMu.Lock()
+	st := terminalStates[s]
+	var persistTID string
+	if st != nil && !st.closed {
+		for tid, tabs := range st.tabs {
+			for _, tb := range tabs {
+				if tb != nil && tb.term == term {
+					if tb.dir != newDir {
+						tb.dir = newDir
+						persistTID = tid
+					}
+					break
+				}
+			}
+			if persistTID != "" {
+				break
+			}
+		}
+	}
+	terminalMu.Unlock()
+	if persistTID != "" {
+		persistTerminalState(s, persistTID)
+	}
 }
 
 // attachTerminalListener 监听终端退出事件并在退出后标记标签状态。
@@ -718,6 +768,11 @@ func createTerminalTab(s *chatState, st *terminalState, dir string, main bool) (
 
 	// 字号在拿 terminalMu 之前读，避免与设置侧的加锁顺序交叉。
 	fontSize := getTerminalFontSize(s)
+	if term != nil {
+		if liveDir := strings.TrimSpace(terminalDir(term)); liveDir != "" {
+			dir = liveDir
+		}
+	}
 
 	terminalMu.Lock()
 	if st.closed {
@@ -746,6 +801,9 @@ func createTerminalTab(s *chatState, st *terminalState, dir string, main bool) (
 	terminalMu.Unlock()
 
 	attachTerminalListener(s, threadID, tab, term)
+	if term != nil {
+		updateTerminalTabDir(s, term, terminalDir(term))
+	}
 	persistTerminalState(s, threadID)
 	publishTerminalState(s, st)
 	return tab, nil
@@ -883,6 +941,11 @@ func restartTerminalTab(s *chatState, st *terminalState, threadID string, id int
 		return nil, err
 	}
 
+	liveDir := ""
+	if term != nil {
+		liveDir = strings.TrimSpace(terminalDir(term))
+	}
+
 	terminalMu.Lock()
 	found := false
 	for _, tab := range st.tabs[threadID] {
@@ -904,11 +967,17 @@ func restartTerminalTab(s *chatState, st *terminalState, threadID string, id int
 		return nil, errors.New(locale.T("sideTermErrTabClosed"))
 	}
 	targetTab.term = term
+	if liveDir != "" {
+		targetTab.dir = liveDir
+	}
 	targetTab.err = ""
 	targetTab.lastOutput = ""
 	terminalMu.Unlock()
 
 	attachTerminalListener(s, threadID, targetTab, term)
+	if term != nil {
+		updateTerminalTabDir(s, term, terminalDir(term))
+	}
 	invalidateTerminalState(s, st)
 	return term, nil
 }

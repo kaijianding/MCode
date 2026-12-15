@@ -434,7 +434,7 @@ func renderAutomationEditor(s *chatState, as *automationState, isNew bool, selec
 								Children(func() {
 									ui.Text(locale.T("swmAutoMaxRunsField")).
 										Style(style.FontSize(uiFontBind(TypeFootnote)), style.TextColor(style.Palette.TextMuted))
-									maxRunsEl = ui.TextInput(maxRunsSig)
+									maxRunsEl = ui.TextInput(maxRunsSig).Keyboard(ui.KeyboardNumber)
 									maxRunsEl.Key("automation-max-runs-input").
 										Style(style.Width(110)).
 										Label("automation-max-runs-input")

@@ -111,3 +111,39 @@ func TestSearchFieldHeight(t *testing.T) {
 		t.Fatalf("搜索框高 = %v，期望 %v", r.H, ControlMD)
 	}
 }
+
+func TestTextFieldKeyboardKind(t *testing.T) {
+	urlSig := ui.NewSignal("")
+	asciiSig := ui.NewSignal("")
+	numSig := ui.NewSignal("")
+	multiSig := ui.NewSignal("")
+	defaultSig := ui.NewSignal("")
+	tester := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			TextField(TextFieldProps{Value: urlSig, Label: "url输入", Keyboard: ui.KeyboardURL})
+			TextField(TextFieldProps{Value: asciiSig, Label: "ascii输入", Keyboard: ui.KeyboardASCII})
+			TextField(TextFieldProps{Value: numSig, Label: "数字输入", Keyboard: ui.KeyboardNumber})
+			TextField(TextFieldProps{Value: multiSig, Label: "多行ascii", Multiline: true, MinLines: 2, MaxLines: 4, Keyboard: ui.KeyboardASCII})
+			TextField(TextFieldProps{Value: defaultSig, Label: "默认输入"})
+		})
+	}, 400, 300)
+
+	cases := []struct {
+		label string
+		want  ui.KeyboardKind
+	}{
+		{"url输入", ui.KeyboardURL},
+		{"ascii输入", ui.KeyboardASCII},
+		{"数字输入", ui.KeyboardNumber},
+		{"多行ascii", ui.KeyboardASCII},
+		{"默认输入", ui.KeyboardDefault},
+	}
+	for _, tc := range cases {
+		if err := tester.Click(tc.label); err != nil {
+			t.Fatalf("点击 %s 失败: %v", tc.label, err)
+		}
+		if got := tester.TextInputState().Traits.Keyboard; got != tc.want {
+			t.Fatalf("%s Keyboard = %v, want %v", tc.label, got, tc.want)
+		}
+	}
+}

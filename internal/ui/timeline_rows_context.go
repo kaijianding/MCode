@@ -931,7 +931,8 @@ func renderPlanHandoffCard(s *chatState, m Message, kind planHandoffKind, conten
 						style.BorderWidth(Hairline, 0, 0, 0),
 						style.BorderColor(style.Palette.Border),
 					).
-					Selectable()
+					Selectable().
+					CopyData(markdown.CopyData)
 				body = body.ContextMenu(messageContextMenuWithSelection(s, Message{Role: "assistant", Text: content}, func() []ui.SelectedText {
 					return body.SelectedTexts()
 				}))
@@ -997,7 +998,7 @@ func renderTimelinePlanCard(s *chatState, plan resolvedPlan, pending bool) {
 			renderPlanCopyButton(key+"-copy", plan.Plan)
 		})
 		ui.Show(func() bool { return !collapsedFn() }, func() {
-			body := ui.Column().Key(key+"-body").Style(style.Width(style.Fill), style.Gap(Space3), motionCollapse()).Selectable()
+			body := ui.Column().Key(key+"-body").Style(style.Width(style.Fill), style.Gap(Space3), motionCollapse()).Selectable().CopyData(markdown.CopyData)
 			body = body.ContextMenu(messageContextMenuWithSelection(s, Message{Role: "assistant", Text: plan.Plan}, func() []ui.SelectedText {
 				return body.SelectedTexts()
 			}))

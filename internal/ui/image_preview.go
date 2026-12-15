@@ -771,7 +771,7 @@ func renderImagePreviewActions(s *chatState, pv *imagePreviewState) {
 	ui.Row().Key("image-preview-actions").Style(style.Gap(Space3), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		if localPath != "" {
 			previewActionButton("image-preview-reveal", revealInFileManagerLabel(), revealInFileManagerLabel(), func() {
-				openItemInFinder(localPath)
+				revealItemForChat(s, localPath)
 			})
 		}
 		previewActionButton("image-preview-save", locale.T("miscSaveAs"), locale.T("miscSaveAsEllipsis"), func() {

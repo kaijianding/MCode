@@ -1263,6 +1263,7 @@ func renderProviderCLIExpanded(st *SettingsState, id string, accountSection bool
 						Label:       locale.T("setExtExecutablePathA11y", "name", name),
 						Placeholder: providerBinPlaceholder(ver),
 						Width:       280,
+						Keyboard:    ui.KeyboardASCII,
 						Disabled:    func() bool { return locked },
 						ReadOnly:    locked,
 						OnChange: func(text string) {
@@ -1362,6 +1363,7 @@ func renderProviderCLIExpanded(st *SettingsState, id string, accountSection bool
 							Label:       locale.T("setExtPiVisionModelA11y", "name", name),
 							Placeholder: "provider/model",
 							Width:       280,
+							Keyboard:    ui.KeyboardASCII,
 							Disabled:    func() bool { return locked },
 							ReadOnly:    locked,
 							OnChange: func(text string) {
@@ -2273,6 +2275,7 @@ func renderNativeProviderBinInput(st *SettingsState, readBin func() string, key,
 		Label:       label,
 		Placeholder: locale.T("setExtBinPathEmptyPlaceholder"),
 		Width:       280,
+		Keyboard:    ui.KeyboardASCII,
 		Disabled:    func() bool { return locked },
 		ReadOnly:    locked,
 		OnChange:    onChange,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -641,4 +642,70 @@ func TestBranchDuplicateIgnored(t *testing.T) {
 		t.Fatalf("toast = %q", got)
 	}
 	close(client.release)
+}
+
+func TestAssistantMarkdownCopySelectionDataAndMarkdown(t *testing.T) {
+	setAppReduceMotion(t, true)
+	fake := NewFakeClient()
+	fullMD := "第一段\n\n**加粗** 和 `code`\n\n第三段"
+	fake.SetMessages("t1", []Message{
+		{ID: "a1", Role: "assistant", Text: fullMD, IsFinal: true},
+	})
+	s, tt := newMenuTestState(t, fake, 1)
+	t.Cleanup(s.close)
+
+	r, ok := tt.Find("加粗 和 code")
+	if !ok {
+		t.Fatalf("找不到助手正文片段，当前文本=%v", tt.Texts())
+	}
+	y := r.Y + r.H/2
+	start := ui.Point{X: r.X + 1, Y: y}
+	end := ui.Point{X: r.X + r.W - 1, Y: y}
+	tt.Press(start, 0)
+	tt.MoveTo(end)
+	tt.Release(end)
+	tt.Frame()
+
+	tt.Command("copy")
+	data := tt.ClipboardData()
+	htmlBytes, err := data.Read(transfer.HTML)
+	if err != nil {
+		t.Fatalf("剪贴板缺少 HTML 数据: %v", err)
+	}
+	if !strings.Contains(string(htmlBytes), "<strong>加粗</strong>") || !strings.Contains(string(htmlBytes), "<code>code</code>") {
+		t.Fatalf("剪贴板 HTML 未保留富文本格式: %q", string(htmlBytes))
+	}
+	mdBytes, err := data.Read(transfer.Markdown)
+	if err != nil {
+		t.Fatalf("剪贴板缺少 Markdown 数据: %v", err)
+	}
+	if got := strings.TrimSpace(string(mdBytes)); got != "**加粗** 和 `code`" {
+		t.Fatalf("剪贴板 Markdown = %q, want %q", got, "**加粗** 和 `code`")
+	}
+
+	tt.RightClickAt(ui.Point{X: r.X + r.W/2, Y: y})
+	if err := tt.ChooseMenuItem("复制 Markdown"); err != nil {
+		t.Fatalf("点击复制 Markdown 失败: %v", err)
+	}
+	if got := strings.TrimSpace(tt.Clipboard()); got != "**加粗** 和 `code`" {
+		t.Fatalf("右键复制选区 Markdown = %q, want %q", got, "**加粗** 和 `code`")
+	}
+
+	// 取消选区后，右键「复制 Markdown」回退整条消息。
+	rFirst, ok := tt.Find("第一段")
+	if !ok {
+		t.Fatal("找不到第一段")
+	}
+	tt.ClickAt(ui.Point{X: rFirst.X + 1, Y: rFirst.Y + rFirst.H/2})
+	tt.Frame()
+	if err := tt.RightClick("第一段"); err != nil {
+		t.Fatalf("右键第一段失败: %v", err)
+	}
+	if err := tt.ChooseMenuItem("复制 Markdown"); err != nil {
+		t.Fatalf("无选区点击复制 Markdown 失败: %v", err)
+	}
+	if got := tt.Clipboard(); got != fullMD {
+		t.Fatalf("无选区复制 Markdown = %q, want %q", got, fullMD)
+	}
+	assertReactiveClean(t, tt, "timeline_menu.go", "timeline_rows_assistant.go")
 }

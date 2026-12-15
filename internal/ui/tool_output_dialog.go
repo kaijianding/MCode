@@ -22,8 +22,6 @@ const (
 	// toolOutputMaxHeight 是详情正文滚动区的最大高度（紧凑模式 180），再高就在区内滚动。
 	toolOutputMaxHeight        float32 = 220
 	toolOutputMaxHeightCompact float32 = 180
-	// toolOutputFollowThreshold 是「算作贴底」的像素阈值：离开底部超过它就不再跟随新输出。
-	toolOutputFollowThreshold float32 = 4
 )
 
 // toolOutputScrollStateFor 返回该工具消息详情正文的滚动状态，首次使用时创建。

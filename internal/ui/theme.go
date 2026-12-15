@@ -657,9 +657,11 @@ func applyAppTheme() {
 	c.Root().Style(s.FontFeatures("tnum"))
 	ui.Watch(reduceMotion, func(on, _ bool) {
 		if on {
+			c.SetMotion(ui.MotionReduced)
 			c.SetTooltipStyle(s.Of(s.Enter(), s.Exit()))
 			return
 		}
+		c.SetMotion(ui.MotionFull)
 		c.SetTooltipStyle(s.Attr{})
 	})
 	ui.Watch(func() appThemeWatchKey {

@@ -187,3 +187,28 @@ func TestMotionUnfoldBodyExpandsAndCollapses(t *testing.T) {
 		t.Fatal("收起完成后不应再渲染折叠内容")
 	}
 }
+
+func TestApplyAppTheme_SetMotionOverridesDesktop(t *testing.T) {
+	setAppReduceMotion(t, false)
+	var ctx *ui.Context
+	tt := ui.NewTesterWith(func() {
+		applyAppTheme()
+		ctx = ui.Current()
+	}, 200, 120, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	if ctx == nil {
+		t.Fatal("missing ui.Context")
+	}
+	if ctx.Preferences().ReduceMotion {
+		t.Fatal("应用关闭减少动效时应强制覆盖系统偏好")
+	}
+	storeReduceMotion(true)
+	tt.Frame()
+	if !ctx.Preferences().ReduceMotion {
+		t.Fatal("应用开启减少动效时应同步为减少动效")
+	}
+	storeReduceMotion(false)
+	tt.Frame()
+	if ctx.Preferences().ReduceMotion {
+		t.Fatal("应用重新关闭减少动效时应恢复为完整动效")
+	}
+}

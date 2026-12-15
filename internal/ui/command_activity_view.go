@@ -601,19 +601,8 @@ func renderCommandCardSteps(s *chatState, msgID string, st commandActivityState,
 // renderCommandCardOutputReactive 渲染实时输出：限高滚动，默认贴底跟随新输出，用户上滚则停止跟随。
 func renderCommandCardOutputReactive(s *chatState, msgID string, text ui.Reader[string], fontFam string, outputMax float32) {
 	stScroll := s.toolOutputScrollStateFor(msgID)
-	scrollFollow := func() {
-		if ui.Untrack(func() bool {
-			return stScroll.MaxY() <= 0 || stScroll.Y() >= stScroll.MaxY()-toolOutputFollowThreshold
-		}) {
-			stScroll.ScrollTo(0, math.MaxFloat32)
-		}
-	}
-	scrollFollow()
-	ui.Watch(text.Get, func(_, _ string) {
-		scrollFollow()
-	})
 	ui.Box().Key("tool-output-wrap-" + msgID).Style(style.Width(style.Fill)).Children(func() {
-		ui.ScrollView().Key("tool-output-scroll-"+msgID).Style(style.Width(style.Fill), style.MaxHeight(outputMax)).TrackScroll(stScroll).Children(func() {
+		ui.ScrollView().Key("tool-output-scroll-"+msgID).Style(style.Width(style.Fill), style.MaxHeight(outputMax)).TrackScroll(stScroll).FollowEnd().Children(func() {
 			ui.Text(text.Get).Style(style.Font(fontFam), style.FontSize(scaledCodeFontBind), style.LineHeight(1.4), style.TextColor(style.Palette.TextMuted)).Selectable()
 		})
 	})
