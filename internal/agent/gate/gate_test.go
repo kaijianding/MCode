@@ -417,6 +417,39 @@ func TestOnlyReadsRtkPrefix(t *testing.T) {
 	}
 }
 
+func TestOnlyReadsRtkSubcommands(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{"rtk proxy sed -n '1,320p' /tmp/a.patch", true},
+		{"rtk proxy rm x", false},
+		{"rtk read go.mod", true},
+		{"rtk smart main.go", true},
+		{"rtk json a.json", true},
+		{"rtk err git status", true},
+		{"rtk summary git log -n 3", true},
+		{"rtk run -c 'rm x'", false},
+		{"rtk run rm x", false},
+		{"rtk run cat go.mod", true},
+		{"rtk run", false},
+		{"rtk proxy", false},
+		{"rtk test", false},
+		{"rtk read a > b", false},
+	} {
+		if got := OnlyReads(tc.command); got != tc.want {
+			t.Errorf("%q 得到 %v，期望 %v", tc.command, got, tc.want)
+		}
+	}
+
+	// 回归：rtk proxy 的只读命令读 ~/.mcode 下的文件，fullAccess 下不应触发 controlPlane 审批。
+	testenv.SetHome(t, t.TempDir())
+	args, _ := json.Marshal(map[string]string{"command": "rtk proxy sed -n '1,320p' ~/.mcode/swarm-landed/x.patch"})
+	if got := Check(Input{Mode: harness.ModeFullAccess, ToolName: "bash", Args: args, WorkDir: t.TempDir()}); got.Action != Allow {
+		t.Errorf("得到 %+v，期望 Allow", got)
+	}
+}
+
 func TestOnlyReadsOrGoChecks(t *testing.T) {
 	allowed := []string{
 		"go test -count=1 -timeout 120s -run Foo ./internal/ui/",

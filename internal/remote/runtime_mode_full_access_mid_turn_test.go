@@ -274,7 +274,7 @@ func TestRuntimeModeFullAccessMidTurn_QuestionSensitiveAndPlanStayPending(t *tes
 				ToolID:    "call_sens_2",
 				ToolName:  "Bash",
 				Kind:      harness.RequestKindCommand,
-				Sensitive: "controlPlane",
+				Sensitive: "credential",
 				Input:     json.RawMessage(`{"command":"cat ~/.ssh/id_rsa"}`),
 			},
 			respond: func(t *testing.T, b *MemoryBackend, threadID string, req wire.RemoteRequest) {

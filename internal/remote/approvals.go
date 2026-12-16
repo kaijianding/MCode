@@ -750,9 +750,10 @@ func readOnlyAutoAllow(kind harness.RequestKind, req harness.ApprovalRequest) bo
 
 // fullAccessAutoAllow 判断非敏感请求在 fullAccess 模式下是否应直接放行：
 // 仅普通工具类审批（命令、文件修改、工具、提交、权限）可直接放行；
-// 提问与计划审批等需要用户决定的交互类请求，以及 Sensitive 非空的请求仍挂起等待用户。
+// 提问与计划审批等需要用户决定的交互类请求，以及 Sensitive 非空（controlPlane 除外）的请求仍挂起等待用户。
 func fullAccessAutoAllow(kind harness.RequestKind, req harness.ApprovalRequest) bool {
-	if req.Sensitive != "" {
+	// 完全访问下 mcode 数据目录不再询问，凭证仍询问。
+	if req.Sensitive != "" && req.Sensitive != "controlPlane" {
 		return false
 	}
 	switch kind {

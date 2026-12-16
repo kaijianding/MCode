@@ -620,6 +620,24 @@ func TestGateTS_Behavior(t *testing.T) {
 			},
 		},
 		{
+			ID:       "z_bash_auto_rtk_proxy_cat",
+			Gate:     map[string]any{"runtimeMode": "auto"},
+			ToolName: "bash",
+			Input:    map[string]any{"command": "rtk proxy cat a.txt"},
+		},
+		{
+			ID:       "z_bash_auto_rtk_read",
+			Gate:     map[string]any{"runtimeMode": "auto"},
+			ToolName: "bash",
+			Input:    map[string]any{"command": "rtk read a.txt"},
+		},
+		{
+			ID:       "z_bash_auto_rtk_proxy_rm_ask",
+			Gate:     map[string]any{"runtimeMode": "auto"},
+			ToolName: "bash",
+			Input:    map[string]any{"command": "rtk proxy rm a"},
+		},
+		{
 			ID:       "z_bash_auto_git_worktree_add_ask",
 			Gate:     map[string]any{"runtimeMode": "auto"},
 			ToolName: "bash",
@@ -972,6 +990,8 @@ func TestGateTS_Behavior(t *testing.T) {
 			"z_bash_auto_git_worktree_list",
 			"z_bash_auto_grep_pipe_head",
 			"z_bash_auto_echo_then_grep",
+			"z_bash_auto_rtk_proxy_cat",
+			"z_bash_auto_rtk_read",
 		} {
 			if res := results[id]; res.Result != "allow" {
 				t.Errorf("auto 下只读命令应放行（%s），得到 result=%q", id, res.Result)
@@ -985,6 +1005,7 @@ func TestGateTS_Behavior(t *testing.T) {
 			"z_bash_auto_quoted_semicolon_ask",
 			"z_bash_auto_unterminated_quote_ask",
 			"z_bash_auto_cd_and_rm_ask",
+			"z_bash_auto_rtk_proxy_rm_ask",
 		} {
 			if res := results[id]; res.Result != "ask" {
 				t.Errorf("auto 下写操作仍要询问（%s），得到 result=%q", id, res.Result)

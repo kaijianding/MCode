@@ -465,8 +465,21 @@ func stripWrapperLayer(t []string, p string) (next []string, stripped, ok bool) 
 	switch p {
 	case "rtk":
 		rest := t[1:]
-		if len(rest) > 0 && rest[0] == "bypass" {
+		if len(rest) == 0 {
+			return rest, true, true
+		}
+		switch rest[0] {
+		case "bypass", "proxy", "err", "test", "summary":
 			rest = rest[1:]
+		case "run":
+			// run 带 - 开头参数时是 shell 字符串模式，无法按 argv 判断。
+			if len(rest) > 1 && strings.HasPrefix(rest[1], "-") {
+				return nil, false, false
+			}
+			rest = rest[1:]
+		case "read", "smart", "json", "deps", "log":
+			// 读取文件参数并输出，等同 cat；复制切片，不改原 token。
+			rest = append([]string{"cat"}, rest[1:]...)
 		}
 		return rest, true, true
 	case "time":

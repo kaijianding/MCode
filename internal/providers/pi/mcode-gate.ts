@@ -142,8 +142,19 @@ function onlyReads(command) {
   const pieces = splitCommandPieces(text);
   if (pieces === null) return false;
   for (const piece of pieces) {
-    const tokens = piece.trim().split(/\s+/).filter(Boolean);
+    let tokens = piece.trim().split(/\s+/).filter(Boolean);
     if (!tokens.length) continue;
+    if (tokens[0] === "rtk") {
+      const sub = tokens[1];
+      if (["bypass", "proxy", "err", "test", "summary"].includes(sub)) tokens = tokens.slice(2);
+      else if (sub === "run") {
+        // run 带 - 开头参数时是 shell 字符串模式，无法按 argv 判断。
+        if (tokens[2]?.startsWith("-")) return false;
+        tokens = tokens.slice(2);
+      } else if (["read", "smart", "json", "deps", "log"].includes(sub)) tokens = ["cat", ...tokens.slice(2)];
+      else tokens = tokens.slice(1);
+      if (!tokens.length) return false;
+    }
     const program = tokens[0];
     const sub = tokens[1];
     if (program === "git") {

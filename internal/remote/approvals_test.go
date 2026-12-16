@@ -3960,3 +3960,73 @@ func TestModelFacingTextIsEnglish(t *testing.T) {
 		assertNoHan("unattended question answer", ans)
 	}
 }
+
+// TestApprovals_FullAccessSkipControlPlane 覆盖完全访问下 mcode 数据目录不再询问：
+// 仅 fullAccess 档位且 Sensitive 为 controlPlane 时直接放行，凭证与其他档位仍挂起。
+func TestApprovals_FullAccessSkipControlPlane(t *testing.T) {
+	cases := []struct {
+		name      string
+		mode      harness.PermissionMode
+		sensitive string
+		wantAllow bool
+	}{
+		{"fullAccess+controlPlane直接放行", harness.ModeFullAccess, "controlPlane", true},
+		{"fullAccess+credential仍挂起", harness.ModeFullAccess, "credential", false},
+		{"auto档位+controlPlane仍挂起", harness.ModeAuto, "controlPlane", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := NewStreamHub(StreamHubOptions{Interval: 5 * time.Millisecond})
+			defer hub.Close()
+			backend := NewMemoryBackend(hub)
+			defer backend.Close()
+
+			ctx := context.Background()
+			threadID := newUUID()
+			backend.AddThread(wire.ThreadSummary{ID: threadID, Title: tc.name, RuntimeMode: string(tc.mode)}, nil)
+
+			var (
+				resp harness.ApprovalResponse
+				err  error
+			)
+			backend.SetHarness(&mockHarness{
+				runFunc: func(runCtx context.Context, turn harness.Turn, emit func(harness.Event)) error {
+					// 挂起的请求只会在超时后返回；放行的请求立即返回。
+					callCtx, cancel := context.WithTimeout(runCtx, 200*time.Millisecond)
+					defer cancel()
+					resp, err = turn.Approver.(harness.Interactor).Interact(callCtx, harness.ApprovalRequest{
+						ToolID:    "call_control_plane",
+						ToolName:  "Bash",
+						Kind:      harness.RequestKindCommand,
+						Sensitive: tc.sensitive,
+						Input:     json.RawMessage(`{"command":"ls ~/.mcode"}`),
+					})
+					return nil
+				},
+			}, t.TempDir(), tc.mode)
+
+			conn := newMockStreamConn()
+			if _, subErr := backend.Subscribe(ctx, conn, wire.SubscribeParams{ThreadID: threadID}); subErr != nil {
+				t.Fatalf("Subscribe failed: %v", subErr)
+			}
+			if _, sendErr := backend.SendMessage(ctx, wire.SendMessageParams{
+				ThreadID: threadID,
+				Text:     "触发请求",
+				ActionID: newUUID(),
+			}); sendErr != nil {
+				t.Fatalf("SendMessage failed: %v", sendErr)
+			}
+			waitThreadIdle(t, backend, ctx, threadID)
+
+			if tc.wantAllow {
+				if err != nil || resp.Decision != harness.DecisionAllow {
+					t.Fatalf("应直接放行，得到 (%+v, %v)", resp, err)
+				}
+				return
+			}
+			if err == nil || resp.Decision == harness.DecisionAllow {
+				t.Fatalf("应挂起等待审批（超时返回错误），得到 (%+v, %v)", resp, err)
+			}
+		})
+	}
+}
