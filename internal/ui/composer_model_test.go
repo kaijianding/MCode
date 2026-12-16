@@ -404,7 +404,7 @@ func TestComposerModel_LeadEffortSlowSave(t *testing.T) {
 }
 
 func testComposerLeadEffort(t *testing.T, saveDelay time.Duration) {
-	fake, state, tt := composerModelPrefsFixtureState(t, false)
+	fake, _, tt := composerModelPrefsFixtureState(t, false)
 	if saveDelay > 0 {
 		fake.mu.Lock()
 		fake.composerPrefsHook = func(string, ComposerPrefs) error {
@@ -434,19 +434,12 @@ func testComposerLeadEffort(t *testing.T, saveDelay time.Duration) {
 		}
 	})
 
-	// 调用被记录时保存 goroutine 可能还没清掉 composerPrefsSaving，此时点击会被守卫吞掉。
+	// 点击重置按钮清空推理强度。保存未结束时按钮仍禁用、点击会被 prefsSaving 守卫吞掉，
+	// 所以在等待循环内重试；点击一旦生效 saving 即置位，后续重试不会多发保存。
 	waitFor(t, tt, func() bool {
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		return !state.composerPrefsSaving["t1"]
-	})
-	tt.Frame() // 让按钮按保存结束后的状态重新渲染为可点
-
-	// 点击重置按钮清空推理强度
-	if err := tapTextErr(t, tt, "重置强度与快速模式"); err != nil {
-		t.Fatalf("click reset failed: %v", err)
-	}
-	waitFor(t, tt, func() bool {
+		if fake.ComposerPrefsCallCount() < 2 {
+			_ = tapTextErr(t, tt, "重置强度与快速模式")
+		}
 		_, prefs, ok := fake.LastComposerPrefsCall()
 		return ok && prefs.Effort == "" && fake.ComposerPrefsCallCount() == 2
 	})

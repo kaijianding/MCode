@@ -583,6 +583,33 @@ func TestSendToParentThreadFromChild(t *testing.T) {
 	}
 }
 
+// TestSendToParentButtonAppearsWhenSwarmStateLoadsLate 验证消息行先渲染、swarm 状态后加载为 bee 时，
+// 回报父会话按钮会随 swarmStateSignal 刷新出现。
+func TestSendToParentButtonAppearsWhenSwarmStateLoadsLate(t *testing.T) {
+	fake := NewFakeClient()
+	fake.SetMessages("t1", []Message{
+		{ID: "u1", Role: "user", Text: "子任务", TurnIndex: 1, IsFinal: true},
+		{ID: "a1", Role: "assistant", Text: "子会话结论", TurnIndex: 1, IsFinal: true},
+	})
+	fake.SetSwarmState("t1", SwarmState{LeadThreadID: "t1", Available: true, Enabled: true})
+	s, tt := newMenuTestState(t, fake, 2)
+
+	hp := getSwarmPanelState(s)
+	waitFor(t, tt, func() bool {
+		swarmPanelMu.Lock()
+		defer swarmPanelMu.Unlock()
+		return hp.loadedFor == "t1" && !hp.loading
+	})
+	if hasText(tt, "回报父会话") {
+		t.Fatalf("非 bee 状态不应显示回报父会话按钮: %q", tt.Texts())
+	}
+
+	fake.SetSwarmState("t1", SwarmState{LeadThreadID: "lead-1", Available: true, Enabled: true, IsBee: true})
+	fake.TriggerSwarmChange("t1")
+
+	waitFor(t, tt, func() bool { return hasText(tt, "回报父会话") })
+}
+
 // TestSendToParentFromContextMenu 验证子会话右键菜单的「发送回父会话」。
 func TestSendToParentFromContextMenu(t *testing.T) {
 	fake := NewFakeClient()

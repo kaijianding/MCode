@@ -199,9 +199,17 @@ func renderAssistantMessage(s *chatState, m Message, liveID, lastLiveID string, 
 				renderBranchActionButton(s, m)
 
 				// 回报父会话按钮：只在子会话（Swarm bee）中显示
-				if leadID := parentThreadID(s); leadID != "" {
-					renderSendToParentButton(s, m, leadID)
-				}
+				// 订阅 swarmStateSignal：swarm 状态晚于消息行加载时按钮也要出现。
+				ui.Show(func() bool {
+					if s != nil {
+						_ = swarmStateSignal(s).Get()
+					}
+					return parentThreadID(s) != ""
+				}, func() {
+					if leadID := parentThreadID(s); leadID != "" {
+						renderSendToParentButton(s, m, leadID)
+					}
+				})
 
 				// 更多按钮：弹出与右键完全同一个菜单
 				renderMessageMoreButton(s, m)
