@@ -51,3 +51,16 @@ func WithoutFold(rawURL string) string {
 	u.RawQuery = q.Encode()
 	return u.String()
 }
+
+// LenientDiscovery 在 MCP 端点 URL 上设置 discovery=lenient，通知本地代理：
+// 该客户端把 tools/list 失败当作致命错误，上游不可用时返回空工具列表（401 除外）。
+func LenientDiscovery(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	q := u.Query()
+	q.Set("discovery", "lenient")
+	u.RawQuery = q.Encode()
+	return u.String()
+}

@@ -518,7 +518,7 @@ func (h *Harness) mcpServers(turn harness.Turn, allowsHTTP bool) []any {
 			if ep.Token != "" {
 				headers = append(headers, [2]string{"Authorization", "Bearer " + ep.Token})
 			}
-			servers = append(servers, mcpServerEntry(ep.Name, ep.URL, headers, allowsHTTP))
+			servers = append(servers, mcpServerEntry(ep.Name, harness.LenientDiscovery(ep.URL), headers, allowsHTTP))
 		}
 	}
 

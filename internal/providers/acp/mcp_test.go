@@ -55,7 +55,7 @@ func TestMCPServers_HTTP(t *testing.T) {
 	}
 
 	ext := mcpEntryByName(t, servers, "remote")
-	if ext["url"] != "http://proxy/remote" {
+	if ext["url"] != "http://proxy/remote?discovery=lenient" {
 		t.Errorf("外部端点 url = %v", ext["url"])
 	}
 	wantExtHeaders := []any{
@@ -63,6 +63,24 @@ func TestMCPServers_HTTP(t *testing.T) {
 	}
 	if !reflect.DeepEqual(ext["headers"], wantExtHeaders) {
 		t.Errorf("外部端点 headers = %v，期望 %v", ext["headers"], wantExtHeaders)
+	}
+}
+
+func TestMCPServersLenientDiscovery(t *testing.T) {
+	t.Parallel()
+	h := New(Options{
+		Agent:      AgentOpenCode,
+		BuiltinMCP: harness.BuiltinMCP{ThreadBase: "http://127.0.0.1:9000/mcp/", ThreadToken: "thread-token"},
+		ExternalMCP: func(workDir, threadID string) []harness.MCPEndpoint {
+			return []harness.MCPEndpoint{{Name: "remote", URL: "http://proxy/remote"}}
+		},
+	})
+	servers := h.mcpServers(harness.Turn{ThreadID: "thread-1", WorkDir: "/repo/a"}, true)
+	if got, _ := mcpEntryByName(t, servers, "remote")["url"].(string); !strings.Contains(got, "discovery=lenient") {
+		t.Errorf("外部端点 URL 应含 discovery=lenient: %q", got)
+	}
+	if got, _ := mcpEntryByName(t, servers, "mcode")["url"].(string); strings.Contains(got, "discovery=") {
+		t.Errorf("内置端点 URL 不应含 discovery: %q", got)
 	}
 }
 
@@ -148,7 +166,7 @@ func TestVibeBuiltinMCPURLVariesPerTurn(t *testing.T) {
 	if u1.Query().Get("turn") != "turn-1" || u2.Query().Get("turn") != "turn-2" {
 		t.Fatalf("turn 查询参数不匹配: %q, %q", u1.RawQuery, u2.RawQuery)
 	}
-	if extURL := mcpEntryByName(t, servers1, "remote")["url"]; extURL != "http://proxy/remote" {
+	if extURL := mcpEntryByName(t, servers1, "remote")["url"]; extURL != "http://proxy/remote?discovery=lenient" {
 		t.Fatalf("外部 MCP URL 不应改变: %v", extURL)
 	}
 

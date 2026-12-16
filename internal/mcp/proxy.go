@@ -760,6 +760,7 @@ func (p *Proxy) handleMCP(w http.ResponseWriter, r *http.Request) {
 
 	default:
 		noFold := r.URL.Query().Get("fold") == "off"
+		lenient := r.URL.Query().Get("discovery") == "lenient"
 		upstreamName := ""
 		if spec, ok := p.hub.Upstream(serverID); ok {
 			upstreamName = spec.Name
@@ -808,9 +809,9 @@ func (p *Proxy) handleMCP(w http.ResponseWriter, r *http.Request) {
 
 		result, rpcErr, err := p.hub.Forward(r.Context(), serverID, req.Method, req.Params)
 		if err != nil {
-			// 单个上游不可用不该让 Agent 的会话建立失败：有些 Agent 把工具发现失败当成
-			// session/new 的致命错误，整轮会话都起不来。工具调用仍会明确报错。
-			if req.Method == "tools/list" {
+			// 只在客户端显式要求（discovery=lenient）时降级：有些 ACP Agent 把工具发现失败
+			// 当成 session/new 的致命错误。401 仍返回 -32001，以便提示重新授权；工具调用仍会明确报错。
+			if req.Method == "tools/list" && lenient && !errors.Is(err, ErrUpstreamUnauthorized) {
 				log.Printf("mcp proxy: %s tools/list 失败，返回空工具列表: %v", upstreamName, err)
 				writeRPCResponse(w, req.ID, map[string]any{"tools": []any{}}, nil)
 				return

@@ -290,8 +290,7 @@ func TestProxy_UpstreamUnauthorized(t *testing.T) {
 		_ = proxy.Close()
 	})
 
-	// 工具发现失败会退化为空列表（否则这类 Agent 连会话都建不起来），
-	// 所以这里用工具调用来验证 401 仍然明确上报。
+	// 先用工具调用验证 401 明确上报为 -32001。
 	callReq := map[string]any{
 		"jsonrpc": "2.0",
 		"id":      100,
@@ -316,9 +315,8 @@ func TestProxy_UpstreamUnauthorized(t *testing.T) {
 		t.Errorf("expected message to indicate re-authentication required, got %q", msg)
 	}
 
-	// tools/list 走到同一个不可用上游时必须退化为空列表：有些 Agent 把发现失败当成
-	// session/new 的致命错误，返回错误会让它的整轮会话起不来。
-	code, resp = postProxy(t, proxy.Handler(), "/mcp/unauth-srv", proxy.Token(), map[string]any{
+	// 即便客户端要求宽松发现，401 也必须如实上报，Agent 才能提示重新授权。
+	code, resp = postProxy(t, proxy.Handler(), "/mcp/unauth-srv?discovery=lenient", proxy.Token(), map[string]any{
 		"jsonrpc": "2.0",
 		"id":      101,
 		"method":  "tools/list",
@@ -326,18 +324,17 @@ func TestProxy_UpstreamUnauthorized(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("tools/list 应返回 HTTP 200，got %d", code)
 	}
-	result, ok := resp["result"].(map[string]any)
+	errObj, ok = resp["error"].(map[string]any)
 	if !ok {
-		t.Fatalf("tools/list 应返回 result，got %v", resp)
+		t.Fatalf("tools/list 遇 401 应返回 error，不应返回空列表，got %v", resp)
 	}
-	tools, ok := result["tools"].([]any)
-	if !ok || len(tools) != 0 {
-		t.Fatalf("tools/list 应退化为空列表，got %v", result)
+	if codeVal, _ := errObj["code"].(float64); int(codeVal) != -32001 {
+		t.Errorf("tools/list expected error code -32001, got %v", codeVal)
 	}
 }
 
-// TestProxy_ToolsListEmptyWhenUpstreamMissing 验证上游 CLI 不存在时工具发现退化为空列表，
-// 而工具调用仍如实报出启动失败。
+// TestProxy_ToolsListEmptyWhenUpstreamMissing 验证带 discovery=lenient 时上游 CLI 不存在会让工具发现
+// 退化为空列表，不带参数则如实报错；工具调用仍如实报出启动失败。
 func TestProxy_ToolsListEmptyWhenUpstreamMissing(t *testing.T) {
 	hub := NewHub(nil)
 	t.Cleanup(func() { _ = hub.Close() })
@@ -350,7 +347,7 @@ func TestProxy_ToolsListEmptyWhenUpstreamMissing(t *testing.T) {
 	proxy := NewProxy(hub)
 	t.Cleanup(func() { _ = proxy.Close() })
 
-	code, resp := postProxy(t, proxy.Handler(), "/mcp/missing-cli", proxy.Token(), map[string]any{
+	code, resp := postProxy(t, proxy.Handler(), "/mcp/missing-cli?discovery=lenient", proxy.Token(), map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
 		"method":  "tools/list",
@@ -364,6 +361,15 @@ func TestProxy_ToolsListEmptyWhenUpstreamMissing(t *testing.T) {
 	}
 	if tools, ok := result["tools"].([]any); !ok || len(tools) != 0 {
 		t.Fatalf("expected empty tools, got %v", result)
+	}
+
+	_, resp = postProxy(t, proxy.Handler(), "/mcp/missing-cli", proxy.Token(), map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/list",
+	})
+	if _, ok := resp["error"].(map[string]any); !ok {
+		t.Fatalf("不带 discovery=lenient 的 tools/list 应返回 error，got %v", resp)
 	}
 
 	code, resp = postProxy(t, proxy.Handler(), "/mcp/missing-cli", proxy.Token(), map[string]any{
