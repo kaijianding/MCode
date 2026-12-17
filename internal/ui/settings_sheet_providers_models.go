@@ -12,7 +12,7 @@ import (
 // renderProviderSheetModelRows 画供应商面板的模型目录行。模型目录是异步探测来的，
 // 变化只重建这一段，不重建整个面板，否则面板里的滚动位置会被拉回顶部。
 // 目录在回调里现读：modelsPageLibrary 每次返回新指针，闭包捕获的是打开面板时的快照。
-func renderProviderSheetModelRows(st *SettingsState, id string, routeAgent bool) {
+func renderProviderSheetModelRows(st *SettingsState, lib *modelsLibraryView, id string, routeAgent bool) {
 	ui.DynamicOn(func() string {
 		st.domainSignal(settingsDomainProviders).Get()
 		return modelCatalogKey(st)
@@ -20,9 +20,22 @@ func renderProviderSheetModelRows(st *SettingsState, id string, routeAgent bool)
 		if routeAgent {
 			renderProviderSheetMagpieRouteRow(st, id)
 		}
-		info, _ := providerModelsFor(modelsPageLibrary(st), id)
+		info, _ := providerSheetCatalog(st, lib, id)
 		renderProviderSheetModelList(st, info.Models)
 	})
+}
+
+// providerSheetCatalog 先读实时库，有真实模型就用它；否则回落到调用方传入的 lib；
+// 两处都没有，保持实时库的结果（可能是占位行）。
+func providerSheetCatalog(st *SettingsState, lib *modelsLibraryView, id string) (ProviderInfo, bool) {
+	live, ok := providerModelsFor(modelsPageLibrary(st), id)
+	if ok && len(live.Models) > 0 && !providerSheetModelsPending(live.Models) {
+		return live, true
+	}
+	if info, found := providerModelsFor(lib, id); found {
+		return info, true
+	}
+	return live, ok
 }
 
 // renderProviderSheetMagpieRouteRow 画「Magpie 接入」行，右侧显示当前路由值。

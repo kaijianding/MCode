@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"mcode/internal/harness"
 	"mcode/internal/locale"
 	"mcode/internal/providers/acp"
 	"mcode/internal/providers/copilot"
@@ -180,6 +181,16 @@ func acpCatalog(id string) *cliCatalog {
 	}
 	actual, _ := acpCatalogs.LoadOrStore(id, &cliCatalog{})
 	return actual.(*cliCatalog)
+}
+
+// usesGenericACPCatalog 判断 id 的目录是否走通用 ACP 探测：cline/droid/pi/omp/copilot/commandcode
+// 有专用目录，不能被通用探测结果覆盖。
+func usesGenericACPCatalog(id string) bool {
+	switch strings.ToLower(strings.TrimSpace(id)) {
+	case "cline", "droid", "pi", "omp", "copilot", "commandcode":
+		return false
+	}
+	return harness.IsCLICatalogProvider(id)
 }
 
 // acpCatalogSnapshot 返回 id 已探测到的目录；从未探测过的 id 返回 nil，不创建目录实例。

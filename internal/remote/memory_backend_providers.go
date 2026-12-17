@@ -538,7 +538,7 @@ func (b *MemoryBackend) ListProviders(ctx context.Context) (wire.ProvidersListRe
 		if available {
 			// 目录由 CLI 动态列出的 provider（含配置里的自定义 ACP agent）在探测落地前没有静态目录：
 			// 首次读取即起后台探测，已探测到的用快照，否则照旧走占位行。
-			if !hasAPICatalog(k) && harness.IsCLICatalogProvider(k) {
+			if !hasAPICatalog(k) && usesGenericACPCatalog(k) {
 				var probe acpModelProber
 				if h, ok := harnesses[k].(acpModelProber); ok {
 					probe = h

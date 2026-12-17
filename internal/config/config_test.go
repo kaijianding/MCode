@@ -3397,3 +3397,19 @@ func TestProviderConfig_ACPEnvRoundtrip(t *testing.T) {
 		t.Errorf("空 Env 的 EnvList 应为 nil，got: %v", got)
 	}
 }
+
+// 配置 key 大小写与 models.provider 不一致时仍应通过校验。
+func TestIsKnownProvider_ACPCaseFold(t *testing.T) {
+	cfg := Defaults()
+	cfg.Providers.ACP = map[string]ProviderConfig{"Acme": {Enabled: true}}
+	if !IsKnownProvider(cfg, "acme") {
+		t.Fatal("acme 应匹配配置 key Acme")
+	}
+	if IsKnownProvider(cfg, "other") {
+		t.Fatal("other 不应是已知 provider")
+	}
+	cfg.Models.Provider = "acme"
+	if err := Validate(cfg); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+}

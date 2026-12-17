@@ -614,8 +614,10 @@ func codexProviderModels(cached []codex.Model) []wire.ProviderModel {
 
 func nativeProviderModels(provider string) []wire.ProviderModel {
 	// 配置里注册的自定义 ACP provider 没有静态目录：有探测快照就用快照，没有落到占位行。
-	if harness.IsCLICatalogProvider(provider) && acpCatalogSnapshot(provider) != nil {
-		return acpCatalogSnapshot(provider)
+	if usesGenericACPCatalog(provider) {
+		if snap := acpCatalogSnapshot(provider); len(snap) > 0 {
+			return snap
+		}
 	}
 	var src []wire.ProviderModel
 	switch provider {

@@ -475,7 +475,8 @@ func openProviderSheet(st *SettingsState, kind, id string) {
 	st.mu.Unlock()
 	// 模型目录由 CLI 动态列出（providers.acp 里的自定义 id）时，打开面板现拉一次：
 	// 启动期不自动探测，用户不点刷新就看得到模型。
-	if kind == "cli" {
+	// 内置 CLI provider 不自动刷新，免得未登录或未安装时每次打开都探测全部 CLI。
+	if kind == "cli" && !isCLIProviderID(id) && id != "claude" && id != "codex" && id != "agy" && providerRowSetting(st, id).Kind == "cli" {
 		loaded := false
 		if chat := st.chat; chat != nil {
 			// 目录由后台补拉写入，读它要持 chat.mu，与 applyProviderCatalog 的写入同一把锁。
@@ -1861,7 +1862,7 @@ func cliProviderSheetSections(st *SettingsState, id string, lib *modelsLibraryVi
 	}
 	routeAgent := ui.Untrack(func() bool { return providerSheetMagpieRouteAvailable(st, id) })
 	// hasModels 现读：打开面板时目录还是占位行，探测落地后这一节才该出现。
-	_, hasModels := providerModelsFor(modelsPageLibrary(st), id)
+	_, hasModels := providerSheetCatalog(st, lib, id)
 	if hasModels || routeAgent {
 		sections = append(sections, providerSheetSection{
 			ID:    "sec-provider-models",
@@ -1869,7 +1870,7 @@ func cliProviderSheetSections(st *SettingsState, id string, lib *modelsLibraryVi
 			Render: func(st *SettingsState) {
 				st.bindUI(ui.Current())
 				renderSettingsSection("sec-provider-models", "", func() {
-					renderProviderSheetModelRows(st, id, routeAgent)
+					renderProviderSheetModelRows(st, lib, id, routeAgent)
 				})
 			},
 		})

@@ -263,6 +263,72 @@ func TestListProvidersStartsACPCatalogProbe(t *testing.T) {
 	t.Fatalf("后台探测没有写入目录: %+v", acpCatalogSnapshot(id))
 }
 
+type countingACPProbeHarness struct {
+	customMetaHarness
+	calls atomic.Int32
+}
+
+func (h *countingACPProbeHarness) ProbeModels(context.Context) ([]acp.ProbedModel, error) {
+	h.calls.Add(1)
+	return []acp.ProbedModel{{ID: "probed-model", Name: "Probed Model", Current: true}}, nil
+}
+
+// 有专用目录的 droid 不能被通用 ACP 探测劫持；自定义 id 仍走探测。
+func TestListProviders_DedicatedCatalogNotOverriddenByACPProbe(t *testing.T) {
+	const custom = "acme-dedicated"
+	harness.RegisterCLICatalogProvider(custom)
+	acpCatalogs.Delete("droid")
+	acpCatalogs.Delete(custom)
+	t.Cleanup(func() {
+		acpCatalogs.Delete("droid")
+		acpCatalogs.Delete(custom)
+		harness.UnregisterCLICatalogProvider(custom)
+	})
+	if usesGenericACPCatalog("droid") || !usesGenericACPCatalog(custom) || !usesGenericACPCatalog("cursor") {
+		t.Fatal("usesGenericACPCatalog 判定不符")
+	}
+
+	droid := &countingACPProbeHarness{customMetaHarness: customMetaHarness{kind: "droid"}}
+	other := &countingACPProbeHarness{customMetaHarness: customMetaHarness{kind: harness.Kind(custom)}}
+	hub := NewStreamHub(StreamHubOptions{})
+	defer hub.Close()
+	backend := NewMemoryBackend(hub)
+	defer backend.Close()
+	backend.RegisterHarness(droid)
+	backend.RegisterHarness(other)
+
+	result, err := backend.ListProviders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range result.Providers {
+		if p.ID != "droid" {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.ID == "probed-model" {
+				t.Fatalf("droid 目录被通用探测覆盖: %+v", p.Models)
+			}
+		}
+	}
+	for _, m := range nativeProviderModels("droid") {
+		if m.ID == "probed-model" {
+			t.Fatal("nativeProviderModels(droid) 返回了探测结果")
+		}
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for other.calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if other.calls.Load() == 0 {
+		t.Fatal("自定义 id 没有走探测")
+	}
+	if n := droid.calls.Load(); n != 0 {
+		t.Fatalf("droid 不应被探测，实际 %d 次", n)
+	}
+}
+
 type blockingACPProbeHarness struct {
 	customMetaHarness
 	started chan struct{}

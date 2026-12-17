@@ -267,6 +267,8 @@ func Test供应商面板_目录刷新后重建模型列表(t *testing.T) {
 	st.chat.providers = placeholder
 	st.open = true
 	st.currentPage = "models"
+	// acme 是 providers.acp 里的自定义 id：只有这类才在打开面板时自动探测。
+	st.providerRows.settings = map[string]ProviderSetting{"acme": {ID: "acme", Kind: "cli"}}
 	openProviderSheet(st, "cli", "acme")
 	tt := ui.NewTester(func() { renderSettingsWindowContent(st, st.chat) }, 1200, 2400)
 	waitFor(t, tt, func() bool {
@@ -284,6 +286,24 @@ func Test供应商面板_目录刷新后重建模型列表(t *testing.T) {
 	waitFor(t, tt, func() bool {
 		return hasText(tt, "Grok 4") && !hasText(tt, "正在刷新…") && !providerModelRowShown(tt, "默认")
 	})
+}
+
+// 内置 CLI provider 打开面板不触发全部 CLI 的模型探测。
+func TestOpenProviderSheet_BuiltinCLIDoesNotRefreshModels(t *testing.T) {
+	testenv.TempHome(t)
+	fake := NewFakeClient()
+	placeholder := []ProviderInfo{{ID: "claude", Name: "claude", Available: true, Models: []ModelInfo{{ID: "default", Name: "默认"}}}}
+	fake.SetProviders(placeholder)
+	st := NewSettingsState(settingsTestDir(t), nil, newChatState(fake))
+	setChatSettings(st.chat, st)
+	st.chat.providers = placeholder
+	openProviderSheet(st, "cli", "claude")
+	st.mu.Lock()
+	refreshing := st.modelsRefreshing
+	st.mu.Unlock()
+	if refreshing {
+		t.Fatal("内置 CLI provider 打开面板不应触发模型刷新")
+	}
 }
 
 // providerModelRowShown 只看供应商面板的模型行。Find 按 label 精确匹配，

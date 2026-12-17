@@ -2687,7 +2687,7 @@ func IsKnownProvider(cfg Config, name string) bool {
 			return true
 		}
 	}
-	if _, ok := cfg.Providers.ACP[name]; ok {
+	if _, ok := ACPProviderConfig(cfg.Providers.ACP, name); ok {
 		return true
 	}
 	if _, ok := cfg.Providers.Presets[name]; ok {
