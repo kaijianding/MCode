@@ -396,13 +396,10 @@ func openThreadWindow(client Client, threadID, title string, opts ...Option) (*m
 		})
 
 		win.OnClose(func(e *mygo.CloseEvent) {
-			if threadID == "" {
-				st := getChatSettings(state)
-				if st != nil && st.cfg.Startup.QuitAction == config.QuitActionMinimizeToTray && st.cfg.Startup.ShowTrayIcon {
-					e.PreventDefault()
-					win.Hide()
-					return
-				}
+			if st := getChatSettings(state); st != nil && hideMainWindowOnClose(threadID, st.cfg, e.Quitting) {
+				e.PreventDefault()
+				win.Hide()
+				return
 			}
 			if !closeSettingsWindowForOwner(state) {
 				e.PreventDefault()
@@ -417,6 +414,12 @@ func openThreadWindow(client Client, threadID, title string, opts ...Option) (*m
 	})
 
 	return win, state
+}
+
+// hideMainWindowOnClose 判断关闭主窗口时是否改为隐藏到托盘；应用退出时不拦截，否则会取消整个退出流程。
+func hideMainWindowOnClose(threadID string, cfg config.Config, quitting bool) bool {
+	return !quitting && threadID == "" &&
+		cfg.Startup.QuitAction == config.QuitActionMinimizeToTray && cfg.Startup.ShowTrayIcon
 }
 
 func (s *chatState) close() {
