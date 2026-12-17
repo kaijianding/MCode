@@ -1039,6 +1039,10 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 				planExitName = p.ToolCall.ToolName
 			}
 			planExit := h.opts.Agent == AgentDroid && DroidIsPlanExit(p.ToolCall.Title, planExitName, optionNames, input)
+			// agy 在 plan 回合自己调用 exit_plan_mode：必须由用户确认，不能随档位自动放行。
+			agyPlanExit := h.opts.Agent == AgentAgy && turn.InteractionMode == "plan" &&
+				(planExitName == "exit_plan_mode" || toolName == "exit_plan_mode" || p.ToolCall.Title == "exit_plan_mode")
+			planExit = planExit || agyPlanExit
 
 			var decision harness.Decision
 			var approveReq harness.ApprovalRequest
@@ -1048,7 +1052,7 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 			mode, _ := effectiveTurnPermission(turn)
 			lockedCommand := isCommandCall && turn.HardLocked && strings.TrimSpace(turn.HardLockOverride) == ""
 			// plan 回合的 Mode 会被改成只读，用户选的档位存放在 PlanExitMode 里，需要一并判断。
-			autoApproveAgy := h.opts.Agent == AgentAgy && (mode == harness.ModeFullAccess || turn.PlanExitMode == harness.ModeFullAccess) && !lockedCommand
+			autoApproveAgy := h.opts.Agent == AgentAgy && (mode == harness.ModeFullAccess || turn.PlanExitMode == harness.ModeFullAccess) && !lockedCommand && !agyPlanExit
 			useApprover := turn.Approver != nil && !autoApproveAgy
 			if useApprover {
 				approveReq = harness.ApprovalRequest{
@@ -1064,7 +1068,15 @@ func (h *Harness) runRound(ctx context.Context, turn harness.Turn, emit func(har
 					// 计划正文随计划类请求带给前端（planCompleted 事件）。
 					approveReq.Kind = harness.RequestKindPlan
 					approveReq.Summary = locale.T("provAcpExecutePlan")
-					approveReq.Plan = DroidPlanMarkdown(input)
+					if agyPlanExit {
+						var args struct {
+							Plan string `json:"plan"`
+						}
+						_ = json.Unmarshal(input, &args)
+						approveReq.Plan = args.Plan
+					} else {
+						approveReq.Plan = DroidPlanMarkdown(input)
+					}
 				}
 				if !isCommandCall && !planExit {
 					switch p.ToolCall.Kind {

@@ -1599,7 +1599,24 @@ func runFakeACPFeatures(mode string) {
 					return
 				}
 			}
-			if strings.HasPrefix(mode, "feature_permission") {
+			if mode == "feature_permission_exit_plan" {
+				// 同一回合先读文件（应自动放行），再请求退出计划（必须审批）。
+				opts := []any{
+					map[string]any{"optionId": "deny", "kind": "reject_once", "name": "No"},
+					map[string]any{"optionId": "once", "kind": "allow_once", "name": "Yes"},
+				}
+				write(map[string]any{"jsonrpc": "2.0", "id": 9011, "method": "session/request_permission", "params": map[string]any{
+					"toolCall": map[string]any{"toolCallId": "read-test", "name": "read_file"}, "options": opts}})
+				if read() == nil {
+					return
+				}
+				write(map[string]any{"jsonrpc": "2.0", "id": 9010, "method": "session/request_permission", "params": map[string]any{
+					"toolCall": map[string]any{"toolCallId": "exit-plan-test", "name": "exit_plan_mode", "rawInput": map[string]any{"plan": "# Plan\n- step"}}, "options": opts}})
+				if read() == nil {
+					return
+				}
+			}
+			if strings.HasPrefix(mode, "feature_permission") && mode != "feature_permission_exit_plan" {
 				opts := []any{
 					map[string]any{"optionId": "always", "kind": "allow_always", "name": "Allow permanently"},
 					map[string]any{"optionId": "reject_always", "kind": "reject_always", "name": "Reject permanently"},
@@ -1998,14 +2015,18 @@ func TestAgyNativeCommandField(t *testing.T) {
 
 // recordingApprover 记录每次审批请求并按 Allow 答复。
 type recordingApprover struct {
-	mu   sync.Mutex
-	reqs []harness.ApprovalRequest
+	mu       sync.Mutex
+	reqs     []harness.ApprovalRequest
+	decision harness.Decision // 为空时批准
 }
 
 func (a *recordingApprover) Approve(_ context.Context, req harness.ApprovalRequest) (harness.Decision, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reqs = append(a.reqs, req)
+	if a.decision != 0 {
+		return a.decision, nil
+	}
 	return harness.DecisionAllow, nil
 }
 
@@ -2673,6 +2694,52 @@ func TestAgyPlanTurnFullAccessPermission(t *testing.T) {
 			defer approver.mu.Unlock()
 			if approver.called != tc.wantApprover {
 				t.Fatalf("approver called = %v, want %v", approver.called, tc.wantApprover)
+			}
+		})
+	}
+}
+
+func TestAgyExitPlanModeNeedsApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		decision harness.Decision
+		wanted   string
+	}{
+		{name: "allow", decision: harness.DecisionAllow, wanted: "once"},
+		{name: "deny", decision: harness.DecisionDeny, wanted: "deny"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			approver := &recordingApprover{}
+			approver.decision = tc.decision
+			messages, _, err := runACPFeature(t, "feature_permission_exit_plan", AgentAgy, harness.Turn{
+				Mode:            harness.ModeReadOnly,
+				InteractionMode: "plan",
+				PlanExitMode:    harness.ModeFullAccess,
+				Approver:        approver,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reply := permissionReply(t, messages); reply["outcome"] != "selected" || reply["optionId"] != tc.wanted {
+				t.Fatalf("exit_plan_mode reply = %v, want %s", reply, tc.wanted)
+			}
+			// 同一回合的读文件请求仍自动放行，且不经过 Approver。
+			var readReply map[string]any
+			for _, msg := range messages {
+				if msg["method"] == nil && msg["id"] == float64(9011) {
+					readReply, _ = msg["result"].(map[string]any)["outcome"].(map[string]any)
+				}
+			}
+			if readReply["outcome"] != "selected" || readReply["optionId"] != "once" {
+				t.Fatalf("read_file reply = %v, want once", readReply)
+			}
+			approver.mu.Lock()
+			defer approver.mu.Unlock()
+			if len(approver.reqs) != 1 {
+				t.Fatalf("approver got %d requests, want 1: %+v", len(approver.reqs), approver.reqs)
+			}
+			if req := approver.reqs[0]; req.Kind != harness.RequestKindPlan || req.Plan != "# Plan\n- step" {
+				t.Fatalf("approval request = %+v", req)
 			}
 		})
 	}
