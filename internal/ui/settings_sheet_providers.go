@@ -2,6 +2,33 @@ package mcodeui
 
 import "github.com/egoist/mygo/ui"
 
+// providerSheetShape 是供应商面板的结构键：模型节与 Magpie 路由行是否出现。
+type providerSheetShape struct{ models, route bool }
+
+// providerSheetHasModels 与 providerSheetCatalog 的 found 同义（供应商在模型库里：已启用，
+// 且有模型或可用），但只读 chat.providers 与启用状态，没有 modelsPageLibrary 的副作用。
+func providerSheetHasModels(st *SettingsState, id string) bool {
+	st.mu.Lock()
+	chat := st.chat
+	var settings []ProviderSetting
+	if st.modelsPage != nil {
+		settings = st.modelsPage.providerSettings
+	}
+	enabled := providerEnabledMap(st.cfg, st.providerRows.settings, settings)
+	st.mu.Unlock()
+	if chat == nil || providerDisabled(enabled, id) {
+		return false
+	}
+	chat.mu.Lock()
+	defer chat.mu.Unlock()
+	for _, p := range chat.providers {
+		if p.ID == id {
+			return len(p.Models) > 0 || p.Available
+		}
+	}
+	return false
+}
+
 func init() {
 	settingsTreeSheetDefs = append(settingsTreeSheetDefs,
 		settingsSheet{
@@ -19,18 +46,16 @@ func init() {
 			Header: renderProviderSheetHero,
 			Body: func(st *SettingsState) {
 				kind, id := currentProviderSheet(st)
-				// 只按目录版本与 Magpie 路由可用性重建整个面板；刷新中/结束这类瞬时状态
-				// 由模型段自己订阅，重建整个面板会拆掉滚动区、把滚动位置拉回顶部。
-				ui.DynamicOn(func() uint64 {
+				// 面板只在结构变化时重建：模型节出现/消失，或 Magpie 路由行出现/消失。
+				// 目录内容、刷新中/结束都由模型行自己订阅，重建整个面板会拆掉滚动区、把滚动位置拉回顶部。
+				// 键里不调 modelsPageLibrary：它有 bindUI、applyOperations 与后台加载的副作用。
+				ui.DynamicOn(func() providerSheetShape {
 					st.domainSignal(settingsDomainProviders).Get()
-					st.mu.Lock()
-					v := st.modelCatalogVersion
-					st.mu.Unlock()
-					if kind == "cli" && providerSheetMagpieRouteAvailable(st, id) {
-						return v*2 + 1
+					return providerSheetShape{
+						models: kind == "cli" && providerSheetHasModels(st, id),
+						route:  kind == "cli" && providerSheetMagpieRouteAvailable(st, id),
 					}
-					return v * 2
-				}, func(uint64) { renderProviderSheetBody(st) })
+				}, func(providerSheetShape) { renderProviderSheetBody(st) })
 			},
 			Footer: func(st *SettingsState) {
 				kind, id := currentProviderSheet(st)

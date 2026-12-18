@@ -667,7 +667,8 @@ func TestApplyProviderCatalogUpdatesWhileSettingsLocked(t *testing.T) {
 	}
 }
 
-// 补拉经常读回同一份目录。内容没变时不能递增目录版本：供应商面板按版本号整棵重建，滚动位置会回顶。
+// 补拉经常读回同一份目录。内容完全相同时不能递增目录版本：供应商面板按版本号整棵重建，滚动位置会回顶；
+// 内容有任何变化（模型增删、改名等）都要递增，让模型库和面板重新拷贝目录。
 func TestApplyProviderCatalogSameContentKeepsVersion(t *testing.T) {
 	chat := newChatState(NewFakeClient())
 	st := NewSettingsState(settingsTestDir(t), nil, chat)
@@ -684,27 +685,27 @@ func TestApplyProviderCatalogSameContentKeepsVersion(t *testing.T) {
 	if version != 1 {
 		t.Fatalf("内容没变时目录版本不应递增，got %d", version)
 	}
-	// 真实模型的增减只影响模型行，模型段自己订阅，面板结构不变，版本不递增。
+	// 模型库和面板的模型列表只在版本变化时更新，所以真实模型增删必须递增版本。
 	fewer := []ProviderInfo{{ID: "maki", Available: true, Models: []ModelInfo{{ID: "grok", Name: "Grok"}}}}
 	if !chat.applyProviderCatalog(3, fewer, st) {
-		t.Fatal("模型行变化的目录应被应用")
-	}
-	st.mu.Lock()
-	version = st.modelCatalogVersion
-	st.mu.Unlock()
-	if version != 1 {
-		t.Fatalf("模型行变化不改变面板结构，目录版本不应递增，got %d", version)
-	}
-	// 占位行变成真实目录时模型节才出现，面板要重建。
-	pending := []ProviderInfo{{ID: "maki", Available: true, Models: []ModelInfo{{ID: "default"}}}}
-	if !chat.applyProviderCatalog(4, pending, st) {
-		t.Fatal("退回占位行的目录应被应用")
+		t.Fatal("模型减少的目录应被应用")
 	}
 	st.mu.Lock()
 	version = st.modelCatalogVersion
 	st.mu.Unlock()
 	if version != 2 {
-		t.Fatalf("占位状态变化时目录版本应递增，got %d", version)
+		t.Fatalf("模型减少时目录版本应递增，got %d", version)
+	}
+	// 模型改名同样递增版本。
+	renamed := []ProviderInfo{{ID: "maki", Available: true, Models: []ModelInfo{{ID: "grok", Name: "Grok 2"}}}}
+	if !chat.applyProviderCatalog(4, renamed, st) {
+		t.Fatal("模型改名的目录应被应用")
+	}
+	st.mu.Lock()
+	version = st.modelCatalogVersion
+	st.mu.Unlock()
+	if version != 3 {
+		t.Fatalf("模型改名时目录版本应递增，got %d", version)
 	}
 }
 
