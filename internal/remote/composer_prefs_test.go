@@ -149,6 +149,56 @@ func TestSetThreadComposerPrefs_ModelReportedEffort(t *testing.T) {
 	}
 }
 
+// 没改的档位原样带上时不重验目录，残留值不挡住其它字段的修改
+func TestSetThreadComposerPrefs_UnchangedEffortSkipsCatalog(t *testing.T) {
+	ctx := context.Background()
+	const id = "effort-unchanged"
+	harness.RegisterCLICatalogProvider(id)
+	acpCatalogs.Delete(id)
+	t.Cleanup(func() { acpCatalogs.Delete(id) })
+	catalog := acpCatalog(id)
+	catalog.mu.Lock()
+	catalog.models = []wire.ProviderModel{{ID: "m1", Efforts: []string{"low"}}}
+	catalog.mu.Unlock()
+
+	hub := NewStreamHub(StreamHubOptions{})
+	defer hub.Close()
+	b := NewMemoryBackend(hub)
+	b.AddProject(wire.ProjectSummary{ID: "p1", Name: "Proj1", Path: t.TempDir()})
+	res, err := b.CreateThread(ctx, wire.ThreadCreateParams{ProjectID: "p1"})
+	if err != nil {
+		t.Fatalf("CreateThread failed: %v", err)
+	}
+	model := "m1"
+	b.mu.Lock()
+	sum := &b.threads[res.ThreadID].summary
+	sum.Provider = id
+	sum.Model = &model
+	sum.Effort = optionalString("turbo")
+	sum.SwarmBeesEffort = optionalString("turbo")
+	b.mu.Unlock()
+
+	if _, err := b.SetThreadComposerPrefs(ctx, res.ThreadID, ThreadComposerPrefs{InteractionMode: "plan", Effort: "turbo", BeesEffort: "turbo"}); err != nil {
+		t.Fatalf("未修改的档位不应重验, got: %v", err)
+	}
+	if _, err := b.SetThreadComposerPrefs(ctx, res.ThreadID, ThreadComposerPrefs{InteractionMode: "plan", Effort: "nope", BeesEffort: "turbo"}); err == nil {
+		t.Fatal("修改后的档位不在目录里应被拒")
+	}
+}
+
+// 目录里查不到模型时退回静态白名单，不能拒绝建会话
+func TestEffortAllowed_FallsBackWithoutCatalog(t *testing.T) {
+	if !effortAllowed("", "no-such-provider", "x") {
+		t.Fatal("空串应放行")
+	}
+	if !effortAllowed("high", "no-such-provider", "x") {
+		t.Fatal("白名单内的档位应放行")
+	}
+	if effortAllowed("turbo", "no-such-provider", "x") {
+		t.Fatal("白名单外的档位应被拒")
+	}
+}
+
 // 发送消息时 Turn.InteractionMode/Effort 取自会话偏好，Options 只覆盖本轮
 func TestSetThreadComposerPrefs_AppliedToTurn(t *testing.T) {
 	ctx := context.Background()

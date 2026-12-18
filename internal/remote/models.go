@@ -103,7 +103,7 @@ var memoryModels = []wire.ProviderModel{
 		ID:        "echo",
 		Name:      "Echo",
 		IsDefault: true,
-		Efforts: []string{"low", "medium", "high", "xhigh", "max"},
+		Efforts:   []string{"low", "medium", "high", "xhigh", "max"},
 	},
 }
 

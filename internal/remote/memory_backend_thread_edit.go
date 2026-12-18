@@ -860,24 +860,27 @@ func (b *MemoryBackend) SetThreadComposerPrefs(ctx context.Context, threadID str
 			Message: fmt.Sprintf("thread %s not found", threadID),
 		}
 	}
-	if !effortAllowed(p.Effort, td.summary.Provider, derefString(td.summary.Model)) {
+	// 只校验被修改的档位：调用方会把会话现有档位原样带上，残留值不能被重验。
+	if p.Effort != derefString(td.summary.Effort) && !effortAllowed(p.Effort, td.summary.Provider, derefString(td.summary.Model)) {
 		b.mu.Unlock()
 		return wire.ThreadSummary{}, &wire.RPCError{
 			Code:    wire.InvalidParams,
 			Message: fmt.Sprintf("invalid effort %q", p.Effort),
 		}
 	}
-	beeProvider, beeModel := p.BeesProvider, p.BeesModel
-	if beeProvider == "" {
-		beeProvider, beeModel = td.summary.Provider, derefString(td.summary.Model)
-	} else if beeModel == "" {
-		beeModel = DefaultModel(beeProvider)
-	}
-	if !effortAllowed(p.BeesEffort, beeProvider, beeModel) {
-		b.mu.Unlock()
-		return wire.ThreadSummary{}, &wire.RPCError{
-			Code:    wire.InvalidParams,
-			Message: fmt.Sprintf("invalid bees effort %q", p.BeesEffort),
+	if p.BeesEffort != derefString(td.summary.SwarmBeesEffort) {
+		beeProvider, beeModel := p.BeesProvider, p.BeesModel
+		if beeProvider == "" {
+			beeProvider, beeModel = td.summary.Provider, derefString(td.summary.Model)
+		} else if beeModel == "" {
+			beeModel = DefaultModel(beeProvider)
+		}
+		if !effortAllowed(p.BeesEffort, beeProvider, beeModel) {
+			b.mu.Unlock()
+			return wire.ThreadSummary{}, &wire.RPCError{
+				Code:    wire.InvalidParams,
+				Message: fmt.Sprintf("invalid bees effort %q", p.BeesEffort),
+			}
 		}
 	}
 	// 先落盘再更新内存，保存失败不得向界面报告成功；锁内写入保证并发更新顺序一致。

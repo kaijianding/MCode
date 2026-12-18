@@ -1803,13 +1803,20 @@ type ThreadComposerPrefs struct {
 	Persona string
 }
 
-// effortAllowed 只放行当前模型目录自报的档位，空串表示跟随模型默认。
-// 目录缺失、模型不在目录里、或模型没报档位时拒绝，不把没见过的值当成合法。
+// effortAllowed 空串表示跟随模型默认；模型目录自报了档位时只放行这些档位。
+// 目录为空、模型不在目录里或没报档位（目录尚未探测完或探测失败）时不能拒绝建会话，退回静态白名单。
 func effortAllowed(effort, provider, model string) bool {
 	if effort == "" {
 		return true
 	}
-	return containsEffort(modelEfforts(provider, model), effort)
+	if efforts := modelEfforts(provider, model); len(efforts) > 0 {
+		return containsEffort(efforts, effort)
+	}
+	switch effort {
+	case "low", "medium", "high", "xhigh", "max":
+		return true
+	}
+	return false
 }
 
 func modelEfforts(provider, model string) []string {
