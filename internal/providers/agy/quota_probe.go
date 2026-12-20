@@ -26,7 +26,7 @@ const (
 // 若无可用进程且 spawn=true，则临时拉起 agy acp 进程（只执行 initialize 与 authenticate）等待端口就绪后查询；
 // 若 spawn=false 且无可用进程，则返回 accounts.ErrNoQuotaProcess。
 func ProbeQuota(ctx context.Context, h *Harness, binary, accountID string, env, args []string, spawn bool) (quota.Result, error) {
-	localClient := &quota.LocalClient{}
+	localClient := &quota.LocalClient{Env: env}
 	var lastErr error
 	var hadListeningPort bool
 

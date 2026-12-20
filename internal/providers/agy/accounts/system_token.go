@@ -7,12 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"mcode/internal/procattr"
 )
 
 // 只读取系统登录凭证，刷新结果仅留在内存，绝不写系统凭据存储或宿主目录。
@@ -78,13 +75,12 @@ func isolatedLoginAvailableForHome(ctx context.Context, home string) bool {
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := procattr.HideWindow(exec.CommandContext(checkCtx, "/usr/bin/security", "find-generic-password", "-s", "gemini", "-a", "antigravity", keychainPath))
-	return cmd.Run() == nil
+	return agyKeychainHasEntry(checkCtx, keychainPath)
 }
 
 // SystemLoginAvailable 报告宿主环境是否已有 agy 登录凭证，即「本机已登录」：
 // 先看文件存储模式的 antigravity-oauth-token（token.access_token 或 refresh_token 非空），
-// 再看系统凭据存储（macOS 钥匙串 / Windows 凭据管理器，service "gemini"、account "antigravity"）
+// 再看系统凭据存储（macOS 钥匙串 / Windows 凭据管理器，service "gemini"、account "antigravity-unified" 或 "antigravity"）
 // 里是否存在该条目。
 // 账号管理器未接线（例如以 memory provider 启动）时，界面据此判断 Antigravity 的登录状态。
 func SystemLoginAvailable(ctx context.Context) bool {
