@@ -80,6 +80,8 @@ github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6Xe
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/egoist/mygo v1.0.0-beta.13.0.20261217131200-2b309b28f92b h1:F7yMRTVjDs9HhN8SXWpjpbwt5cs56EqeGk2I4/UZQME=
 github.com/egoist/mygo v1.0.0-beta.13.0.20261217131200-2b309b28f92b/go.mod h1:Ix43RZN0SpQ1RvK34nomLe0t/cbZ68/qaPB0TQ0tirA=
+github.com/egoist/mygo v1.0.0-beta.14.0.20261221054018-26888ed3a94c h1:QEshwhMmKXFWCDgcVNJrpYFar2h8gDJ4jJ1zXemyKWY=
+github.com/egoist/mygo v1.0.0-beta.14.0.20261221054018-26888ed3a94c/go.mod h1:Ix43RZN0SpQ1RvK34nomLe0t/cbZ68/qaPB0TQ0tirA=
 github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=
 github.com/frankban/quicktest v1.14.6/go.mod h1:4ptaffx2x8+WTWXmUCuVU6aPUX1/Mz7zb5vbUoiM6w0=
 github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=

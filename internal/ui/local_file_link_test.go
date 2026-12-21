@@ -109,9 +109,12 @@ func TestInstallLocalFileLinkHook(t *testing.T) {
 	if o.OnLink == nil || o.LinkMenu == nil {
 		t.Fatal("应安装链接点击和菜单钩子")
 	}
+	if o.OnLink("#section") {
+		t.Fatal("#anchor 应交给 mygo 内置处理")
+	}
 
 	clicked := false
-	o = &markdown.Options{OnLink: func(string) { clicked = true }}
+	o = &markdown.Options{OnLink: func(string) bool { clicked = true; return true }}
 	installLocalFileLinkHook(o, s)
 	if o.LinkMenu == nil {
 		t.Fatal("已有点击钩子时仍应安装菜单钩子")

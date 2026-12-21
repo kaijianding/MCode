@@ -419,7 +419,7 @@ func openLocalFilePreview(s *chatState, path string, first, last int) {
 }
 
 // installLocalFileLinkHook 接管 Markdown 链接点击：本地文件在工作区内预览、否则用默认程序打开，
-// http、https、mailto 交给系统浏览器，其余地址（含不存在的文件）给出提示。
+// http、https、mailto 交给系统浏览器，不存在的文件给出提示，#anchor 等其余链接返回 false 交给 mygo 内置处理。
 func installLocalFileLinkHook(o *markdown.Options, s *chatState) {
 	installLocalFileLinkHookWithBaseDir(o, s, "")
 }
@@ -431,20 +431,22 @@ func installLocalFileLinkHookWithBaseDir(o *markdown.Options, s *chatState, base
 	}
 	setMarkdownLocalFileBaseDir(o, baseDir)
 	if o.OnLink == nil {
-		o.OnLink = func(dest string) {
+		o.OnLink = func(dest string) bool {
 			dir := effectiveLocalFileLinkBaseDir(o, s)
 			if path, ok := localFileLinkPathWithBase(dest, dir); ok {
 				first, last := localFileLinkLineRange(dest)
 				openLocalFilePreview(s, path, first, last)
-				return
+				return true
 			}
 			if ui.SafeToOpen(dest) {
 				_ = mygo.Shell.OpenExternal(dest)
-				return
+				return true
 			}
 			if len(localFileLinkCandidatesWithBase(dest, dir)) > 0 {
 				s.setToast(locale.T("miscFileNotFound"))
+				return true
 			}
+			return false
 		}
 	}
 	if o.Preview == nil {
