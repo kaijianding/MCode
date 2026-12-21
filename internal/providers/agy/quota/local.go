@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,8 @@ import (
 const (
 	localSummaryPath    = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
 	localUserStatusPath = "/exa.language_server_pb.LanguageServerService/GetUserStatus"
+	// csrfHeader 是 agy 1.6.1 起本地 language_server 要求的请求头，缺了返回 401。
+	csrfHeader = "X-Codeium-Csrf-Token"
 )
 
 var procRoot = "/proc"
@@ -235,6 +238,11 @@ func parseAddrPort(addr string) (int, bool) {
 // LocalClient 通过本地 agy 进程的 127.0.0.1 language_server 接口查询额度。
 type LocalClient struct {
 	HTTPClient *http.Client
+	// DaemonDir 是 agy 写 cli_<port>.json 的目录，里面有端口对应的 csrfToken。
+	// 为空时按 HOME/.gemini/antigravity-cli/daemon 解析，隔离账号的 HOME 在 env 里。
+	DaemonDir string
+	// Env 提供 HOME，用于定位 DaemonDir；为空时用 os.UserHomeDir。
+	Env []string
 }
 
 func (c *LocalClient) httpClient() *http.Client {
@@ -377,6 +385,9 @@ func (c *LocalClient) postConnect(ctx context.Context, url string, body []byte) 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
+	if token := c.csrfToken(portFromURL(url)); token != "" {
+		req.Header.Set(csrfHeader, token)
+	}
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
@@ -389,4 +400,54 @@ func (c *LocalClient) postConnect(ctx context.Context, url string, body []byte) 
 		return 0, nil, err
 	}
 	return resp.StatusCode, respBody, nil
+}
+
+// portFromURL 取出请求地址的端口；地址不带端口时返回 0。
+func portFromURL(rawURL string) int {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return 0
+	}
+	port, _ := strconv.Atoi(u.Port())
+	return port
+}
+
+// csrfToken 读 agy daemon 发现文件里该端口的 csrfToken。
+// agy 1.6.1 起本地接口没有这个头就返回 401，额度刷新会退到不含档位的 `agy usage`。
+func (c *LocalClient) csrfToken(port int) string {
+	if port <= 0 {
+		return ""
+	}
+	dir := c.DaemonDir
+	if dir == "" {
+		home := envValue(c.Env, "HOME")
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		if home == "" {
+			return ""
+		}
+		dir = filepath.Join(home, ".gemini", "antigravity-cli", "daemon")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("cli_%d.json", port)))
+	if err != nil {
+		return ""
+	}
+	var disc struct {
+		CSRFToken string `json:"csrfToken"`
+	}
+	if err := json.Unmarshal(data, &disc); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(disc.CSRFToken)
+}
+
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			return entry[len(prefix):]
+		}
+	}
+	return ""
 }

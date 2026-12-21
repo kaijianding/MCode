@@ -16,3 +16,7 @@ func readSystemCredentialBytes(context.Context) ([]byte, error) {
 func systemCredentialHasEntry(context.Context) bool {
 	return false
 }
+
+func agyKeychainHasEntry(context.Context, ...string) bool {
+	return false
+}

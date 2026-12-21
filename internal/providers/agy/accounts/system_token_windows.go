@@ -11,14 +11,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const (
-	// antigravityCredentialTarget 是 agy CLI 在 Windows 凭据管理器里的条目名。
-	// agy 经 zalando/go-keyring（底层 danieljoos/wincred）把凭证写成 Generic Credential，
-	// go-keyring 在 Windows 上把 target 拼成 service + ":" + user；agy 的 service 是 "gemini"、
-	// user 是 "antigravity"（与 macOS 钥匙串条目一致），所以推断为 "gemini:antigravity"。
-	// 这一条是按 go-keyring 的规则推断的，尚未在真机核实，可用 `cmdkey /list` 确认条目名。
-	antigravityCredentialTarget = "gemini:antigravity"
+// antigravityCredentialTargets 是 agy CLI 在 Windows 凭据管理器里的条目名。
+// agy 经 zalando/go-keyring（底层 danieljoos/wincred）把凭证写成 Generic Credential，
+// go-keyring 在 Windows 上把 target 拼成 service + ":" + user；agy 的 service 是 "gemini"、
+// user 与 macOS 钥匙串账号一致：1.6.1 起是 antigravity-unified，更早是 antigravity。
+// 这一条是按 go-keyring 的规则推断的，尚未在真机核实，可用 `cmdkey /list` 确认条目名。
+var antigravityCredentialTargets = []string{"gemini:antigravity-unified", "gemini:antigravity"}
 
+const (
 	// credTypeGeneric 是 wincred 的 CRED_TYPE_GENERIC，go-keyring 写入的就是这一类。
 	credTypeGeneric = 1
 )
@@ -50,7 +50,27 @@ type windowsCredential struct {
 // readAntigravityCredential 用 CredReadW 读取 agy 的 Generic Credential；
 // 成功时返回的句柄必须由 CredFree 释放，调用方负责。
 func readAntigravityCredential() (*windowsCredential, error) {
-	target, err := syscall.UTF16PtrFromString(antigravityCredentialTarget)
+	var last error
+	for _, name := range antigravityCredentialTargets {
+		credential, err := readCredentialTarget(name)
+		if err == nil {
+			return credential, nil
+		}
+		last = err
+		if !errors.Is(err, errCredentialNotFound) {
+			return nil, err
+		}
+	}
+	if last == nil {
+		last = errCredentialNotFound
+	}
+	return nil, last
+}
+
+var errCredentialNotFound = errors.New("system agy credentials not found")
+
+func readCredentialTarget(name string) (*windowsCredential, error) {
+	target, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
 		return nil, errors.New("system agy credentials unavailable")
 	}
@@ -63,7 +83,7 @@ func readAntigravityCredential() (*windowsCredential, error) {
 	)
 	if ok == 0 {
 		if callErr == windows.ERROR_NOT_FOUND {
-			return nil, errors.New("system agy credentials not found")
+			return nil, errCredentialNotFound
 		}
 		return nil, errors.New("system agy credentials unavailable")
 	}
@@ -95,6 +115,10 @@ func readSystemCredentialBytes(ctx context.Context) ([]byte, error) {
 }
 
 // systemCredentialHasEntry 只确认凭据管理器里存在该条目，不解析其中的凭证内容。
+func agyKeychainHasEntry(context.Context, ...string) bool {
+	return false
+}
+
 func systemCredentialHasEntry(ctx context.Context) bool {
 	if err := ctx.Err(); err != nil {
 		return false

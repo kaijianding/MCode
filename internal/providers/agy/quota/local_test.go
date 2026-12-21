@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -283,6 +284,55 @@ func TestLocalClient_FetchSuccessAndTierFallback(t *testing.T) {
 	// Claude and GPT models 缺失 5h，用 claude-sonnet-4-5 的 60% 回填
 	if got := res.Groups[GroupClaudeGPT].UsedPercent; math.Abs(got-60.0) > 1e-9 {
 		t.Errorf("%s UsedPercent = %f, want 60.0", GroupClaudeGPT, got)
+	}
+}
+
+func TestLocalClient_SendsCSRFTokenFromDaemonFile(t *testing.T) {
+	const token = "csrf-token-1"
+	var gotToken string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(csrfHeader) == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"code":"unauthenticated","message":"unauthenticated: missing CSRF token"}`))
+			return
+		}
+		gotToken = r.Header.Get(csrfHeader)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case localSummaryPath:
+			_, _ = w.Write([]byte(`{"response":{"groups":[{"displayName":"Gemini Models","buckets":[{"bucketId":"gemini-5h","window":"5h","remainingFraction":0.9,"resetTime":"2026-12-20T20:15:44Z"}]}]}}`))
+		case localUserStatusPath:
+			_, _ = w.Write([]byte(`{"userStatus":{"email":"user@example.com","userTier":{"name":"Google AI Pro"}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	disc := fmt.Sprintf(`{"pid":1,"httpPort":%d,"csrfToken":%q}`, port, token)
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("cli_%d.json", port)), []byte(disc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &LocalClient{HTTPClient: srv.Client(), DaemonDir: dir}
+	res, err := client.Fetch(context.Background(), []int{port})
+	if err != nil {
+		t.Fatalf("LocalClient.Fetch failed: %v", err)
+	}
+	if gotToken != token {
+		t.Errorf("csrf header = %q, want %q", gotToken, token)
+	}
+	if res.Tier != "Google AI Pro" {
+		t.Errorf("Tier = %q, want Google AI Pro", res.Tier)
 	}
 }
 
