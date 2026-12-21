@@ -14,9 +14,8 @@ import (
 // 1.6.1 写入 antigravity-unified；更早的版本写 antigravity。
 var agyKeychainAccounts = []string{"antigravity-unified", "antigravity"}
 
-func findAgyKeychainPassword(ctx context.Context, account string, extra ...string) ([]byte, error) {
+func findAgyKeychainPassword(ctx context.Context, account string) ([]byte, error) {
 	args := []string{"find-generic-password", "-s", "gemini", "-a", account, "-w"}
-	args = append(args, extra...)
 	return procattr.HideWindow(exec.CommandContext(ctx, "/usr/bin/security", args...)).Output()
 }
 

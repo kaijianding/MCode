@@ -114,11 +114,12 @@ func readSystemCredentialBytes(ctx context.Context) ([]byte, error) {
 	return data, nil
 }
 
-// systemCredentialHasEntry 只确认凭据管理器里存在该条目，不解析其中的凭证内容。
+// agyKeychainHasEntry 只在 macOS 有意义；Windows 上隔离账号预检走 goos 分支，不会调用。
 func agyKeychainHasEntry(context.Context, ...string) bool {
 	return false
 }
 
+// systemCredentialHasEntry 只确认凭据管理器里存在该条目，不解析其中的凭证内容。
 func systemCredentialHasEntry(ctx context.Context) bool {
 	if err := ctx.Err(); err != nil {
 		return false
